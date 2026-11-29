@@ -8,10 +8,20 @@ from pathlib import Path
 
 import pytest
 
+from nebuko.engine.lib import default_paths
 from nebuko.engine.lint_cli import main as lint_main
 from nebuko.engine.models import Trigger
 from nebuko.engine.run_cli import AgentRunRequest, build_parser, main
 from nebuko.engine.run_loop import main as run_loop_main
+
+
+@pytest.fixture(autouse=True)
+def shipped_agent_config(monkeypatch):
+    # Pin the agent config so name validation does not depend on the caller's environment.
+    monkeypatch.setenv(
+        "AGENT_CONFIG_PATH",
+        str(default_paths.checkout_root() / "defaults" / "agents" / "agent-config-anthropic.yaml"),
+    )
 
 
 def test_request_to_env_emits_only_set_overrides():
