@@ -157,3 +157,81 @@ class TestRunNoticesReachTheThread:
 
         assert posted is None
         assert adapter.bodies == []
+
+
+class _StateAdapter(_RecordingAdapter):
+    def __init__(self, state):
+        super().__init__()
+        self._state = state
+
+    def load_state(self):
+        return self._state
+
+
+class TestConfigLineOncePerRun:
+    """The config line posts once per run, not at every step (issue #1493)."""
+
+    LINE = "agent config 'fast' from the personal layer (file fast.yaml)"
+
+    def _post(self, tmp_path, monkeypatch, announced, env=None, line=LINE):
+        from nebuko.engine import run_loop
+        from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
+        from nebuko.engine.run_loop import Engine
+
+        monkeypatch.setattr(run_loop, "_is_bot_trigger", lambda trigger: False)
+        monkeypatch.setattr(run_loop, "handed_over_state", lambda: None)
+        state = WorkflowState(
+            workflow="default", step="plan", agent="architect",
+            agent_config_announced=announced,
+        )
+        adapter = _StateAdapter(state)
+        engine = Engine(adapter=adapter, repo_root=tmp_path, env=env or {})
+        return engine._post_run_notices({"AGENT_CONFIG_NOTICE": line}, object())
+
+    def test_a_later_step_of_the_same_run_stays_quiet(self, tmp_path, monkeypatch):
+        assert self._post(tmp_path, monkeypatch, announced=self.LINE) is None
+
+    def test_a_fresh_run_command_announces_again(self, tmp_path, monkeypatch):
+        posted = self._post(
+            tmp_path, monkeypatch, announced=self.LINE,
+            env={"TRIGGER_COMMENT_HEADER": "/nebuko run workflow"},
+        )
+        assert posted is not None and self.LINE in posted
+
+    def test_a_changed_layer_or_file_announces_again(self, tmp_path, monkeypatch):
+        posted = self._post(
+            tmp_path, monkeypatch,
+            announced="agent config 'fast' from the project layer (file fast.yaml)",
+        )
+        assert posted is not None and self.LINE in posted
+
+    def test_the_first_step_of_a_run_announces(self, tmp_path, monkeypatch):
+        posted = self._post(tmp_path, monkeypatch, announced="")
+        assert posted is not None and self.LINE in posted
+
+    def test_a_legacy_state_without_the_field_loads_empty(self):
+        from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
+
+        state = WorkflowState.model_validate({"workflow": "default", "step": "plan"})
+        assert state.agent_config_announced == ""
+
+    def test_a_hold_clears_the_line_so_a_resume_announces_again(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from nebuko.engine.lib.agent_script.features.build_output.build_output import (
+            _carried_config_announced,
+        )
+        from nebuko.engine.lib.agent_script.features.run_agent.run_outcome import OutcomeStatus
+        from nebuko.engine.lib.workflow_state import Appreciation, HoldKind, TurnOutcome
+
+        monkeypatch.setenv("AGENT_CONFIG_ANNOUNCED", self.LINE)
+        hold = TurnOutcome(
+            status="completed", appreciation=Appreciation.HOLD,
+            hold_kind=HoldKind.AWAITING_INPUT, note="",
+        )
+        failed = SimpleNamespace(status=OutcomeStatus.FAILURE)
+        advanced = TurnOutcome(status="completed", appreciation=Appreciation.APPROVED, note="")
+
+        assert _carried_config_announced(hold, None, None) == ""
+        assert _carried_config_announced(advanced, failed, None) == ""
+        assert _carried_config_announced(advanced, None, None) == self.LINE

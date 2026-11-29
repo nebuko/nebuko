@@ -33,6 +33,7 @@ def _classify(
     step="plan",
     workflow="default",
     gate_pending=False,
+    personal=False,
 ):
     return HumanActionNotice.classify(
         turn_outcome,
@@ -42,6 +43,7 @@ def _classify(
         step=step,
         workflow=workflow,
         unresolved=unresolved,
+        personal=personal,
         gate_pending=gate_pending,
     )
 
@@ -211,3 +213,58 @@ class TestValueObject:
     def test_round_trips_through_model_dump(self):
         notice = _classify(_outcome(Appreciation.APPROVED, note="human_gate:plan"), gate_pending=True)
         assert HumanActionNotice.model_validate(notice.model_dump()) == notice
+
+
+class TestPersonalLaneFlag:
+    """A ``user-repo`` run names every command with ``--personal`` (issue #1493)."""
+
+    def test_project_lane_approval_text_is_unchanged(self):
+        body = HumanActionNotice(
+            kind="awaiting_approval", target="olivier-norture", step="plan",
+            workflow="default", gate_pending=True,
+        ).render()
+        assert (
+            "run `/nebuko approve gate` to approve or `/nebuko reject gate` to reject"
+            in body
+        )
+        assert "--personal" not in body
+
+    def test_personal_approval_flags_approve_and_reject(self):
+        body = HumanActionNotice(
+            kind="awaiting_approval", target="olivier-norture", step="plan",
+            workflow="default", gate_pending=True, personal=True,
+        ).render()
+        assert (
+            "run `/nebuko approve gate --personal` to approve or "
+            "`/nebuko reject gate --personal` to reject"
+        ) in body
+
+    def test_personal_resume_is_flagged_on_every_resume_command(self):
+        resume = HumanActionNotice(
+            kind="awaiting_input", target="olivier-norture", step="plan",
+            workflow="default", personal=True,
+        ).render()
+        assert '`/nebuko resume --personal --feedback "<your feedback>"`' in resume
+
+        approval_without_gate = HumanActionNotice(
+            kind="awaiting_approval", target="olivier-norture", step="plan",
+            workflow="default", personal=True,
+        ).render()
+        assert "run `/nebuko resume --personal` to continue" in approval_without_gate
+
+    def test_personal_notice_keeps_the_same_markers(self):
+        project = HumanActionNotice(
+            kind="awaiting_input", target="olivier-norture", step="plan", workflow="default"
+        ).render()
+        personal = HumanActionNotice(
+            kind="awaiting_input", target="olivier-norture", step="plan",
+            workflow="default", personal=True,
+        ).render()
+        assert project.splitlines()[:2] == personal.splitlines()[:2]
+
+    def test_classify_carries_the_lane_flag(self):
+        notice = _classify(
+            _outcome(Appreciation.APPROVED, note="human_gate:plan"),
+            step="plan", gate_pending=True, personal=True,
+        )
+        assert notice is not None and notice.personal is True

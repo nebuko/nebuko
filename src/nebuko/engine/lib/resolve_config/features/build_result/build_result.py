@@ -450,6 +450,9 @@ def _build_result(
             config.get("agent_config_layer", ""),
             config["agent_config_path"],
         )
+        # The line this step carries forward (issue #1493); the run loop posts
+        # AGENT_CONFIG_NOTICE only when it differs from the state's copy.
+        result["AGENT_CONFIG_ANNOUNCED"] = result["AGENT_CONFIG_NOTICE"]
     # Lane stickiness notice (issue #1479): a takeover, move-back or switch
     # the run's first comment reports to the thread.
     result["LANE_NOTICE"] = config.get("config_lane_notice", "")

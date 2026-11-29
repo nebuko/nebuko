@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -124,3 +125,30 @@ def test_missing_token_is_a_usage_error_and_creates_nothing() -> None:
     )
     assert code == 2
     assert not any(a[1:2] == ["repo"] and a[2] == "create" for a, _ in fake.calls)
+
+
+REUSABLE_WORKFLOW = (
+    Path(__file__).resolve().parents[3] / ".github" / "workflows" / "nebuko-workflow.yaml"
+)
+
+
+def _reusable_workflow_call() -> dict:
+    doc = yaml.safe_load(REUSABLE_WORKFLOW.read_text(encoding="utf-8"))
+    # PyYAML reads the bare ``on:`` key as the boolean ``True``.
+    return (doc.get(True) or doc.get("on"))["workflow_call"]
+
+
+class TestCallerMatchesReusableWorkflow:
+    """A rendered caller may pass only what the reusable workflow declares."""
+
+    def test_every_with_key_is_a_declared_input(self):
+        caller = _workflow()["jobs"]["agent"]
+        declared = set(_reusable_workflow_call().get("inputs") or {})
+
+        assert set(caller.get("with") or {}) <= declared
+
+    def test_every_secrets_key_is_a_declared_secret(self):
+        caller = _workflow()["jobs"]["agent"]
+        declared = set(_reusable_workflow_call().get("secrets") or {})
+
+        assert set(caller.get("secrets") or {}) <= declared

@@ -69,7 +69,6 @@ jobs:
       org_repo: ${{{{ github.event.client_payload.org_repo }}}}
       issue_number: ${{{{ github.event.client_payload.issue_number }}}}
       agent_config_path: agent-config-anthropic.yaml
-      personal_repo: ${{{{ github.repository }}}}
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{{{ secrets.{TOKEN_SECRET} }}}}
       GH_PAT: ${{{{ github.event.client_payload.gh_token }}}}

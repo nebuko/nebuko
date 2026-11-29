@@ -6117,3 +6117,46 @@ class TestPersonalConfigFrozenForAgentInvocation:
         assert second_env["AGENT_CONFIG_PATH"] == str(config_path)
         assert child_base_url(first_env).startswith(self.PERSONAL_ENDPOINT)
         assert child_base_url(second_env) == child_base_url(first_env)
+
+
+class TestStaleGateNotice:
+    """A gate the step no longer holds owes no approval ping (issue #1493, item 3)."""
+
+    def test_a_gate_armed_for_another_step_owes_no_notice(self, tmp_path):
+        from nebuko.engine.lib.workflow_state.sub_domains.gate_lock.gate_lock import GateLock
+        from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
+
+        engine = _engine(tmp_path)
+        state = WorkflowState(
+            workflow="default", step="dev", agent="developer", gate=GateLock(step="plan")
+        )
+
+        notice = engine.human_action_notice(
+            turn_outcome=_outcome("approved"),
+            agent_ran=True,
+            state=state,
+            resolved={"WORKFLOW_NAME": "default", "WORKFLOW_STEP": "dev"},
+        )
+
+        assert notice is None
+
+    def test_a_real_hold_names_the_held_step(self, tmp_path):
+        from nebuko.engine.lib.workflow_state.sub_domains.gate_lock.gate_lock import GateLock
+        from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
+
+        engine = _engine(tmp_path)
+        state = WorkflowState(
+            workflow="default", step="plan", agent="architect",
+            lane="user-repo", gate=GateLock(step="plan"),
+        )
+
+        notice = engine.human_action_notice(
+            turn_outcome=_outcome("approved"),
+            agent_ran=True,
+            state=state,
+            resolved={"WORKFLOW_NAME": "default", "WORKFLOW_STEP": "plan"},
+        )
+
+        assert notice is not None and notice.gate_pending and notice.step == "plan"
+        assert notice.personal is True
+        assert "approve gate --personal" in notice.render()

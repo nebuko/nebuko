@@ -357,6 +357,26 @@ def resolve_post_decision_gate(  # @stub-protected: signature defined by archite
     return gate
 
 
+def _carried_config_announced(
+    turn_outcome: Optional[TurnOutcome],
+    run_outcome: Optional[RunOutcome],
+    gate: Optional[GateLock],
+) -> str:
+    """The agent-config line this state carries forward (issue #1493).
+
+    The line stays while the run continues, so its later steps stay quiet. A
+    run that stops (a failure, a hold, or an armed gate) clears it, so the next
+    command on the issue announces its config line again.
+    """
+    if run_outcome is not None and run_outcome.status is OutcomeStatus.FAILURE:
+        return ""
+    if turn_outcome is not None and turn_outcome.appreciation is Appreciation.HOLD:
+        return ""
+    if gate is not None and gate.armed():
+        return ""
+    return os.environ.get("AGENT_CONFIG_ANNOUNCED", "").strip()
+
+
 def _parse_gate_consult_env() -> str:
     """The callee of a gate consultation resolved this run (issue #1003).
 
@@ -1508,6 +1528,9 @@ def build_output(
         agent_config=agent_config_from_env(os.environ),
         lane=lane,
         credential_owner=credential_owner,
+        agent_config_announced=_carried_config_announced(
+            turn_outcome, run_outcome, gate
+        ),
         complexity_adjustment=_parse_complexity_adjustment_env(),
         complexity_review_request=complexity_review_request,
         complexity_policy=_parse_complexity_policy_env(),

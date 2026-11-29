@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from nebuko.engine.lib.loop_step import LOOP_STEP_ENV
+from nebuko.engine.lib.workflow_state import lane_from_env
 from nebuko.engine.lib.resolve_config.features.resolve_route.agent_config_resolver import (
     personal_snapshot_scope,
 )
@@ -278,7 +279,14 @@ class StepDriver:
     def _post_stop_notice(self, reason: StopReason, ctx: "_NoticeContext") -> None:
         from nebuko.engine.lib.prepare_comment import BOT_MARKER
 
-        text = _NOTICE_TEXT[reason].format(step=ctx.step_index, minutes=ctx.elapsed_s / 60)
+        approve_gate = (
+            "`/nebuko approve gate --personal`"
+            if lane_from_env(os.environ) == "user-repo"
+            else "`/nebuko approve gate`"
+        )
+        text = _NOTICE_TEXT[reason].format(
+            step=ctx.step_index, minutes=ctx.elapsed_s / 60, approve_gate=approve_gate
+        )
         # The marker keeps the notice out of the trigger path; no continue token.
         try:
             self._notify(f"{BOT_MARKER}\n{text}")
@@ -296,7 +304,7 @@ class _NoticeContext:
 # the lane-binding guard until token-broker#53 routes human comments to dispatches).
 _CONTINUE_TODAY = (
     "To continue, dispatch the next step with `step=<next step>` "
-    "(if a gate is armed, first dispatch `/nebuko approve gate` to the personal repo; "
+    "(if a gate is armed, first dispatch {approve_gate} to the personal repo; "
     "ADR-0017, issue #1482). "
     "`/nebuko resume` is the route once human comments are routed to dispatches."
 )

@@ -103,6 +103,7 @@ from nebuko.engine.lib.workflow_state import (
     PullRequestInfo,
     TurnOutcome,
     TurnStatus,
+    is_fresh_run,
 )
 from nebuko.engine.lib.resolve_config.features.resolve_route.agent_config_resolver import (
     personal_snapshot_child_env,
@@ -2385,7 +2386,9 @@ class Engine:
         """
         lines = [str(self._get(resolved, "LANE_NOTICE") or "").strip()]
         if not _is_bot_trigger(trigger):
-            lines.append(str(self._get(resolved, "AGENT_CONFIG_NOTICE") or "").strip())
+            config_line = str(self._get(resolved, "AGENT_CONFIG_NOTICE") or "").strip()
+            if config_line != self._announced_config_line():
+                lines.append(config_line)
             lines.append(str(self._get(resolved, "CHECKOUT_NOTICE") or "").strip())
         lines = [line for line in lines if line]
         if not lines:
@@ -2400,6 +2403,18 @@ class Engine:
             log.warning("[phase:prompt] run notice failed: %s", exc)
             return None
         return notice
+
+    def _announced_config_line(self) -> str:
+        """The config line this run already announced (issue #1493).
+
+        A fresh ``run workflow`` command starts a new run, so it announces again.
+        Otherwise the persisted copy holds the line while the run continues; a
+        run that stopped has cleared it. Legacy states load with "".
+        """
+        if is_fresh_run(self.env):
+            return ""
+        state = self._previous_state()
+        return str(getattr(state, "agent_config_announced", "") or "")
 
     # @stub-protected
     def _post_refusal_notice(self, reason: str) -> str | None:
@@ -3234,6 +3249,7 @@ class Engine:
             workflow=workflow,
             unresolved=unresolved,
             gate_pending=gate_pending,
+            personal=state is not None and state.lane == "user-repo",
         )
 
     def _notice_identity(
@@ -3261,9 +3277,15 @@ class Engine:
 
     @staticmethod
     def _gate_pending(state: WorkflowState | None) -> bool:
-        """True while an engine-owned gate blocks the advance (issue #1033)."""
+        """True while an engine-owned gate blocks the advance (issue #1033).
+
+        The lock only ever holds the step it was armed on (issue #1301), so a
+        lock for another step is stale and owes no approval.
+        """
         gate = getattr(state, "gate", None) if state is not None else None
-        return bool(gate is not None and gate.armed())
+        if gate is None or not gate.armed():
+            return False
+        return not gate.step or not state.step or gate.step == state.step
 
     def _step_skip_kind(
         self, resolved: Any, route_key: str | None = None
