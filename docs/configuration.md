@@ -87,6 +87,9 @@ changes. The file permission does not hide tokens from the agent: it runs as
 the same user, so a read token is exposed to the agent as `GH_TOKEN` is today.
 Do not treat the map as a security boundary.
 
+The `gh` and git-credential shims run the engine's venv Python
+(`sys.executable -I -m ...`). PyInstaller-frozen builds are not supported.
+
 Limits: the broker only grants repositories with the same owner as the
 project, and never more than the triggering user can already do. Cloning extra
 repositories and cross-owner access are out of scope.

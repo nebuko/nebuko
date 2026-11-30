@@ -36,6 +36,9 @@ _VALUE_FLAGS = frozenset(
         "-R", "--repo", "-H", "--hostname", "-X", "--method", "-f", "-F",
         "--field", "--raw-field", "--header", "-q", "--jq", "-t", "--template",
         "--input", "-L", "--limit", "-s", "--state",
+        "--json", "-S", "--search", "-l", "--label", "-A", "--author",
+        "-a", "--assignee", "-b", "--body", "--body-file", "-m", "--milestone",
+        "--cache", "-p", "--preview",
     }
 )  # fmt: skip
 _FIELD_FLAGS = ("-f", "-F", "--field", "--raw-field")
@@ -218,7 +221,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     wrapper = GhWrapper(
         resolver=CredentialResolver(cmap),
         real_gh=real,
-        current_repo=os.environ.get("GITHUB_REPOSITORY", ""),
+        # REPO_NAME is the engine's project repo; GITHUB_REPOSITORY is the runner's
+        # repo, which on the personal lane is the owner's nebuko-personal checkout.
+        current_repo=os.environ.get("REPO_NAME") or os.environ.get("GITHUB_REPOSITORY", ""),
     )
     return wrapper.run(GhInvocation(args=args, cwd=Path.cwd()))
 

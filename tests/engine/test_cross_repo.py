@@ -182,6 +182,41 @@ def test_target_repo_from_flag_path_or_cwd_remote() -> None:
     assert GhInvocation(("issue", "list"), cwd).target_repo(None) is None
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("api", "--cache", "1h", "repos/o/r/issues"),
+        ("issue", "list", "-S", "is:open", "-l", "bug", "-A", "me", "-a", "you", "-R", "o/r"),
+        ("pr", "create", "-b", "body text", "-m", "v1", "-p", "x", "--body-file", "f", "-R", "o/r"),
+        ("pr", "list", "--json", "number", "-R", "o/r"),
+    ],
+)
+def test_value_flags_do_not_shift_positionals(args) -> None:
+    assert GhInvocation(args, Path(".")).target_repo(None) == "o/r"
+
+
+def test_main_fallback_repo_is_the_project_repo(tmp_path, monkeypatch) -> None:
+    captured: dict = {}
+
+    class _Recorder:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def run(self, inv):
+            return 0
+
+    monkeypatch.setattr(gh_wrapper, "_real_gh", lambda: Path("/usr/bin/gh"))
+    monkeypatch.setattr(gh_wrapper, "GhWrapper", _Recorder)
+    monkeypatch.setenv(MAP_ENV, str(_write_map(tmp_path / "map.json")))
+    monkeypatch.setenv("GITHUB_REPOSITORY", "olivier/nebuko-personal")
+    monkeypatch.setenv("REPO_NAME", "acme/project")
+    assert gh_wrapper.main(["issue", "list"]) == 0
+    assert captured["current_repo"] == "acme/project"
+    monkeypatch.delenv("REPO_NAME")
+    assert gh_wrapper.main(["issue", "list"]) == 0
+    assert captured["current_repo"] == "olivier/nebuko-personal"
+
+
 # ── gh wrapper routing ───────────────────────────────────────────
 
 
