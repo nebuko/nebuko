@@ -6119,7 +6119,6 @@ class TestPersonalConfigFrozenForAgentInvocation:
         assert child_base_url(second_env) == child_base_url(first_env)
 
 
-
 def _user_repo_prev_state() -> WorkflowState:
     """A workflow the starter began in their own ``nebuko-personal`` lane (ADR 0017)."""
     return WorkflowState(

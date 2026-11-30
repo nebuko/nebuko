@@ -2292,7 +2292,6 @@ class Engine:
             log.warning("[phase:guards] gate no-op notice failed: %s", exc)
         return notice
 
-    # @stub-protected
     def _lane_binding_refusal(self, trigger: Trigger, phases: list[str]) -> RunOutcome | None:
         """Refuse a run that would leave its user-repo lane, before its action (#1507).
 
@@ -2334,6 +2333,7 @@ class Engine:
             phases=tuple(phases),
         )
 
+    # @stub-protected
     def _post_gate_hold_notice(self, reason: str) -> str:
         """Ping the trigger author with why an armed gate stopped the run (#1057).
 
