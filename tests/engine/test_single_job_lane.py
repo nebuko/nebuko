@@ -644,3 +644,44 @@ class TestRealStepPath:
         assert "777" in [c.comment_id for c in real_loop.thread.comments]
         assert all(CONTINUE_TOKEN not in body for body in real_loop.thread.posted)
 
+
+
+class TestBotContinuationOnUserRepoThread:
+    """A project-side bot comment on a personal thread is skipped; a human one is refused (issue #1501)."""
+
+    def _personal_thread(self, tmp_path: Path) -> None:
+        from nebuko.engine.lib.workflow_state.state_codec import HANDOFF_FILENAME, WorkflowStateCodec
+
+        event = tmp_path / "event.json"
+        payload = json.loads(event.read_text(encoding="utf-8"))
+        payload["client_payload"]["step"] = "analyze"
+        event.write_text(json.dumps(payload), encoding="utf-8")
+        state = WorkflowState(
+            workflow="dev-review-loop",
+            step="analyze",
+            agent="analyze",
+            lane="user-repo",
+            credential_owner="olivier-norture",
+        )
+        (tmp_path / HANDOFF_FILENAME).write_text(WorkflowStateCodec().encode(state), encoding="utf-8")
+
+    def test_bot_continuation_is_skipped_with_no_comment_and_no_agent(self, real_loop, tmp_path, monkeypatch):
+        self._personal_thread(tmp_path)
+        monkeypatch.setenv("TRIGGER_AUTHOR_LOGIN", "nebuko[bot]")
+        monkeypatch.setenv("TRIGGER_AUTHOR_TYPE", "Bot")
+
+        assert real_loop.main() == 0
+
+        assert real_loop.agent_calls == []
+        assert real_loop.thread.posted == []
+
+    def test_human_comment_on_the_same_thread_is_not_skipped(self, real_loop, tmp_path, monkeypatch):
+        # The explicit lane-binding refusal is pinned in test_harness_credentials; this stub
+        # runs the openhands backend, which that gate does not cover.
+        self._personal_thread(tmp_path)
+        monkeypatch.setenv("TRIGGER_AUTHOR_LOGIN", "olivier-norture")
+        monkeypatch.setenv("TRIGGER_AUTHOR_TYPE", "User")
+
+        real_loop.main()
+
+        assert real_loop.agent_calls
