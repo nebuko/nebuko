@@ -278,6 +278,8 @@ def _loop_handle(tmp_path, monkeypatch, mocker, *, real_steps: bool):
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "repository_dispatch")
     monkeypatch.setenv("GITHUB_REPOSITORY", "olivier-norture/git-flow-ai")
+    # The personal job runs on the actor's own runner owner: that is its user-repo lane.
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", "olivier-norture")
     monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path))
     monkeypatch.setenv("WORKFLOW_SINGLE_JOB", "1")
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
@@ -667,6 +669,8 @@ class TestBotContinuationOnUserRepoThread:
 
     def test_bot_continuation_is_skipped_with_no_comment_and_no_agent(self, real_loop, tmp_path, monkeypatch):
         self._personal_thread(tmp_path)
+        # The project side: a shared-lane run, not the personal job's own owner-scoped runner.
+        monkeypatch.delenv("GITHUB_REPOSITORY_OWNER", raising=False)
         monkeypatch.setenv("TRIGGER_AUTHOR_LOGIN", "nebuko[bot]")
         monkeypatch.setenv("TRIGGER_AUTHOR_TYPE", "Bot")
 
