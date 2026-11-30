@@ -28,8 +28,12 @@ Each layer is optional. No layer requires the one below it to exist.
 2. **Convenience layer (opt-in, operated by the project).** A token broker
    (short-lived scoped tokens instead of a PAT), a webhook bridge (a comment
    becomes a `repository_dispatch`, so the project repo needs no workflow file
-   and no secret), and a setup page. These are design only in this repo; see
-   the status column below. Self-hosters never need them.
+   and no secret), and a setup page. The broker and the webhook bridge are
+   implemented in `nebuko/token-broker`, not in this repository. The webhook
+   bridge has been live on the production Nebuko App since 2026-11-27. The setup
+   page (setup.nebuko.dev) is deployed; its create-from-template step stays gated
+   until nebuko issue 1487 publishes the template repository. Self-hosters never
+   need them.
 3. **One normalized trigger.** Every entry point builds the same `Trigger`
    (`src/nebuko/engine/models.py`). The engine does not care which one fired.
 
@@ -60,7 +64,7 @@ any dispatch whose `client_payload.actor` is not the repo owner (guard 4).
 | `workflow_dispatch` | Yes | Actions | Repo secrets or `GH_PAT` | Core | Not implemented yet. The reusable workflow has no such trigger and no caller ships one. |
 | `schedule` (cron) | Yes, a `schedule:` caller with a fixed task | Project or personal repo's Actions | Repo secrets or `GH_PAT` | Core | Not implemented yet. The example below is illustrative and untested. |
 | CLI (`nebuko run agent`) | No | The user's machine | The user's environment | Core | Not implemented yet (#1451). The `nebuko` script today has `lint`, `lint-config`, `init` and the one-step runner. |
-| `--personal` comment via the webhook | Only in the user's `nebuko-personal` repo | The user's own Actions | The user's own secret, sealed in the browser | Convenience | Not implemented yet. Design only, parked with Lane D (#1393 is Lane R). The bridge is not in this repo. |
+| `--personal` comment via the webhook | Only in the user's `nebuko-personal` repo | The user's own Actions | The user's own secret, sealed in the browser | Convenience | Implemented in `nebuko/token-broker` (not in this repository; see `docs/webhook.md` there). Live on the production Nebuko App since 2026-11-27: a comment whose first line is the `nebuko run` command with `--personal` becomes a `repository_dispatch` on the commenter's private `nebuko-personal` repo, and the run happens in the user's own Actions. |
 
 ## Choosing a mode
 
@@ -68,9 +72,10 @@ any dispatch whose `client_payload.actor` is not the repo owner (guard 4).
   caller workflow to your repo, put your provider key in repo secrets and `GH_PAT`
   in the secrets, and the comment trigger works. Nothing else is needed.
 - **GitHub with the setup page.** Use this for the personal lane (`--personal`).
-  The setup page is part of the convenience layer and is not implemented in this
-  repo. Your credential is sealed in the browser and sent straight to your repo's
-  secrets. Nebuko never stores it.
+  The setup page is deployed at setup.nebuko.dev. Its create-from-template step
+  stays gated until nebuko issue 1487 publishes the template repository. The code
+  is in `nebuko/token-broker`, not in this repository. Your credential is sealed in
+  the browser and sent straight to your repo's secrets. Nebuko never stores it.
 - **CLI only.** Use this to run the engine on your own machine with your own
   environment. `nebuko run agent` is not implemented yet (#1451), so today the
   CLI covers `lint`, `lint-config`, `init` and the one-step runner.
@@ -84,7 +89,10 @@ dependency, and is how other platforms integrate: they send a
 ### Cron example (illustrative, not implemented)
 
 A `schedule:` caller with a fixed task. This shows the shape only; the
-`schedule` trigger is not implemented yet, and the example is untested.
+`schedule` trigger is not implemented yet, and the example is untested. The
+claude-code subscription backend refuses `schedule` and actor-less runs (Guard 3
+in `nebuko-workflow.yaml` and ADR-0017), so a scheduled run needs a provider API
+key secret and a non-claude-code agent config.
 
 ```yaml
 name: Nebuko nightly
@@ -101,6 +109,8 @@ jobs:
       issue_number: 123
     secrets:
       GH_PAT: ${{ secrets.GH_PAT }}
+      # Placeholder: replace OPENROUTER_API_KEY with your provider's api_token_env.
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
 ```
 
 ### Dispatch example (one HTTP call)
@@ -126,5 +136,8 @@ curl -sS -X POST \
 ```
 
 The payload fields match [claude-code.md](claude-code.md#lane-d-per-user-repo-manual-dispatch-and-troubleshooting).
-`actor` must equal the repo owner. The `gh_token` is visible to the repo owner in
-the run, so use a short-lived token.
+`actor` must equal the repo owner. The `gh_token` is the token for the org
+repository (`org_repo`) and is visible to the repo owner in the run, so use a
+short-lived token. The token in the `Authorization` header needs contents write
+on the receiving repository, which is the caller's own repository, not the target
+org repository.

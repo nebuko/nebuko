@@ -58,16 +58,21 @@ that would need to be made first include:
   credential, even briefly;
 - who runs the engine, and whose Actions minutes and provider account pay for it.
 
-### 4. Implications for the GitHub Apps (proposed, to be confirmed)
+### 4. Implications for the GitHub Apps
 
-- The broker's webhook belongs to the convenience layer. The main Nebuko App is
-  not changed, and the core never needs its `issue_comment` subscription.
-- A separate opt-in App for the personal lane (staging `nebuko-staging`, token
-  broker #62) carries the `issue_comment` subscription. Adopters who did not opt
-  in never receive those events.
+The broker's webhook is on the main Nebuko App. There is one App to install, with
+the webhook enabled and the Issue comment event subscribed.
 
-This is the proposed direction. It is not yet implemented, and it is recorded as
-decided only once the App is created and the setup flow is confirmed.
+Accepted consequence: every issue comment in every repository where the App is
+installed is delivered to the broker. The broker verifies the signature, answers
+202 for anything that is not a personal command, keeps no comment text, and logs
+reason codes only. The privacy note and the setup lessons are tracked in
+token-broker #64, and the rollout in token-broker #62. Adopters are told before
+the webhook is enabled. The way back is to blank the webhook URL in the App
+settings.
+
+Rule 1 is unchanged by this decision. The broker still never runs the engine and
+never holds a user's LLM credential.
 
 ## Consequences
 
@@ -76,8 +81,9 @@ decided only once the App is created and the setup flow is confirmed.
   counts as implemented.
 - The engine's `Trigger` contract is the seam for any future adapter. A new
   platform adapter must build the same `Trigger` and must not add hosted execution.
-- Claims about the broker, the bridge and the setup page are attributed to the
-  design text until they land in code.
+- The broker and the webhook bridge are implemented in `nebuko/token-broker`
+  (see its `docs/webhook.md`), not in this repository. Their claims can be checked
+  there.
 - Open inconsistency: ADR-0017 places `gh_token` in the dispatch payload in two
   places (around lines 133–135 and 192–193) with different wording. This ADR
   follows the issue: the one-hour project token is in the payload. The ADR-0017
