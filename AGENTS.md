@@ -115,6 +115,11 @@ gitignored) and the PR notes that a human must apply it: fetch the branch and ru
 issue comment carry the patch text instead, and the run's notice says the change was not
 committed and a human must apply it from the comment.
 
+After `git apply nebuko-task-logs/workflow-patch.diff`, delete the patch file and remove any
+strict xfail marker that the patch makes pass, in one commit, before merging. Otherwise CI goes
+red on `XPASS(strict)`. For contract tests that wait on a human-applied patch, prefer
+`xfail(strict=False)`, so applying the patch alone does not turn CI red.
+
 ## Github workflow
 Under `.github/workflows/` the `nebuko-workflow.yaml` is build to be use externally.
 So by contention all repo's workflow related file are prefixed with `internal-`.
