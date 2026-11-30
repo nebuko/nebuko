@@ -197,7 +197,7 @@ provider your config uses.
 COLLABORATOR association start a run; anyone else's comments are ignored at
 the caller workflow level. Comments authored by `nebuko[bot]` pass the caller
 gate, but the reusable workflow only runs them when they carry a continuation
-marker (`<!-- workflow-continue -->`, `<!-- bot-trigger:` or `"function_call"`),
+marker (`<!-- workflow-continue -->`, `<!-- bot-trigger:` or `"function_call"`; for human authors `"function_call"` does not count when the comment starts with `<!-- bot-workflow-terminal -->`),
 and never when they carry the terminal marker (anti-loop guard). `issues` events (issue-body `@@nebuko` mentions, and
 the cleanup that runs when an issue is closed) are gated by the reusable
 workflow as before.
@@ -235,6 +235,7 @@ an input you pass explicitly wins over the manifest.
 | `runs_on` | string | `ubuntu-latest` | Runner label used by the jobs (section 6). |
 | `circuit_breaker_threshold` | number | unset (manifest `circuit_breaker_threshold`, else `15`) | Bot-marker count that trips the circuit breaker (per-issue override: `/nebuko update circuit-breaker --value <n>`). |
 | `pin_comment` | boolean | `false` (OR-ed with the manifest's `pin_comment`) | Pin every agent-step comment for verbatim context injection. |
+| `base_branch` (manifest) | string | remote HEAD, else `main` | Base branch for feature branches and PRs, set in `.nebuko/nebuko.yaml` (e.g. `master`). |
 | `history_comment_count` | number | unset (manifest `history_comment_count`, else `5`) | Most recent comments injected into each agent call. |
 | `python_version` | string | `3.13` | Python version installed on the runner. |
 | `enable_uv_cache` | boolean | `true` | Enable the `uv` dependency cache. |
