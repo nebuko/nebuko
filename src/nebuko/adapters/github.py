@@ -376,6 +376,13 @@ class GitHubAdapter:  # structurally satisfies adapters.base.PlatformAdapter
         return deleted
 
     # @stub-protected
+    def unsubscribe_thread(self) -> bool:
+        """Mute the token's notifications on this issue (see ``unsubscribe_issue``)."""
+        client = self._client_handle()
+        repo = self._require_repo()
+        return bool(client.unsubscribe_issue(repo, self._issue_number()))
+
+    # @stub-protected
     def set_status(self, status: RunStatus) -> None:
         """Apply the run-status label, creating it when the repo lacks it (#1336).
 
