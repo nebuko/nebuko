@@ -72,22 +72,43 @@ def test_known_agent_executes_and_prints_answer(monkeypatch, capsys):
         run_dir = Path(argv[argv.index("--run-dir") + 1])
         seen["argv"] = argv
         seen["trigger"] = json.loads((run_dir / "trigger.json").read_text())
-        seen["workflow"] = Path(os.environ["NEBUKO_STAGED_WORKFLOWS_DIR"], "agent-dev.yaml").read_text()
+        staged = Path(argv[argv.index("--staged-workflows-dir") + 1])
+        seen["workflow"] = (staged / "agent-dev.yaml").read_text()
         seen["complexity"] = os.environ.get("CONFIG_COMPLEXITY")
         (run_dir / "latest_answer.md").write_text("hello from dev", encoding="utf-8")
         return 0
 
     monkeypatch.setattr("nebuko.engine.run_loop.main", fake_run_loop_main)
     monkeypatch.delenv("CONFIG_COMPLEXITY", raising=False)
-    monkeypatch.setenv("NEBUKO_STAGED_WORKFLOWS_DIR", "/pinned/before")
+    monkeypatch.delenv("NEBUKO_STAGED_WORKFLOWS_DIR", raising=False)
     assert main(["agent", "--name", "dev", "--complexity", "high", "--task", "x"]) == 0
     assert "hello from dev" in capsys.readouterr().out
     assert seen["argv"][:2] == ["--adapter", "local"]
     assert seen["trigger"]["body"] == "/nebuko run workflow --name agent-dev"
-    assert "complexity: high" in seen["workflow"]
+    assert 'complexity: "high"' in seen["workflow"]
     assert seen["complexity"] == "high"
     assert "CONFIG_COMPLEXITY" not in os.environ
-    assert os.environ["NEBUKO_STAGED_WORKFLOWS_DIR"] == "/pinned/before"
+    assert "NEBUKO_STAGED_WORKFLOWS_DIR" not in os.environ
+
+
+def test_complexity_is_validated_and_quoted():
+    with pytest.raises(ValueError):
+        AgentRunRequest(name="dev", complexity="low\n  injected: true")  # type: ignore[arg-type]
+    assert 'complexity: "high"' in AgentRunRequest(name="dev", complexity="high").workflow_yaml()
+
+
+def test_bare_config_name_resolves_to_absolute_path_for_run(monkeypatch):
+    seen: dict = {}
+
+    def fake_run_loop_main(argv):
+        seen["config"] = os.environ.get("AGENT_CONFIG_PATH")
+        return 0
+
+    monkeypatch.setattr("nebuko.engine.run_loop.main", fake_run_loop_main)
+    monkeypatch.delenv("AGENT_CONFIG_PATH", raising=False)
+    assert main(["agent", "--name", "dev", "--config", "agent-config-anthropic.yaml"]) == 0
+    assert os.path.isabs(seen["config"])
+    assert seen["config"].endswith("agent-config-anthropic.yaml")
 
 
 def test_run_agent_restores_preexisting_env(monkeypatch):

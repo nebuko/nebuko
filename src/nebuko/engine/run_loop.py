@@ -701,6 +701,9 @@ class Engine:
     # truth and ``main`` passes ``normalized_count()`` explicitly; ``None``
     # survives only as an explicit Python-level opt-out (full thread).
     history_limit: int | None = 5
+    # Override layer for workflow resolution, set by ``nebuko run agent`` (its generated
+    # one-step workflow lives in a temp dir, not the caller's workspace).
+    staged_workflows_dir: str | None = None
     # Per-run memo of the resolver output. ``guard`` needs the same resolved
     # config the ``resolve_config`` phase already computed (it reads ``TASK``
     # and the workflow position back out of it), and the legacy job resolves
@@ -3346,12 +3349,10 @@ class Engine:
         """
         paths = NebukoPaths.discover(self._caller_root())
         roots = paths.search_roots(ConfigKind.WORKFLOW)
-        # ``NEBUKO_STAGED_WORKFLOWS_DIR`` pins the override layer for ``nebuko run agent``,
-        # whose generated one-step workflow lives in a temp dir (not the caller's workspace).
-        local = os.environ.get("NEBUKO_STAGED_WORKFLOWS_DIR") or (
-            str(roots[0]) if len(roots) > 1 else None
+        return (
+            str(roots[-1]),
+            self.staged_workflows_dir or (str(roots[0]) if len(roots) > 1 else None),
         )
-        return (str(roots[-1]), local)
 
     def _preflight_agent_credentials(self) -> None:
         """Run the credential guard host-side, before the agent acknowledgment (#1099).
@@ -5557,6 +5558,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--run-dir", default=os.environ.get("ENGINE_RUN_DIR"))
     parser.add_argument("--repo", default=None, help="Override the target owner/name")
+    parser.add_argument(
+        "--staged-workflows-dir",
+        default=None,
+        help="Workflow override directory searched before the caller's workspace",
+    )
     args = parser.parse_args(raw_args)
 
     from nebuko.engine.boot import configure_logging, prewarm_agent_sdk
@@ -5620,6 +5626,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             env=dict(env),
             history_limit=window.normalized_count(),
             render_limit=window.render_limit(),
+            staged_workflows_dir=args.staged_workflows_dir,
             init_timings={"engine_init": init_ms} if index == 1 else {},
         )
 
