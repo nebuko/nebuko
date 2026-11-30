@@ -1186,6 +1186,28 @@ class Engine:
             )
 
             self._enter(phases, "guards")
+            # A bot comment on a user-repo thread belongs to the personal job (issue
+            # #1501). Skip before any script runs here: no post, no label, no refusal.
+            from nebuko.engine.harness.credentials import (  # noqa: PLC0415
+                should_skip_bot_continuation,
+            )
+            from nebuko.engine.lib.agent_script.features.run_agent.run_agent import (  # noqa: PLC0415
+                _trigger_facts_from_env,
+            )
+
+            if should_skip_bot_continuation(_trigger_facts_from_env()):
+                log.info("[phase:guards] bot continuation of a user-repo thread: skipped")
+                return RunOutcome(
+                    exit_code=ExitCode.TERMINAL,
+                    turn_outcome=TurnOutcome.for_incomplete(
+                        IncompleteReason.NO_OUTCOME,
+                        note="bot continuation of a user-repo thread: left to the personal job",
+                    ),
+                    prompt=None,
+                    posted_body=None,
+                    state=None,
+                    phases=tuple(phases),
+                )
             # The deterministic-step contract (``delete comments`` /
             # ``run_script``) is executed here, *before* the resolver's
             # SKIP_AGENT verdict: the same contract sets SKIP_AGENT=true, so

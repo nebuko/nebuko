@@ -255,6 +255,13 @@ token is minted for a continuation. Step comments carry no continue token. The
 human comment, budget, expired token) end the job; the next step needs a human
 comment or an explicit `step` dispatch.
 
+Follow-up (issue #1501): a script step's comment in this mode carries no continue
+token either. A bot comment on a `user-repo` thread is skipped in the shared lane
+before any deterministic step runs: no script, no comment, no label. A human comment
+keeps the explicit `lane-binding` refusal. The `run_tests` child gets an allow-listed
+environment, so branch tests never see the engine's tokens or the lane's
+`GITHUB_*` / `WORKFLOW_*` values.
+
 ## Consequences
 
 ### Implementation roadmap

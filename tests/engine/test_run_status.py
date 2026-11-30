@@ -321,6 +321,8 @@ class TestCredentialRefusalThroughMain:
         def refuse(agent_cfg, llm_config=None, continuation=None):
             raise ClaudeCredentialError(self.REFUSAL)
 
+        # The refusal path reads the repository from the env; set it rather than inherit it.
+        monkeypatch.setenv("GITHUB_REPOSITORY", "nebuko/nebuko")
         run_dir = tmp_path / "run"
         run_dir.mkdir()
         (run_dir / TRIGGER_FILE).write_text(

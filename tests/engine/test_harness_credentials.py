@@ -14,6 +14,7 @@ from nebuko.engine.harness.credentials import (
     is_bot_actor,
     is_claude_code_model,
     is_subscription_token,
+    should_skip_bot_continuation,
     scrub_subscription_tokens,
     uses_claude_code_credentials,
 )
@@ -93,6 +94,27 @@ def _user_repo_ctx(**overrides):
     }
     fields.update(overrides)
     return _ctx(**fields)
+
+
+def test_a_bot_comment_on_a_user_repo_thread_is_skipped_in_the_shared_lane():
+    # Issue #1501: the personal job continues by itself; the shared lane must not run next to it.
+    assert should_skip_bot_continuation(_user_repo_ctx())
+
+
+def test_a_human_comment_on_a_user_repo_thread_is_not_skipped():
+    assert not should_skip_bot_continuation(_user_repo_ctx(trigger_login="alice", trigger_type="User"))
+
+
+def test_a_bot_run_already_in_the_user_repo_lane_is_not_skipped():
+    assert not should_skip_bot_continuation(_user_repo_ctx(lane="user-repo", credential_owner="alice"))
+
+
+def test_a_bot_comment_on_a_shared_lane_thread_is_not_skipped():
+    assert not should_skip_bot_continuation(_user_repo_ctx(previous_lane=None))
+
+
+def test_a_decided_lane_action_is_not_skipped():
+    assert not should_skip_bot_continuation(_user_repo_ctx(lane_action="takeover"))
 
 
 def test_user_repo_continuation_on_org_shared_token_is_refused():

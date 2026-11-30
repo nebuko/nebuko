@@ -536,7 +536,7 @@ class TestDeterministicStepExecute:
         def fake_run(*args, **kwargs):
             raise subprocess.TimeoutExpired(cmd="git", timeout=60, output="partial")
 
-        monkeypatch.setattr("nebuko.engine.models.subprocess.run", fake_run)
+        monkeypatch.setattr("nebuko.engine.models._run_in_process_group", fake_run)
         result = DeterministicStep(
             kind="run_script", script_path="git", timeout_minutes=1
         ).execute(_RecordingAdapter())

@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import signal
 import subprocess
 import time
 from collections.abc import Iterator
@@ -575,18 +576,19 @@ class DeterministicStep:
         cwd, env = _script_process_context(
             workspace, self.script_working_dir, self.script_env, base_env
         )
+        if self.step_name == TEST_STEP_NAME:
+            env = _test_child_env(
+                os.environ if base_env is None else base_env, self.script_env
+            )
         branch = str(getattr(checkout, "branch", "") or "")
         head_sha = str(getattr(checkout, "head_sha", "") or "")
         tested = str(getattr(checkout, "tested", "") or "")
         started = time.monotonic()
         try:
-            completed = subprocess.run(
+            returncode, output = _run_in_process_group(
                 [self.script_path, *_script_argv(self.script_args)],
                 cwd=cwd,
                 env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
                 timeout=timeout,
             )
         except subprocess.TimeoutExpired as exc:
@@ -603,10 +605,10 @@ class DeterministicStep:
             )
         return StepResult(
             step_kind=self.kind,
-            ok=completed.returncode == 0,
-            detail=f"script exited with code {completed.returncode}",
-            affected=completed.returncode,
-            output=completed.stdout or "",
+            ok=returncode == 0,
+            detail=f"script exited with code {returncode}",
+            affected=returncode,
+            output=output,
             duration_seconds=time.monotonic() - started,
             branch=branch,
             head_sha=head_sha,
@@ -863,6 +865,91 @@ def _script_process_context(
     engine_env = os.environ if base_env is None else base_env
     env = {**engine_env, **_script_env(encoded_env)}
     return str(cwd), env
+
+
+#: Seconds the output drain may take after the group is killed. A descendant
+#: that left the group can keep the pipe open, so the drain must not block.
+_KILL_DRAIN_S = 5.0
+
+#: Names a ``run_tests`` child inherits from the engine (issue #1501). The tests are
+#: branch code: they run without the engine's tokens, provider keys or the lane's
+#: ``GITHUB_*`` / ``WORKFLOW_*`` values, which would otherwise select the personal lane.
+_TEST_ENV_NAMES = frozenset(
+    {"PATH", "HOME", "LANG", "TERM", "CI", "TMPDIR", "XDG_CACHE_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+)
+_TEST_ENV_PREFIXES = ("UV_", "PYTHON", "LC_")
+#: The ``NEBUKO_*`` values the ``run_tests`` step itself sets (manifest and base snapshot).
+_TEST_STEP_ENV_NAMES = frozenset(
+    {
+        "NEBUKO_TEST_COMMAND",
+        "NEBUKO_TEST_TIMEOUT_MINUTES",
+        "NEBUKO_BASE_BRANCH",
+        "NEBUKO_BASE_SHA",
+        _MANIFEST_NOTE_ENV,
+    }
+)
+_SECRET_NAME_MARKERS = ("TOKEN", "PASSWORD", "SECRET", "CREDENTIAL", "KEY")
+
+
+def _test_child_env(source: Mapping[str, str], encoded_env: str) -> dict[str, str]:
+    """The allow-listed environment of the ``run_tests`` child, plus its step ``env``.
+
+    A name matching an allowed prefix (``UV_INDEX_*``) is still dropped when it
+    looks like a credential, so an index password never reaches the tests.
+    """
+    inherited = {
+        key: value
+        for key, value in source.items()
+        if key in _TEST_ENV_NAMES
+        or key in _TEST_STEP_ENV_NAMES
+        or (key.startswith(_TEST_ENV_PREFIXES) and not _looks_secret(key))
+    }
+    return {**inherited, **_script_env(encoded_env)}
+
+
+def _looks_secret(name: str) -> bool:
+    return any(marker in name.upper() for marker in _SECRET_NAME_MARKERS)
+
+
+def _run_in_process_group(
+    argv: list[str], *, cwd: str | None, env: dict[str, str] | None, timeout: float | None
+) -> tuple[int, str]:
+    """Run ``argv`` in its own process group; on timeout kill the whole group (issue #1501).
+
+    ``subprocess.run`` kills only the direct child. A ``uv run`` that hands off to
+    pytest then leaves the test tree running, and a background descendant keeps
+    the output pipe open. Killing the group reaches the tree. Raises
+    ``TimeoutExpired`` with the partial output once the group is dead.
+    """
+    proc = subprocess.Popen(
+        argv,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        stdout, _ = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        _kill_process_group(proc.pid)
+        partial = _as_text(exc.stdout)
+        try:
+            proc.communicate(timeout=_KILL_DRAIN_S)
+        except subprocess.TimeoutExpired:
+            if proc.stdout is not None:
+                proc.stdout.close()
+        proc.wait()
+        raise subprocess.TimeoutExpired(exc.cmd, exc.timeout, output=partial) from None
+    return proc.returncode, stdout or ""
+
+
+def _kill_process_group(pgid: int) -> None:
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 def _script_env(encoded: str) -> dict[str, str]:
