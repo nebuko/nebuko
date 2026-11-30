@@ -755,6 +755,21 @@ class TestParseContextBodiesEnv(unittest.TestCase):
 class TestClaudeCredentialGate(unittest.TestCase):
     """ADR 0017 rule 1 is enforced at run time, not only by the linter."""
 
+    def setUp(self):
+        # A bot-triggered environment (a workflow-continue run) must not leak into
+        # these human-triggered cases: _continuation_from_env reads it.
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for key in (
+            "TRIGGER_AUTHOR_LOGIN",
+            "TRIGGER_AUTHOR_TYPE",
+            "TRIGGER_COMMENT_HEADER",
+            "CLAUDE_CREDENTIAL_OWNER",
+            "WORKFLOW_LANE",
+        ):
+            os.environ.pop(key, None)
+
     @staticmethod
     def _agent(backend=None, model_path="claude-code/sonnet", token="CLAUDE_CODE_OAUTH_TOKEN"):
         ref = SimpleNamespace(
@@ -798,6 +813,56 @@ class TestClaudeCredentialGate(unittest.TestCase):
         )
 
         _enforce_harness_credentials(self._agent(backend="claude-code"))
+
+    def test_bot_continuation_on_claude_code_runs_only_with_human_started_state(self):
+        from nebuko.engine.harness.credentials import ClaudeCredentialError, ContinuationContext
+        from nebuko.engine.lib.agent_script.features.run_agent import run_agent as ra
+
+        ctx = ContinuationContext(
+            trigger_login="nebuko[bot]",
+            trigger_type="Bot",
+            trusted_bots=("nebuko[bot]",),
+            comment_header="<!-- workflow-continue -->",
+            started_by="alice",
+        )
+        agent = self._agent(backend="claude-code")
+        original = ra._caller_association
+        ra._caller_association = lambda login: "OWNER" if login == "alice" else None
+        try:
+            ra._enforce_harness_credentials(agent, continuation=ctx)
+            with self.assertRaises(ClaudeCredentialError) as refused:
+                ra._enforce_harness_credentials(
+                    agent, continuation=ContinuationContext(**{**ctx.__dict__, "started_by": None})
+                )
+        finally:
+            ra._caller_association = original
+        self.assertIn("human-started-state", str(refused.exception))
+
+    def test_user_repo_state_on_the_org_shared_token_is_refused(self):
+        from nebuko.engine.harness.credentials import ClaudeCredentialError, ContinuationContext
+        from nebuko.engine.lib.agent_script.features.run_agent import run_agent as ra
+
+        ctx = ContinuationContext(
+            trigger_login="nebuko[bot]",
+            trigger_type="Bot",
+            trusted_bots=("nebuko[bot]",),
+            comment_header="<!-- workflow-continue -->",
+            started_by="alice",
+            credential_owner=None,
+            lane="shared",
+            previous_lane="user-repo",
+            previous_credential_owner="alice",
+        )
+        agent = self._agent(backend="claude-code")
+        original = ra._caller_association
+        ra._caller_association = lambda login: "OWNER" if login == "alice" else None
+        try:
+            with self.assertRaises(ClaudeCredentialError) as refused:
+                ra._enforce_harness_credentials(agent, continuation=ctx)
+        finally:
+            ra._caller_association = original
+        self.assertIn("user-repo lane", str(refused.exception))
+        self.assertIn("alice/nebuko-personal", str(refused.exception))
 
     def test_a_tier_swap_is_checked_too(self):
         from nebuko.engine.harness.credentials import ClaudeCredentialError
@@ -971,3 +1036,245 @@ class TestSubscriptionTokenIsolation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestLaneBinding(unittest.TestCase):
+    """ADR 0017 lane binding: every trigger is checked; only the starter re-baselines."""
+
+    def setUp(self):
+        import tempfile
+
+        from nebuko.engine.lib.agent_script.features.run_agent import run_agent as ra
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        env = patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        for key in (
+            "TRIGGER_AUTHOR_LOGIN", "TRIGGER_AUTHOR_TYPE", "TRIGGER_COMMENT_HEADER",
+            "WORKFLOW_LANE", "CLAUDE_CREDENTIAL_OWNER", "GITHUB_EVENT_NAME",
+            "GITHUB_EVENT_PATH", "GITHUB_REPOSITORY_OWNER", "TRUSTED_BOTS",
+        ):
+            os.environ.pop(key, None)
+        os.environ["RUNNER_TEMP"] = self._tmp.name
+        original = ra._caller_association
+        ra._caller_association = lambda login: "OWNER" if login in {"alice", "bob"} else None
+        self.addCleanup(setattr, ra, "_caller_association", original)
+        self.ra = ra
+
+    def _seed_user_repo_state(self, owner="alice"):
+        from nebuko.engine.lib.workflow_state.state_codec import WorkflowStateCodec
+        from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
+
+        WorkflowStateCodec().save_prev(
+            WorkflowState(
+                workflow="dev-review-loop",
+                started_by=owner,
+                lane="user-repo",
+                credential_owner=owner,
+            )
+        )
+
+    def _human(self, login, header="/nebuko resume"):
+        os.environ["TRIGGER_AUTHOR_LOGIN"] = login
+        os.environ["TRIGGER_AUTHOR_TYPE"] = "User"
+        os.environ["TRIGGER_COMMENT_HEADER"] = header
+
+    @staticmethod
+    def _agent(backend=None, model_path="claude-code/sonnet", token="CLAUDE_CODE_OAUTH_TOKEN"):
+        return TestClaudeCredentialGate._agent(backend, model_path, token)
+
+    def test_human_resume_on_user_repo_state_is_refused(self):
+        from nebuko.engine.harness.credentials import ClaudeCredentialError
+
+        self._seed_user_repo_state("alice")
+        self._human("bob")
+        with self.assertRaises(ClaudeCredentialError) as refused:
+            self.ra._enforce_harness_credentials(self._agent(backend="claude-code"), {})
+        self.assertIn("user-repo lane", str(refused.exception))
+        self.assertIn("re-baseline", str(refused.exception))
+
+    def test_starter_re_baselines_with_a_non_subscription_config(self):
+        from nebuko.engine.lib.workflow_state.state_codec import WorkflowStateCodec
+
+        self._seed_user_repo_state("alice")
+        self._human("alice")
+        agent = self._agent(backend="openhands", model_path="mistral/mistral-large-4", token="MISTRAL_API_KEY")
+        self.ra._enforce_harness_credentials(agent, {})
+        state = WorkflowStateCodec().load_prev().state
+        self.assertEqual(state.lane, "shared")
+        self.assertIsNone(state.credential_owner)
+        self.assertEqual(state.lane_changed_from, "user-repo")
+        self.assertEqual(state.lane_changed_by, "alice")
+
+    def test_non_owner_cannot_re_baseline(self):
+        from nebuko.engine.harness.credentials import ClaudeCredentialError
+
+        self._seed_user_repo_state("alice")
+        self._human("bob")
+        agent = self._agent(backend="openhands", model_path="mistral/mistral-large-4", token="MISTRAL_API_KEY")
+        with self.assertRaises(ClaudeCredentialError) as refused:
+            self.ra._enforce_harness_credentials(agent, {})
+        self.assertIn("rebaseline-owner", str(refused.exception))
+
+    def test_bot_cannot_re_baseline(self):
+        from nebuko.engine.harness.credentials import ClaudeCredentialError
+
+        self._seed_user_repo_state("alice")
+        os.environ["TRIGGER_AUTHOR_LOGIN"] = "nebuko[bot]"
+        os.environ["TRIGGER_AUTHOR_TYPE"] = "Bot"
+        os.environ["TRIGGER_COMMENT_HEADER"] = "<!-- workflow-continue -->"
+        agent = self._agent(backend="openhands", model_path="mistral/mistral-large-4", token="MISTRAL_API_KEY")
+        with self.assertRaises(ClaudeCredentialError) as refused:
+            self.ra._enforce_harness_credentials(agent, {})
+        self.assertIn("lane-binding", str(refused.exception))
+
+    def test_fresh_run_on_a_user_repo_state_is_not_refused(self):
+        self._seed_user_repo_state("alice")
+        self._human("bob", header="/nebuko run workflow --name dev-review-loop")
+        self.ra._enforce_harness_credentials(self._agent(backend="claude-code"), {})
+
+    def test_other_human_step_resume_cannot_move_the_payer(self):
+        from nebuko.engine.harness.credentials import ClaudeCredentialError
+
+        self._seed_user_repo_state("alice")
+        self._human("bob", header="/nebuko run workflow --step plan --config agent-config-mistral.yaml")
+        agent = self._agent(backend="openhands", model_path="mistral/mistral-large-4", token="MISTRAL_API_KEY")
+        with self.assertRaises(ClaudeCredentialError) as refused:
+            self.ra._enforce_harness_credentials(agent, {})
+        self.assertIn("lane-binding", str(refused.exception))
+
+    def test_starter_step_resume_re_baselines_the_lane(self):
+        from nebuko.engine.lib.workflow_state.state_codec import WorkflowStateCodec
+
+        self._seed_user_repo_state("alice")
+        self._human("alice", header="/nebuko run workflow --step plan --config agent-config-mistral.yaml")
+        agent = self._agent(backend="openhands", model_path="mistral/mistral-large-4", token="MISTRAL_API_KEY")
+        self.ra._enforce_harness_credentials(agent, {})
+        state = WorkflowStateCodec().load_prev().state
+        self.assertEqual(state.lane, "shared")
+        self.assertEqual(state.lane_changed_by, "alice")
+
+    def test_starter_step_resume_on_a_subscription_config_is_refused(self):
+        from nebuko.engine.harness.credentials import ClaudeCredentialError
+
+        self._seed_user_repo_state("alice")
+        self._human("alice", header="/nebuko run workflow --step plan")
+        with self.assertRaises(ClaudeCredentialError) as refused:
+            self.ra._enforce_harness_credentials(self._agent(backend="claude-code"), {})
+        self.assertIn("rebaseline-config", str(refused.exception))
+
+    def test_untrusted_only_thread_fails_closed(self):
+        from nebuko.engine.harness.credentials import ClaudeCredentialError
+        from nebuko.engine.lib.workflow_state.state_codec import WorkflowStateCodec
+
+        WorkflowStateCodec().mark_untrusted_handoff(True)
+        self._human("bob")
+        with self.assertRaises(ClaudeCredentialError) as refused:
+            self.ra._enforce_harness_credentials(self._agent(backend="claude-code"), {})
+        message = str(refused.exception)
+        self.assertIn("user-repo lane", message)
+        self.assertIn("not a lane violation", message)
+        self.assertIn("nebuko[bot]", message)
+        self.assertIn("/nebuko run workflow", message)
+
+    def test_untrusted_only_thread_is_not_refused_on_a_fresh_run(self):
+        from nebuko.engine.lib.workflow_state.state_codec import WorkflowStateCodec
+
+        WorkflowStateCodec().mark_untrusted_handoff(True)
+        self._human("bob", header="/nebuko run workflow --name dev-review-loop")
+        self.ra._enforce_harness_credentials(self._agent(backend="claude-code"), {})
+
+    def test_newer_schema_lane_state_fails_closed(self):
+        import json
+
+        from nebuko.engine.harness.credentials import ClaudeCredentialError
+        from nebuko.engine.lib.workflow_state.state_codec import (
+            HANDOFF_FILENAME,
+            STATE_SCHEMA_VERSION,
+            WorkflowStateCodec,
+        )
+
+        self._seed_user_repo_state("alice")
+        path = os.path.join(self._tmp.name, HANDOFF_FILENAME)
+        with open(path, encoding="utf-8") as handle:
+            raw = json.load(handle)
+        raw["schema_version"] = STATE_SCHEMA_VERSION + 1
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(raw, handle)
+        self.assertTrue(WorkflowStateCodec().load_prev().refused_newer_lane)
+        self._human("bob")
+        with self.assertRaises(ClaudeCredentialError) as refused:
+            self.ra._enforce_harness_credentials(self._agent(backend="claude-code"), {})
+        self.assertIn("user-repo lane", str(refused.exception))
+
+    def test_corrupt_handoff_does_not_read_as_a_user_repo_lane(self):
+        from nebuko.engine.lib.workflow_state.state_codec import HANDOFF_FILENAME
+
+        with open(os.path.join(self._tmp.name, HANDOFF_FILENAME), "w", encoding="utf-8") as handle:
+            handle.write("{not json")
+        self._human("bob")
+        self.ra._enforce_harness_credentials(self._agent(backend="claude-code"), {})
+
+    def test_repository_dispatch_event_file_binds_the_user_repo_lane(self):
+        import json
+
+        from nebuko.engine.lib.workflow_state.workflow_state import (
+            dispatch_actor_from_event,
+            lane_binding_from_env,
+        )
+
+        event = os.path.join(self._tmp.name, "event.json")
+        with open(event, "w", encoding="utf-8") as handle:
+            json.dump({"client_payload": {"actor": "alice"}}, handle)
+        os.environ.update(
+            GITHUB_EVENT_NAME="repository_dispatch",
+            GITHUB_EVENT_PATH=event,
+            GITHUB_REPOSITORY_OWNER="alice",
+        )
+        actor = dispatch_actor_from_event(os.environ)
+        self.assertEqual(lane_binding_from_env(os.environ, actor), ("user-repo", "alice"))
+        os.environ["GITHUB_REPOSITORY_OWNER"] = "nebuko"
+        self.assertEqual(lane_binding_from_env(os.environ, actor), (None, None))
+
+    def _bot_dispatch_env(self, payload_actor):
+        import json
+
+        event = os.path.join(self._tmp.name, "event.json")
+        with open(event, "w", encoding="utf-8") as handle:
+            json.dump({"client_payload": {"actor": payload_actor}}, handle)
+        os.environ.update(
+            GITHUB_EVENT_NAME="repository_dispatch",
+            GITHUB_EVENT_PATH=event,
+            GITHUB_ACTOR="nebuko-staging[bot]",
+            GITHUB_REPOSITORY="alice/nebuko-personal",
+            GITHUB_REPOSITORY_OWNER="alice",
+        )
+        for key in ("TRIGGER_AUTHOR_LOGIN", "TRIGGER_AUTHOR_TYPE"):
+            os.environ.pop(key, None)
+
+    def test_bot_created_dispatch_with_owner_payload_binds_the_user_repo_lane(self):
+        from nebuko.engine.harness.credentials import authorize_lane_binding
+        from nebuko.engine.lib.resolve_config.sub_domains.dispatch_actor.dispatch_actor import (
+            personal_dispatch_actor,
+        )
+
+        self._bot_dispatch_env("alice")
+        ctx = self.ra._trigger_facts_from_env()
+        self.assertEqual((ctx.trigger_login, ctx.trigger_type), ("", ""))
+        self.assertIsNone(self.ra._continuation_from_env())
+        self.assertEqual((ctx.lane, ctx.credential_owner), ("user-repo", "alice"))
+        self.assertTrue(authorize_lane_binding(ctx).allowed)
+        self.assertEqual(personal_dispatch_actor(os.environ), ("alice", ""))
+
+    def test_bot_created_dispatch_with_other_payload_actor_is_not_the_user_lane(self):
+        from nebuko.engine.lib.resolve_config.sub_domains.dispatch_actor.dispatch_actor import (
+            REASON_NOT_OWNER,
+            personal_dispatch_actor,
+        )
+
+        self._bot_dispatch_env("mallory")
+        ctx = self.ra._trigger_facts_from_env()
+        self.assertEqual((ctx.lane, ctx.credential_owner), (None, None))
+        self.assertEqual(personal_dispatch_actor(os.environ), ("mallory", REASON_NOT_OWNER))

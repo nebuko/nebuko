@@ -123,14 +123,14 @@ the `runner_strategy` workflow input and the computed `runs-on` are not on
 main yet. `docs/claude-code.md` documents only the hosted path until then.
 
 **Lane D — per-user credential repo + App bridge (decided, not implemented).**
-Each user keeps a private `<login>/nebuko-claude-code` repo holding their own
+Each user keeps a private `<login>/nebuko-personal` repo holding their own
 `CLAUDE_CODE_OAUTH_TOKEN` secret, plus a thin workflow pinned to the reusable
 workflow's SHA. The GitHub App (webhook endpoint on the token broker, which
 already holds the App key) bridges org-repo events:
 
 ```
 issue_comment(created) → CALLER_AUTH checks → actor = comment.user.login
-  → target = "{actor}/nebuko-claude-code"        # deterministic, no mapping table
+  → target = "{actor}/nebuko-personal"        # deterministic, no mapping table
   → mint 1h installation tokens (user repo, org repo)
   → POST /repos/{target}/dispatches  (event_type: nebuko-run,
        client_payload: { actor, org_repo, issue_number, prompt_body, gh_token })
@@ -244,6 +244,17 @@ instrument is `claude setup-token`. Rejected.
 side-calls or provider routing). Rule 1 violation; also technically fragile
 (the token is a bearer validated for the binary's flows). Rejected.
 
+## Amendment: single-job lane (issue #1457)
+
+For the `user-repo` lane, bot-comment continuation routing is replaced by a
+single job. The engine's step driver runs the next automatic step in the same
+process, on the same runner, under the same human trigger (`TRIGGER_AUTHOR_*`
+stays the starter), so no bot comment hops back into the user repo and no org
+token is minted for a continuation. Step comments carry no continue token. The
+`lane-binding` guard stays as the safety net. Stops (gate, hold, failure, new
+human comment, budget, expired token) end the job; the next step needs a human
+comment or an explicit `step` dispatch.
+
 ## Consequences
 
 ### Implementation roadmap
@@ -312,3 +323,155 @@ says "bring your own subscription", never "we provide Claude". Users who
 force a violation (shared secrets, custom cross-label workflows) do so as
 their own visible act against their own accounts — and guards 1–5 make the
 casual path impossible.
+
+### Bot continuations (#1424)
+
+Guard 3 refuses bot actors, schedule and actor-less runs. A bot-authored
+continuation comment (`workflow-continue` / `bot-trigger` in its first two
+lines, author in `TRUSTED_BOTS`) may run claude-code only when the previous
+WORKFLOW_STATE's `started_by` is a non-bot human who still holds a
+CALLER_AUTH association (and equals the credential owner in the per-user lane).
+The engine enforces this in `run_agent._enforce_harness_credentials`. The
+Lane D bridge (token-broker#53) needs the same rule; that is tracked there.
+
+#### Verified dispatch actor (#1490)
+
+A broker-created `repository_dispatch` is made with the App installation token,
+so `github.actor` is the bot (`nebuko-staging[bot]`) and not the human. Guard 3
+therefore takes the initiator from `client_payload.actor`, and only when that
+equals `github.repository_owner`, a value GitHub sets. The bot is transport
+only: the broker has already checked that the commenter holds a write
+association on the project repo, and it dispatches only to
+`{commenter}/nebuko-personal`. A dispatch whose payload actor is not the owner,
+a `schedule` or actor-less event, and a bot on any other event are still refused.
+This widens Guard 3's "no bot-started runs on a personal credential" for
+owner-verified dispatches; the engine's `personal_dispatch_actor` is the shared
+check behind it.
+
+### Lane binding (user-repo continuations)
+
+A workflow started in a user's own `<login>/nebuko-personal` repo (Lane D)
+records `lane: user-repo` and `credential_owner: <login>` in WORKFLOW_STATE
+(login only, never a secret). The fields come from the `WORKFLOW_LANE` and
+`CLAUDE_CREDENTIAL_OWNER` env vars on the first step and are carried forward by
+every later transition.
+
+`run_agent._enforce_harness_credentials` refuses a bot continuation whose
+previous state has `lane: user-repo` unless this run is in the same lane
+(`WORKFLOW_LANE=user-repo`) for the same `credential_owner`. This applies to
+every backend: a continuation that would move the payer or the model silently
+(for example the org's shared claude-code token, or an API-key profile) is
+refused with a message to resume in `<login>/nebuko-personal`. Human-triggered
+runs are not continuations and are not bound by this rule.
+
+Routing continuations to the user repo is option A of the design issue. The
+bridge (token-broker#53) owns it. It must accept `nebuko[bot]` continuations
+whose `started_by` owns a `<login>/nebuko-personal` repo and dispatch there,
+with `client_payload` carrying `step`, `agent_config` and `lane`. Until it lands,
+Lane D continuations are refused at the first hand-off (option C), never run on
+another payer (option B is not used silently).
+
+#### Dispatch payload contract (Lane D)
+
+- `client_payload.step` (optional): the step to run. Missing or blank means the
+  workflow's first step, so today's dispatch is unchanged.
+- `client_payload.agent_config` (optional): the agent config to run that step with.
+- The engine reads `step` and `agent_config` from the event's `client_payload`
+  (`Trigger.step` / `Trigger.agent_config`); the template does not forward them through
+  `with:`, so no reusable-workflow input is needed. The template never forwards
+  `lane` or `credential_owner`: the engine
+  derives the lane from a `repository_dispatch` run (owner = `GITHUB_REPOSITORY_OWNER`,
+  actor = `client_payload.actor`). `WORKFLOW_LANE` and `CLAUDE_CREDENTIAL_OWNER` are
+  overrides only, and the guard must hold when they are absent (ADR-0008: no
+  credential travels through `with:`).
+- **Re-baseline rule:** a fresh `/nebuko run workflow` (no `--step`) starts a new
+  workflow. It takes the shared lane unless its own run is in a user repo, so the
+  previous state's lane and owner are not carried into it. Continuations carry the
+  lane forward.
+- **Trusted-state rule:** only a state written by a trusted (bot) author is read as
+  the lane source. A thread whose only state comments are untrusted, or whose hand-off
+  is undecodable, is treated as user-repo (fail closed).
+- **Older engines:** the codec refuses a state with `schema_version` above the
+  engine's when it carries a lane, and a refused hand-off is treated as untrusted.
+  This does not protect a user repo pinned to an older reusable workflow, which drops
+  the lane on re-encode. That residual risk is documented here; pin bumps are not
+  automated by this change.
+
+### Lane flags and personal-lane config (issue #1479)
+
+- Grammar: `--personal` and `--project` are valueless flags on `run`, `resume`,
+  `approve gate` and `reject gate`; both together is refused. The project side
+  skips a comment carrying `--personal` with no reply and no label change; the
+  broker dispatches it to the personal repo, where the flag is consumed.
+- The personal repo is recognised by `GITHUB_REPOSITORY` ending in
+  `/nebuko-personal`, a value GitHub sets for the run.
+- Lane D needs the reusable workflow to check the personal repo out read-only at
+  `.nebuko-personal` (default branch, `persist-credentials: false`) before the
+  engine step. That step is not applied in this change (issue 1483 tracks the
+  workflow patch). Until a human applies it, a personal run has no checkout: it
+  reads only the shipped `defaults/agents`, and its first comment says the
+  checkout is missing. The personal lane resolves its agent config in that
+  checkout, then the shipped `defaults/agents`. It never reads
+  the project's `.nebuko/agents`, and it checks the config's `api_token_env`
+  secrets against the personal environment only.
+- Config name order: `--config`, the previous state (dropped on a takeover or
+  lane switch), the personal manifest (personal lane only, `agent_config` only),
+  the project manifest, then the shipped default. The previous state sits before
+  the manifests on purpose: a resumed run keeps the config it started with, so an
+  edited manifest does not change a run mid-flight. A previous name that no longer
+  resolves warns and falls back to the manifests and default, in both lanes.
+- Caller trade-off: the project caller's `if:` skips only the exact one-flag
+  shapes `/nebuko run workflow|approve gate|reject gate|resume --personal` (one
+  line, no other flag). A GitHub expression cannot count flags, read a value or
+  inspect a later line, so every other comment starts a runner and the engine's
+  `parse_trigger` (first line only) skips or answers it. Pinned by
+  `test_caller_personal_guard.py`, which runs the condition over the shared
+  samples and asserts that no project run row is skipped.
+- Gate decisions via dispatch: see "Gate decisions via dispatch (issue #1482)".
+
+
+### Gate decisions via dispatch (issue #1482)
+
+A dispatched `/nebuko approve gate` or `reject gate` to the personal repo decides
+the gate as the repository owner, when the engine verifies that owner. The
+anchor is computed in the engine from values GitHub sets:
+
+- **Trusted:** `GITHUB_EVENT_NAME` (`repository_dispatch`), `GITHUB_REPOSITORY`
+  (ends with `/nebuko-personal`), `GITHUB_REPOSITORY_OWNER`, and `REPO_NAME` (the
+  dispatched `org_repo`). The actor must equal the owner. Then the engine runs a
+  permission lookup on the project repo: `gh api repos/<project>/collaborators/<actor>/permission`.
+  Write, maintain or admin is needed. The decision is recorded with the actor as
+  `decided_by`.
+- **Not trusted:** the caller workflow's files and owner guard, its flags, its env,
+  and the credential. The caller guard is the user's own file, so it cannot be an
+  anchor. The lane check and the gate check share one function
+  (`verify_dispatch_actor` calls `personal_dispatch_actor`), so the owner rule is
+  implemented once.
+- **Lookup token:** `GH_TOKEN` in the engine step. The reusable workflow sets it
+  from the caller's `GH_PAT` (the payload `gh_token`) when present, otherwise from
+  the broker. The token only reads the permission; it is never an identity.
+  Without a token the gate is refused.
+- **Project repo from the payload.** `REPO_NAME` comes from the dispatched
+  `org_repo`, but the gate is decided on that repository's issue. A forged
+  `org_repo` only selects a repository where the actor already has authority.
+  `GITHUB_REPOSITORY` is never used, because the owner has admin on their own
+  personal repo.
+- **Outcomes.** Anything except write, maintain or admin fails closed, with a
+  `gate_noop` notice that names a coarse reason and no token:
+  - `no-write-access`: GitHub answered with `read`, `triage` or `none`. A
+    non-collaborator is expected to get `none` with HTTP 200; this is not yet
+    measured.
+  - `lookup-refused-by-github`: HTTP 403 or 404. This is not evidence of missing
+    write access. The notice says so.
+  - `lookup-timed-out` (30 s), `lookup-unavailable` (no network or no `gh`),
+    `no-project-token`, `no-project-repo`: the lookup did not run or did not answer.
+  - Not the owner, or not a personal-repo dispatch: refused as before; the
+    project repo's dispatch path is unchanged.
+- **Measurement not yet done.** Whether a token minted by the broker can read
+  `collaborators/{user}/permission` on the project repo is not verified. A human
+  must test once with a token minted by the staging App, dispatch `approve gate`
+  at a held gate, and record the result here. If the lookup returns HTTP 403, the
+  broker must add the repository permission GitHub names for this endpoint
+  (follow-up to token-broker#53); that permission is not yet identified. Until the
+  test passes, the gate stays undecidable from the personal lane (fail closed).
+  Result: _pending human test_.

@@ -56,6 +56,62 @@ steps:
 
 ---
 
+## Selecting the Agent Config per Run (`--config`)
+
+The agent config is normally chosen per repo — the comment-trigger workflow's
+`agent_config_path` input, or `agent_config` in `.nebuko/nebuko.yaml` (issue
+#1176 territory). To compare providers in a parity run without editing either
+file, select the config for **one run** from the command itself (issue #1389):
+
+```
+/nebuko run workflow --name dev-review-loop --config agent-config-anthropic.yaml
+```
+
+- A **bare file name** resolves through the same layered precedence as
+  `AGENT_CONFIG_PATH`: `<caller>/.nebuko/agents/` first, then the shipped
+  `defaults/agents/`. A value containing a path separator is
+  caller-workspace-relative.
+- An **unknown** value is a terminal command attempt: the thread gets a usage
+  reply that lists the configs available in both roots, and no agent runs
+  ([ADR-0011](./adr/0011-command-attempts-resolved-by-grammar.md)).
+- The choice is **persisted in workflow state** (`agent_config`), so every
+  later hand-off comment — each one is a new job — keeps the same config. A
+  later command carrying its own `--config` overrides it; omit the flag to keep
+  the persisted choice.
+- Anyone who can post a `/nebuko` command may use it. The flag can select any
+  config whose secrets the workflow already holds.
+
+> ⚠️ **Warning.** Selecting a config that uses your personal Anthropic
+> subscription (`CLAUDE_CODE_OAUTH_TOKEN`, `claude-code` backend) for automated
+> runs may violate the subscription's terms of service and get the account
+> banned. The default config stays `agent-config-mistral.yaml`; choosing
+> claude-code for a bot-driven workflow is a deliberate human decision (ADR-0017
+> guard 3).
+>
+> Guard 3 refuses bot actors, except a `TRUSTED_BOTS` continuation comment
+> whose first two lines carry a continuation marker. The engine then requires
+> the workflow's `started_by` to be a non-bot human who is still
+> OWNER/MEMBER/COLLABORATOR (and the credential owner in the per-user lane).
+> Lane D no longer routes bot continuations (single-job lane, #1457): the
+> user-repo workflow runs its steps in one job, so the bridge (token-broker#53)
+> only turns a human comment into a dispatch to that human's repo.
+>
+> **Lane binding (`lane-binding`).** A workflow started in a user's own
+> `<login>/nebuko-personal` repo records `lane: user-repo` and
+> `credential_owner: <login>`. A bot continuation is refused with rule
+> `lane-binding` unless it runs in that same lane for the same owner. Refusal
+> messages:
+> - Lane mismatch: `the workflow runs in the user-repo lane; this run's lane is
+>   '<lane>'`, with the fix "resume in `<login>/nebuko-personal`".
+> - Untrusted thread: `no trusted workflow state was found on this thread`. This is
+>   not a lane violation. Resume in the owner's repo, or start over with
+>   `/nebuko run workflow`.
+>
+> A fresh `/nebuko run workflow` does not inherit the previous lane (see ADR 0017,
+> re-baseline rule).
+
+---
+
 ## Step Instructions (`prompt`)
 
 A step can carry a `prompt:` field with a standing instruction that is
@@ -685,7 +741,7 @@ because its comment is the free-form data payload downstream steps consume.
 
 | Workflow | File | One-line description |
 |----------|------|---------------------|
-| `default` | [`default.yaml`](../defaults/workflows/default.yaml) | Standard dev chain: analyze → context → plan → implement → review |
+| `default` | [`default.yaml`](../defaults/workflows/default.yaml) | Standard dev chain: analyze → context → plan → implement → git_diff → run_tests → review |
 | `think` | [`think.yaml`](../defaults/workflows/think.yaml) | Thinking only — analyze + context + plan, no implementation |
 | `review-only` | [`review-only.yaml`](../defaults/workflows/review-only.yaml) | Standalone single-shot code review |
 | `dev-review-loop` | [`dev-review-loop.yaml`](../defaults/workflows/dev-review-loop.yaml) | Reusable sub-workflow: one plan step with review, loops on rejection |
@@ -697,7 +753,7 @@ because its comment is the free-form data payload downstream steps consume.
 ### default
 
 ```
-analyze (architect) → context (context) → plan (architect) ──approved──► implement (dev) → review (review) ◆
+analyze (architect) → context (context) → plan (architect) ──approved──► implement (dev) → git_diff → run_tests → review (review) ◆
                                                     │rejected
                                                     └────────► context (loop)
 ```
@@ -705,6 +761,41 @@ analyze (architect) → context (context) → plan (architect) ──approved─
 Trigger: `@@architect`. The standard development cycle used when a human hands a
 problem to the system. The `plan` step can loop back to `context` when the
 plan is rejected (insufficient context).
+
+After `implement` the engine runs two script steps, so review judges evidence
+the dev agent did not write. `git_diff` writes `git diff --stat` and the full
+diff against the base commit the engine resolved once per run (`NEBUKO_BASE_SHA`). `run_tests` runs the manifest's
+`test_command` (see [configuration](configuration.md)). A failing run is
+evidence for review, not a stop. With no `test_command`, `run_tests` reports
+`no test_command configured in .nebuko/nebuko.yaml` and review says there is no
+test evidence. Review does not run the suite itself and calls a failure
+pre-existing only with a run of that test on the base branch.
+
+Trust model: `test_command` is read from the base branch's committed manifest,
+so a branch cannot change the command that runs. The base is resolved once per
+run, before the first step (`NEBUKO_BASE_BRANCH` else `origin/HEAD` else `main`);
+the working-tree manifest is never read for it, and no later step re-reads the
+refs, so an agent step in the same checkout cannot move them. The tests themselves are the
+branch's code (a `conftest.py` on the branch runs inside the engine job, next
+to the provider and GitHub secrets).
+
+`run_tests` sets `NEBUKO_MERGE_MAIN=0`, like `git_diff`: both show and test the
+branch head, the tree the dev pushed. The cost is one case: a semantic conflict
+with newer base commits (no textual conflict) shows up in CI on the merge commit,
+not in `run_tests`. A branch that textually conflicts cannot be merged anyway.
+
+Shipped workflows and variants that carry an `implement` → `review` cycle:
+
+| File | Decision |
+|------|----------|
+| `defaults/workflows/default.yaml` | Runs `git_diff` and `run_tests` (shipped). |
+| `defaults/workflows/dev-review-loop.yaml` | Runs `git_diff` and `run_tests` (shipped; reused by plan-orchestration). |
+| `.nebuko/workflows/default-with-output.yaml` | Follows the shipped default: same two steps and review inputs. |
+| `.nebuko/workflows/dev-review-loop.yaml` | Deleted: the shipped file now does the same. |
+| `.nebuko/workflows/plan-dev-review-cmd.yaml`, `red-test-review-loop.yaml` | Keep their own evidence steps; not changed here. They still name `origin/main` and do not read `base_branch`. Follow-up. |
+| `.nebuko/workflows/root-cause.yaml`, `defaults/workflows/spec-driven-impl.yaml`, `spec-tdd.yaml` | Not dev-review rounds for the default cycle; unchanged. |
+| `defaults/workflows/plan-orchestration.yaml` | Unchanged; its per-step dev rounds run the shipped `dev-review-loop` sub-workflow, so they get the evidence steps. |
+| `defaults/workflows/review-only.yaml` | Unchanged; no `dev` step, so there is no implement round to evidence. |
 
 The `plan` step is a single `human_gate:plan`: @@architect emits **one** planning
 artifact — visible `Context (root cause)`, `Decision` (design + Object Design
@@ -742,12 +833,13 @@ step in the same workflow — used for ad-hoc review requests and nightly review
 ### dev-review-loop
 
 ```
-implement (dev) → review (review) ──approved──► ◆
-                              └─rejected─► implement (loop)
+implement (dev) → git_diff → run_tests → review (review) ──approved──► ◆
+                                                  └─rejected─► implement (loop)
 ```
 
 Trigger: `@@dev`. A **reusable sub-workflow**: it executes a *single* plan
-step with review and loops until the reviewer approves. It is not typically
+step, then review on the engine-run diff and test results (the same evidence
+steps as `default`, see above), and loops until the reviewer approves. It is not typically
 started directly — it is referenced per-step from a dynamically generated
 `tmp_impl/workflow.yaml` (see `plan-orchestration`).
 

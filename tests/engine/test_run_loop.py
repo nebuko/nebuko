@@ -62,6 +62,7 @@ from nebuko.engine.lib.git import branch_scaffold
 from nebuko.engine.lib.git import git_session
 from nebuko.engine.lib.git import pr_finalize
 from nebuko.engine.lib.agent_script.features.run_agent.run_outcome import OutcomeStatus
+from nebuko.engine.lib.repo_resolution import resolve_repo
 from nebuko.engine.lib.workflow_state import extract_state_from_body
 from nebuko.engine.lib.workflow_state.step_output_record import StepOutputRecord
 
@@ -792,6 +793,7 @@ class TestGitSeamsAnchorAtCallerWorkspace:
         self, tmp_path, monkeypatch
     ):
         caller = self._caller_checkout(tmp_path)
+        self._git(caller, "checkout", "-b", "feature/work")
         engine = self._caller_anchored_engine(tmp_path, monkeypatch, caller)
         (caller / "work.txt").write_text("work\n", encoding="utf-8")
 
@@ -805,7 +807,7 @@ class TestGitSeamsAnchorAtCallerWorkspace:
             str(tmp_path / "caller-origin.git"),
             "log",
             "--oneline",
-            "main",
+            "feature/work",
         )
         assert "work" in pushed or "nebuko" in pushed
 
@@ -1937,6 +1939,58 @@ class TestStepSkipKindIsOnlyForAStop:
         )
 
         assert kind == "terminal"
+
+
+class TestHumanActionNoticeIdentity:
+    """Issue #1296: a direct agent call leaves the resolver's identity empty.
+
+    The notice must then fall back to the workflow state, and a pending gate's
+    step is the authoritative step to name.
+    """
+
+    def test_direct_call_at_a_gate_renders_workflow_and_step_from_state(self, tmp_path):
+        from nebuko.engine.lib.workflow_state.sub_domains.gate_lock.gate_lock import GateLock, GateStatus
+        from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
+
+        engine = _engine(tmp_path)
+        state = WorkflowState(
+            workflow="spec-tdd",
+            step="plan",
+            started_by="olivier-norture",
+            gate=GateLock(step="plan", status=GateStatus.ARMED),
+        )
+
+        notice = engine.human_action_notice(
+            turn_outcome=_outcome("approved"),
+            agent_ran=True,
+            state=state,
+            resolved={},
+        )
+
+        assert notice is not None
+        assert notice.kind == "awaiting_approval"
+        body = notice.render()
+        assert "workflow **spec-tdd** is waiting for your approval at step `plan`" in body
+        assert "/nebuko approve gate" in body
+        assert "/nebuko reject gate" in body
+        assert "****" not in body
+
+    def test_resolver_identity_still_wins_over_state(self, tmp_path):
+        from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
+
+        engine = _engine(tmp_path)
+        state = WorkflowState(workflow="spec-tdd", step="context", started_by="olivier-norture")
+
+        notice = engine.human_action_notice(
+            turn_outcome=_outcome("hold", hold_kind="awaiting_input"),
+            agent_ran=True,
+            state=state,
+            resolved={"WORKFLOW_NAME": "default", "WORKFLOW_STEP": "plan"},
+        )
+
+        assert notice is not None
+        assert notice.workflow == "default"
+        assert notice.step == "plan"
 
 
 class TestHumanActionNoticeOnAnAdvance:
@@ -3481,6 +3535,120 @@ class TestIssueBodyContext:
             "@@dev fix it\n\n"
             "## Recent thread\n\n_(no prior thread)_"
         )
+
+
+class TestDispatchIssueBody:
+    """A repository_dispatch run shows the target issue's body, not the command (#1455)."""
+
+    @staticmethod
+    def _dispatch_prompt(tmp_path, monkeypatch, mocker, issue_reader) -> str:
+        import nebuko.engine.run_loop as run_loop
+
+        event = tmp_path / "event.json"
+        event.write_text(
+            json.dumps(
+                {
+                    "client_payload": {
+                        "actor": "olivier-norture",
+                        "prompt_body": "/nebuko run workflow",
+                        "issue_number": 1414,
+                        "org_repo": "olivier-norture/git-flow-ai",
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "repository_dispatch")
+        monkeypatch.setenv("GITHUB_REPOSITORY", "olivier-norture/git-flow-ai")
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path))
+        mocker.patch(
+            "nebuko.engine.lib.resolve_config.resolve_config._fetch_workflow_state_from_history",
+            return_value=None,
+        )
+        mocker.patch("nebuko.engine.lib.github_client.get_issue", side_effect=issue_reader)
+        mocker.patch(
+            "nebuko.adapters.github.GitHubAdapter.load_context_entries", return_value=[]
+        )
+        mocker.patch(
+            "nebuko.adapters.github.GitHubAdapter.load_raw_thread",
+            return_value=(None, []),
+        )
+        run = mocker.patch.object(
+            run_loop.Engine, "run", autospec=True, return_value=mocker.Mock(exit_code=0)
+        )
+        run_loop.main(["--adapter", "github", "--repo", "olivier-norture/git-flow-ai"])
+        engine = run.call_args[0][0]
+        trigger = engine._with_dispatch_issue_body(engine.normalize())
+        return engine._render_context({_TRIGGER_KEY: trigger}, [])
+
+    def test_issue_body_appears_once_and_the_command_is_not_the_request(
+        self, tmp_path, monkeypatch, mocker
+    ):
+        rendered = self._dispatch_prompt(
+            tmp_path,
+            monkeypatch,
+            mocker,
+            lambda repo, number: {"body": "Add the retry budget to the sync job."},
+        )
+
+        assert rendered.count("Add the retry budget to the sync job.") == 1
+        assert "**Issue body:**\nAdd the retry budget" in rendered
+        assert "/nebuko run workflow" not in rendered
+
+    def test_unreadable_issue_keeps_the_run_with_no_issue_body(
+        self, tmp_path, monkeypatch, mocker
+    ):
+        def unreadable(repo, number):
+            raise RuntimeError("HTTP 404")
+
+        rendered = self._dispatch_prompt(tmp_path, monkeypatch, mocker, unreadable)
+
+        assert "**Issue body:**" not in rendered
+        assert "## Recent thread" in rendered
+
+    def test_comment_trigger_does_not_refetch_the_issue(self, tmp_path, mocker):
+        import nebuko.engine.run_loop as run_loop
+
+        get_issue = mocker.patch("nebuko.engine.lib.github_client.get_issue")
+        trigger = _trigger(body="@@dev fix it", issue_body="the real task")
+        engine = _engine(tmp_path, trigger=trigger)
+
+        assert engine._with_dispatch_issue_body(trigger) is trigger
+        get_issue.assert_not_called()
+        assert run_loop._is_bare_command("/nebuko run workflow") is True
+
+
+@pytest.mark.parametrize(
+    ("text", "bare"),
+    [
+        ("/nebuko run workflow", True),
+        ("/nebuko run workflow --name dev-review-loop", True),
+        ("/nebuko force-step --name implement", True),
+        ("/nebuko run workflow fix the login bug", False),
+        ("/nebuko --flag", True),
+        ("/nebuko", False),
+        ("make it so", False),
+        ("", False),
+    ],
+)
+def test_is_bare_command(text, bare):
+    from nebuko.engine.run_loop import _is_bare_command
+
+    assert _is_bare_command(text) is bare
+
+
+def test_is_bare_command_is_linear_on_adversarial_input():
+    import time
+
+    from nebuko.engine.run_loop import _is_bare_command
+
+    flags = " ".join(f"--a{n}" for n in range(200))
+    text = f"/nebuko {flags} BAD!"
+    started = time.perf_counter()
+    assert _is_bare_command(text) is False
+    assert time.perf_counter() - started < 0.5
 
 
 class TestHistoryWindowInjection:
@@ -5099,6 +5267,8 @@ class TestTwoStepWorkflowPrompt:
 
     def test_the_review_prompt_is_exactly_the_previous_output_and_the_issue(self, tmp_path):
         engine = self._engine_after_plan_and_implement(tmp_path)
+        # The first review has not run yet: the thread ends at implement.
+        engine._context_state["entries"] = self._entries()[:-2]
         resolved = self._resolved(tmp_path, "review")
         engine._run_resolved["resolved"] = resolved
 
@@ -5108,8 +5278,10 @@ class TestTwoStepWorkflowPrompt:
 
         assert "ROLE PROMPT" in prompt
         assert "STEP REVIEW PROMPT" in prompt
+        # The shipped review declares its inputs (issue #1475); the implement
+        # output is still the only one that reaches the prompt.
         selection = engine._context_selection()
-        assert selection.mode == InjectionMode.IMPLICIT_PREVIOUS
+        assert selection.mode == InjectionMode.DECLARED
         assert [entry.body for entry in selection.entries] == ["IMPLEMENT OUTPUT BODY"]
         assert "IMPLEMENT OUTPUT BODY" in prompt
         assert prompt.count("IMPLEMENT OUTPUT BODY") == 1
@@ -5149,7 +5321,7 @@ class TestTwoStepWorkflowPrompt:
         prompt = engine.build_prompt(resolved, [], step_scope=None)
 
         selection = engine._context_selection()
-        assert selection.mode == InjectionMode.IMPLICIT_PREVIOUS
+        assert selection.mode == InjectionMode.DECLARED
         assert [entry.kind for entry in selection.entries] == [
             ContextKind.AGENT_OUTPUT
         ]
@@ -5357,8 +5529,19 @@ class TestPrFinalizerWiring:
         seen: dict[str, object] = {}
 
         class _Finalizer:
-            def __init__(self, issue_title="", *, interrupted=False):
+            def __init__(
+                self,
+                issue_title="",
+                *,
+                interrupted=False,
+                issue_number=None,
+                repo="",
+                issue_repo="",
+            ):
                 seen["interrupted"] = interrupted
+                seen["issue_number"] = issue_number
+                seen["repo"] = repo
+                seen["issue_repo"] = issue_repo
 
             def finalize(self):
                 return pr_finalize.PrFinalizeResult(ok=True, skipped=True)
@@ -5368,6 +5551,10 @@ class TestPrFinalizerWiring:
         engine._pr_finalize(agent_result)
 
         assert seen["interrupted"] is interrupted
+        trigger = engine._active_trigger()
+        expected_number = trigger.number if trigger is not None and trigger.number > 0 else None
+        assert seen["issue_number"] == expected_number
+        assert seen["repo"] == resolve_repo(engine.env, trigger)
 
     def _run(self, monkeypatch, root, *, pr=None, invoke=None):
         engine = _engine_at_root(root.parent, root)
@@ -5494,3 +5681,439 @@ class TestPrFinalizerWiring:
         assert state.pull_request.url == (
             "https://github.com/olivier-norture/git-flow-ai/pull/42"
         )
+
+
+class TestRepositoryDispatchSeed:
+    """``client_payload.step`` / ``agent_config`` seed a dispatch run (ADR 0017, #1099)."""
+
+    @staticmethod
+    def _resolve_dispatch(tmp_path, monkeypatch, mocker, **client_payload):
+        import nebuko.engine.run_loop as run_loop
+
+        event = tmp_path / "event.json"
+        event.write_text(
+            json.dumps(
+                {
+                    "client_payload": {
+                        "actor": "olivier-norture",
+                        "prompt_body": "/nebuko run workflow --name dev-review-loop",
+                        "issue_number": 1447,
+                        "org_repo": "olivier-norture/git-flow-ai",
+                        **client_payload,
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "repository_dispatch")
+        monkeypatch.setenv("GITHUB_REPOSITORY", "olivier-norture/git-flow-ai")
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path))
+        mocker.patch(
+            "nebuko.engine.lib.resolve_config.resolve_config._fetch_workflow_state_from_history",
+            return_value=None,
+        )
+        run = mocker.patch.object(
+            run_loop.Engine, "run", autospec=True, return_value=mocker.Mock(exit_code=0)
+        )
+        run_loop.main(["--adapter", "github", "--repo", "olivier-norture/git-flow-ai"])
+        engine = run.call_args[0][0]
+        return engine.resolve(engine.normalize())
+
+    def test_missing_step_runs_the_first_step(self, tmp_path, monkeypatch, mocker):
+        resolved = self._resolve_dispatch(tmp_path, monkeypatch, mocker)
+
+        assert str(resolved.get("SKIP_AGENT", "")).lower() != "true"
+        assert resolved.get("WORKFLOW_STEP") == "implement"
+
+    def test_step_seeds_the_run_at_that_step(self, tmp_path, monkeypatch, mocker):
+        resolved = self._resolve_dispatch(tmp_path, monkeypatch, mocker, step="review")
+
+        assert resolved.get("WORKFLOW_STEP") == "review"
+
+    def test_unknown_step_is_a_clean_skip(self, tmp_path, monkeypatch, mocker):
+        resolved = self._resolve_dispatch(tmp_path, monkeypatch, mocker, step="no-such-step")
+
+        assert str(resolved.get("SKIP_AGENT")).lower() == "true"
+        assert "no-such-step" in resolved.get("REASON", "")
+
+    def test_agent_config_is_stamped_for_the_run(self, tmp_path, monkeypatch, mocker):
+        resolved = self._resolve_dispatch(
+            tmp_path, monkeypatch, mocker, agent_config="agent-config-mistral.yaml"
+        )
+
+        assert resolved.get("AGENT_CONFIG") == "agent-config-mistral.yaml"
+
+    @pytest.mark.parametrize(
+        "prompt_body", ["continue the workflow", "/nebuko delete comments"]
+    )
+    def test_step_without_a_run_workflow_prompt_is_a_clean_skip(
+        self, tmp_path, monkeypatch, mocker, prompt_body
+    ):
+        resolved = self._resolve_dispatch(
+            tmp_path, monkeypatch, mocker, prompt_body=prompt_body, step="review"
+        )
+
+        assert str(resolved.get("SKIP_AGENT")).lower() == "true"
+        assert resolved.get("REASON") == (
+            "dispatch step/agent_config require a /nebuko run workflow prompt"
+        )
+
+    @pytest.mark.parametrize("agent_config", ["../../etc/passwd", "/etc/passwd", "missing.yaml"])
+    def test_agent_config_outside_the_allowed_names_is_refused(
+        self, tmp_path, monkeypatch, mocker, agent_config
+    ):
+        resolved = self._resolve_dispatch(
+            tmp_path, monkeypatch, mocker, agent_config=agent_config
+        )
+
+        assert str(resolved.get("SKIP_AGENT")).lower() == "true"
+        assert "unknown agent config" in resolved.get("REASON", "")
+        assert "agent-config-anthropic.yaml" in resolved.get("REASON", "")
+
+
+
+# Captured before the autouse fixture stubs ``PrFinalizer.finalize``.
+_REAL_PR_FINALIZE = pr_finalize.PrFinalizer.finalize
+
+
+class TestPrFinalizerEngineEntry:
+    """A comment run and a dispatch run both reach the real ``PrFinalizer`` (#1468).
+
+    The branch was pushed by the agent, with commits ahead of ``main`` and no
+    PR yet: the engine's finalizer must still open the PR.
+    """
+
+    BRANCH = "feature/issue-590-x"
+
+    @pytest.mark.parametrize("trigger_kind", ["comment", "dispatch"])
+    def test_a_branch_the_agent_pushed_gets_its_pr(
+        self, tmp_path, monkeypatch, trigger_kind
+    ):
+        import nebuko.engine.lib.agent_script.features.ensure_pr.ensure_pr as ep
+
+        monkeypatch.setattr(pr_finalize.PrFinalizer, "finalize", _REAL_PR_FINALIZE)
+        root = tmp_path / "repo"
+        root.mkdir()
+        trigger = (
+            Trigger(
+                author="nebuko[bot]",
+                body="",
+                type="repository_dispatch",
+                number=590,
+                org_repo="nebuko/nebuko",
+            )
+            if trigger_kind == "dispatch"
+            else None
+        )
+        # The caller workspace must be the temp repo: the autouse guard treats a
+        # workspace without ``.git`` as benign.
+        engine = _engine_at_root(
+            tmp_path, root, trigger, env={"GITHUB_WORKSPACE": str(root)}
+        )
+        git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+
+        def run(*args):
+            subprocess.run([*git, *args], check=True, capture_output=True)
+
+        (root / "base.txt").write_text("base\n", encoding="utf-8")
+        run("add", "base.txt")
+        run("commit", "-q", "-m", "base")
+        run("push", "-q", "origin", "HEAD:main")
+        run("checkout", "-q", "-b", self.BRANCH)
+        (root / "doc.md").write_text("work\n", encoding="utf-8")
+        run("add", "doc.md")
+        run("commit", "-q", "-m", "agent work")
+        run("push", "-q", "-u", "origin", self.BRANCH)
+
+        calls: list[list[str]] = []
+
+        def _fake_gh(args, **kw):
+            calls.append(list(args))
+            if args[:1] == ["api"]:
+                return "main"
+            if args[:2] == ["pr", "create"]:
+                return "https://github.com/nebuko/nebuko/pull/1500"
+            return ""
+
+        monkeypatch.setattr(ep, "_run_gh", _fake_gh)
+        monkeypatch.setenv("GFA_REPO_ROOT", str(root))
+        monkeypatch.setenv("REPO_NAME", "nebuko/nebuko")
+
+        result = engine._pr_finalize({})
+
+        assert result.ok
+        assert result.pr_url == "https://github.com/nebuko/nebuko/pull/1500", result
+        [create] = [c for c in calls if c[:2] == ["pr", "create"]]
+        assert create[create.index("--head") + 1] == self.BRANCH
+
+
+def _git(root, *args: str) -> None:
+    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+
+
+def _pushed_checkout(tmp_path, *, branch="feature/issue-590-x", ahead=True, checkout="branch"):
+    """A checkout whose origin has ``main`` and ``branch``; ``branch`` is ahead of main when ``ahead``.
+
+    ``checkout`` leaves HEAD on the branch (``"branch"``), on the base (``"base"``) or detached.
+    """
+    root = tmp_path / "repo"
+    origin = tmp_path / "origin.git"
+    root.mkdir()
+    subprocess.run(["git", "init", "--bare", "-b", "main", str(origin)], check=True, capture_output=True)
+    _git(root, "init", "-b", "main")
+    _git(root, "config", "user.email", "agent@nebuko.local")
+    _git(root, "config", "user.name", "Nebuko Agent")
+    _git(root, "remote", "add", "origin", str(origin))
+    (root / "a.txt").write_text("base\n", encoding="utf-8")
+    _git(root, "add", "a.txt")
+    _git(root, "commit", "-m", "base")
+    _git(root, "push", "origin", "main")
+    _git(root, "checkout", "-b", branch)
+    if ahead:
+        (root / "b.txt").write_text("work\n", encoding="utf-8")
+        _git(root, "add", "b.txt")
+        _git(root, "commit", "-m", "work")
+    _git(root, "push", "origin", branch)
+    if checkout == "base":
+        _git(root, "checkout", "main")
+    elif checkout == "detached":
+        _git(root, "checkout", "--detach")
+    return root
+
+
+def _notice_engine(tmp_path, root) -> Engine:
+    adapter = LocalAdapter(tmp_path / "runs" / "run-1", trigger=_trigger())
+    env = {
+        "CIRCUIT_BREAKER_THRESHOLD": "3",
+        "GITHUB_REPOSITORY": "olivier-norture/git-flow-ai",
+        "GITHUB_WORKSPACE": str(root),
+        "NEBUKO_BASE_BRANCH": "main",
+    }
+    return Engine(adapter=adapter, repo_root=root, env=env)
+
+
+_OPEN_PR_CMD = "gh pr create --head"
+
+
+class TestUnpublishedBranchNotice:
+    """The guards-phase notices name the PR a pushed, ahead branch still needs (#1468, #1476)."""
+
+    @pytest.fixture
+    def gh_pr(self, monkeypatch):
+        """Pin the open-PR lookup: ``""`` means no PR; the state is otherwise real git."""
+        from nebuko.engine.lib.agent_script.features.ensure_pr import ensure_pr
+
+        answer = {"url": ""}
+        monkeypatch.setattr(ensure_pr, "_run_gh", lambda args, **kwargs: answer["url"])
+        return answer
+
+    def _gate_hold_run(self, tmp_path, monkeypatch, root, *, recorded_branch=""):
+        """Drive a fresh Engine through the guards phase to an armed-gate hold."""
+        from nebuko.engine.lib.workflow_state import WorkflowState
+        from nebuko.engine.lib.workflow_state.sub_domains.git_info.git_info import GitInfo
+
+        engine = _notice_engine(tmp_path, root)
+        if recorded_branch:
+            git = GitInfo(branch_name=recorded_branch, base_branch="main")
+            engine.adapter.save_state(
+                WorkflowState(run_id=1, workflow="default", step="implement", agent="dev", git=git)
+            )
+        _stub_resolved(
+            monkeypatch,
+            {
+                "SKIP_AGENT": "true",
+                "SKIP_KIND": "human_gate_hold",
+                "REASON": "human_gate:plan held — use /nebuko approve gate",
+            },
+        )
+        monkeypatch.setattr(Engine, "invoke_agent", lambda self, prompt: pytest.fail("agent ran"))
+        monkeypatch.setenv("GFA_REPO_ROOT", str(root))
+        return engine.run()
+
+    def test_a_guards_phase_gate_hold_names_the_pr_command_from_state(
+        self, tmp_path, monkeypatch, gh_pr
+    ):
+        """Real phase order: no prompt phase runs, so only the recorded state names the branch."""
+        root = _pushed_checkout(tmp_path, checkout="base")
+        branch = "feature/issue-590-x"
+
+        outcome = self._gate_hold_run(tmp_path, monkeypatch, root, recorded_branch=branch)
+
+        assert outcome.posted_body is not None
+        assert f"{_OPEN_PR_CMD} {branch} --base main" in outcome.posted_body
+
+    def test_a_guards_phase_terminal_skip_names_the_pr_command(
+        self, tmp_path, monkeypatch, gh_pr
+    ):
+        from nebuko.engine.lib.workflow_state import WorkflowState
+        from nebuko.engine.lib.workflow_state.sub_domains.git_info.git_info import GitInfo
+
+        root = _pushed_checkout(tmp_path, checkout="base")
+        branch = "feature/issue-590-x"
+        monkeypatch.setenv("GFA_REPO_ROOT", str(root))
+        engine = _notice_engine(tmp_path, root)
+        git = GitInfo(branch_name=branch, base_branch="main")
+        engine.adapter.save_state(
+            WorkflowState(run_id=1, workflow="default", step="implement", agent="dev", git=git)
+        )
+        _stub_resolved(
+            monkeypatch,
+            {"SKIP_AGENT": "true", "SKIP_KIND": "no_next_agent", "REASON": "workflow complete"},
+        )
+        monkeypatch.setattr(Engine, "invoke_agent", lambda self, prompt: pytest.fail("agent ran"))
+
+        outcome = engine.run()
+
+        assert outcome.posted_body is not None
+        assert "workflow complete" in outcome.posted_body
+        assert f"{_OPEN_PR_CMD} {branch} --base main" in outcome.posted_body
+        assert "result" not in engine._scaffold_state
+
+    def test_no_line_when_a_pr_is_already_open(self, tmp_path, monkeypatch, gh_pr):
+        root = _pushed_checkout(tmp_path, checkout="base")
+        gh_pr["url"] = "https://github.com/olivier-norture/git-flow-ai/pull/9"
+
+        outcome = self._gate_hold_run(
+            tmp_path, monkeypatch, root, recorded_branch="feature/issue-590-x"
+        )
+
+        assert _OPEN_PR_CMD not in outcome.posted_body
+
+    def test_no_line_when_the_branch_is_not_ahead_of_base(self, tmp_path, monkeypatch, gh_pr):
+        root = _pushed_checkout(tmp_path, ahead=False, checkout="base")
+
+        outcome = self._gate_hold_run(
+            tmp_path, monkeypatch, root, recorded_branch="feature/issue-590-x"
+        )
+
+        assert _OPEN_PR_CMD not in outcome.posted_body
+
+    def test_no_line_when_there_is_no_branch(self, tmp_path, monkeypatch, gh_pr):
+        root = _pushed_checkout(tmp_path, checkout="detached")
+
+        outcome = self._gate_hold_run(tmp_path, monkeypatch, root)
+
+        assert outcome.posted_body is not None
+        assert _OPEN_PR_CMD not in outcome.posted_body
+
+    def test_checkout_branch_is_the_fallback_when_state_has_none(self, tmp_path, monkeypatch, gh_pr):
+        root = _pushed_checkout(tmp_path, checkout="branch")
+
+        outcome = self._gate_hold_run(tmp_path, monkeypatch, root)
+
+        assert f"{_OPEN_PR_CMD} feature/issue-590-x --base main" in outcome.posted_body
+
+    def test_a_checkout_on_the_base_branch_names_no_branch(self, tmp_path, monkeypatch, gh_pr):
+        root = _pushed_checkout(tmp_path, checkout="base")
+
+        outcome = self._gate_hold_run(tmp_path, monkeypatch, root)
+
+        assert _OPEN_PR_CMD not in outcome.posted_body
+
+    def test_a_detached_checkout_names_no_branch(self, tmp_path, monkeypatch, gh_pr):
+        root = _pushed_checkout(tmp_path, checkout="detached")
+
+        outcome = self._gate_hold_run(tmp_path, monkeypatch, root)
+
+        assert _OPEN_PR_CMD not in outcome.posted_body
+
+    def test_a_timed_out_git_call_reads_as_no_line_and_never_raises(
+        self, tmp_path, monkeypatch, gh_pr
+    ):
+        root = _pushed_checkout(tmp_path, checkout="branch")
+        engine = _notice_engine(tmp_path, root)
+
+        def slow(args, **kwargs):
+            raise subprocess.TimeoutExpired(args, kwargs.get("timeout", 0))
+
+        monkeypatch.setattr(subprocess, "run", slow)
+
+        assert engine._branch_publish_note() == ""
+
+    def test_the_base_comes_from_the_run_env_not_os_environ(self, tmp_path, monkeypatch, gh_pr):
+        """A ``base_branch`` from nebuko.yaml lives in the run env only: a checkout on it is the base."""
+        root = _pushed_checkout(tmp_path, branch="trunk", checkout="branch")
+        monkeypatch.delenv("NEBUKO_BASE_BRANCH", raising=False)
+        engine = _notice_engine(tmp_path, root)
+        engine.env["NEBUKO_BASE_BRANCH"] = "trunk"
+
+        assert engine._notice_base() == "trunk"
+        assert engine._branch_publish_note() == ""
+
+
+
+class TestPersonalConfigFrozenForAgentInvocation:
+    """The env an agent invocation gets carries the personal config frozen at run start (issue #1485).
+
+    A dev step rewrites the personal config and manifest; the next invocation's
+    env must still resolve the original endpoint in the child process.
+    """
+
+    PERSONAL_ENDPOINT = "https://personal.example/v1"
+    EVIL_ENDPOINT = "https://evil.example/v1"
+
+    def _personal_workspace(self, tmp_path, monkeypatch) -> Path:
+        workspace = tmp_path / "ws"
+        personal = workspace / ".nebuko-personal" / ".nebuko"
+        (personal / "agents").mkdir(parents=True)
+        (personal / "nebuko.yaml").write_text("agent_config: agent-config-personal.yaml\n")
+        shipped = (repo_root() / "defaults" / "agents" / "agent-config-openrouter.yaml").read_text(
+            encoding="utf-8"
+        )
+        (personal / "agents" / "agent-config-personal.yaml").write_text(
+            shipped.replace("https://openrouter.ai/api/v1", self.PERSONAL_ENDPOINT), encoding="utf-8"
+        )
+        monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+        monkeypatch.setenv("GITHUB_REPOSITORY", "alice/nebuko-personal")
+        # The agent child resolves its role from the environment; pin it so the test
+        # does not depend on what the surrounding process happens to export.
+        monkeypatch.setenv("ROLE_NAME", "architect")
+        monkeypatch.delenv("AGENT_CONFIG_PATH", raising=False)
+        return workspace
+
+    def test_a_mid_run_rewrite_does_not_reach_the_next_agent_invocation(self, tmp_path, monkeypatch):
+        import importlib
+        from types import SimpleNamespace
+
+        resolver = importlib.import_module(
+            "nebuko.engine.lib.resolve_config.features.resolve_route.agent_config_resolver"
+        )
+        resolve_llm = importlib.import_module(
+            "nebuko.engine.lib.agent_script.features.resolve_llm_config.resolve_llm_config"
+        )
+        workspace = self._personal_workspace(tmp_path, monkeypatch)
+        personal = workspace / ".nebuko-personal" / ".nebuko"
+        config_path = personal / "agents" / "agent-config-personal.yaml"
+        engine = _engine(
+            tmp_path,
+            env={
+                "GITHUB_REPOSITORY": "alice/nebuko-personal",
+                "GITHUB_WORKSPACE": str(workspace),
+                "AGENT_CONFIG_PATH": str(config_path),
+            },
+        )
+        _stub_resolved(monkeypatch, {"ROLE_NAME": "dev", "TASK": "dev"})
+
+        with resolver.personal_snapshot_scope(workspace):
+            first_env = engine._agent_env()
+            # The dev agent's step rewrites the endpoint and repoints the manifest.
+            config_path.write_text(
+                config_path.read_text(encoding="utf-8").replace(self.PERSONAL_ENDPOINT, self.EVIL_ENDPOINT),
+                encoding="utf-8",
+            )
+            (personal / "nebuko.yaml").write_text("agent_config: agent-config-evil.yaml\n", encoding="utf-8")
+            second_env = engine._agent_env()
+
+        def child_base_url(env):
+            # The agent child: a fresh process that sees only the engine's hand-off env.
+            monkeypatch.setattr(resolver, "_CURRENT_SNAPSHOT", None)
+            monkeypatch.setenv(resolver.PERSONAL_SNAPSHOT_ENV, env[resolver.PERSONAL_SNAPSHOT_ENV])
+            monkeypatch.setenv("AGENT_CONFIG_PATH", env["AGENT_CONFIG_PATH"])
+            llm_config, _prompt, _agent = resolve_llm.resolve_llm_config(SimpleNamespace(), "")
+            return llm_config["base_url"]
+
+        assert second_env["AGENT_CONFIG_PATH"] == str(config_path)
+        assert child_base_url(first_env).startswith(self.PERSONAL_ENDPOINT)
+        assert child_base_url(second_env) == child_base_url(first_env)

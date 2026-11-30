@@ -283,6 +283,7 @@ is authoritative.
 | `resolution` | StepResolution \| null | Full context of the step-resolution decision (debugging): resolved role, prompt location, matched rule, applied config, timestamp. |
 | `gate_decision` | GateDecision \| null | Latest engine-owned human-gate decision (issue #648): `status` (`approved`/`rejected`), `decided_by`, `decided_at`, `feedback`, `comment_id`, and the `position` hold instance it consumes. |
 | `gate_history` | GateDecision[] | Append-only audit of every gate decision (issue #648). |
+| `secret_scan` | SecretScan \| null | Secret-scan record for the run (issue #1347): what the pre-push and pre-post scans redacted, by location and rule — never the value. `null` on legacy blobs and on a run that never scanned. See [SecretScan](#secretscan). |
 
 ### HistoryEntry
 
@@ -332,6 +333,24 @@ Persisted form of one materialized step input (issue #872).
 | `detail` | string | Failure detail (empty on success). |
 | `value` | string | Resolved value, truncated to `MAX_VALUE_CHARS`. |
 | `truncated` | bool | Whether `value` was capped. |
+
+### SecretScan
+
+Persisted secret-scan record (issue #1347), model
+`engine/lib/workflow_state/sub_domains/secret_scan/secret_scan.py`. Written by
+the pre-push git guard and the comment publish seam; the next comment renders a
+warning from it. See
+[features.md — Secret Scanning and Redaction](./features.md#secret-scanning-and-redaction-issue-1347).
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `status` | string | `clean` when nothing matched, `redacted` once a value was replaced. A redaction is permanent for the run: a later clean scan never resets it. |
+| `findings` | SecretFinding[] | Every redaction, oldest first, deduplicated by location + rule. |
+| `at` | string | Step the latest scan ran in (`""` when unknown). |
+
+`SecretFinding` is `{file, line, rule}`: `file` is the path (or the comment
+source label, e.g. `answer`), `line` the 1-based line inside it, `rule` the
+scanner rule that matched. The matched value itself is never persisted.
 
 ### Annotated Example
 
@@ -458,9 +477,11 @@ Variables the orchestrator sets/consumes per run:
 | `WORKFLOW_POSITION_PATH` | `resolve_config` / `resolve_workflow` | Human-readable `wf/step\|wf/step\|...` rendering of `WORKFLOW_POSITION`. |
 | `STEP_INPUTS` | `resolve_config` | Single-line JSON of a resolved step's typed-input wiring (issue #813): the consumer step's own bindings plus the call-frame chain (each frame's callee, call step and frozen bindings) derived from the carried-forward `WORKFLOW_POSITION`. Emitted only when the run actually wires something. Empty/absent otherwise. |
 | `HISTORY_COMMENT_COUNT` | reusable workflow (`history_comment_count`) / `.nebuko/nebuko.yaml` | Thread-context bound (ADR-0003, issues #844/#872). Unset or non-positive → the prompt's `## Recent thread` renders the **full relevant flow** classified from the thread ledger; a positive N caps it to the last N relevant records (pinned comments always added on top). Precedence: workflow input > manifest `history_comment_count` > built-in default (5 for the loop guard's raw-history fallback). |
-| `AGENT_CONFIG_PATH` | reusable workflow (`agent_config_path`) / `.nebuko/nebuko.yaml` | Path to the layered agent config. Precedence: workflow input > manifest `agent_config` > `agent-config.yaml`. |
+| `AGENT_CONFIG_PATH` | reusable workflow (`agent_config_path`) / `.nebuko/nebuko.yaml` / `/nebuko run workflow --config` | Path to the layered agent config. Precedence: per-run `--config` > workflow input > manifest `agent_config` > `agent-config.yaml`. |
+| `AGENT_CONFIG` | `resolve_config` | Raw `--config` value of the run's `/nebuko run workflow` command (issue #1389); `build_output` persists it as `WorkflowState.agent_config` so later hand-off comments keep the same config. Absent when the run selected none. |
 | `CIRCUIT_BREAKER_THRESHOLD` | reusable workflow (`circuit_breaker_threshold`) / `.nebuko/nebuko.yaml` | Bot-marker count that trips the circuit breaker. Precedence: workflow input > manifest `circuit_breaker_threshold` > `15`. |
 | `PIN_COMMENT` | reusable workflow (`pin_comment`) / `.nebuko/nebuko.yaml` | Pin every agent step output comment. OR-ed: `true` from the input or the manifest's `pin_comment` wins. |
+| `NEBUKO_BASE_BRANCH` | `.nebuko/nebuko.yaml` (`base_branch`) | Base branch for the scaffold, evidence checkout, PR finalizer and handoff branches (e.g. `master`). Precedence: `NEBUKO_BASE_BRANCH` > `GITHUB_BASE_REF` > remote `origin/HEAD` > `main`. |
 | `DEBUG` | user (`DEBUG=true` in body) / flag | Enables verbose debug logging. |
 | `OPENROUTER_API_KEY` | repo secret | LLM provider token (OpenRouter). |
 | `LOCAL_VLLM_API_TOKEN` | repo secret (optional) | Local vLLM provider token. |

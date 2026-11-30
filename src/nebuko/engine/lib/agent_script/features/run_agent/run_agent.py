@@ -11,14 +11,18 @@ import asyncio
 import dataclasses
 import json
 import os
+import subprocess
 import uuid
 from types import SimpleNamespace
-from typing import Any, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 
 from openhands.sdk import Agent, Conversation, LLM, get_logger
 from openhands.sdk.context import AgentContext
 from openhands.sdk.conversation import get_agent_final_response
 from openhands.sdk.mcp import MCPServer
+
+if TYPE_CHECKING:
+    from nebuko.engine.harness.credentials import ContinuationContext
 
 from nebuko.engine.agent_runner import EngineAgentUnavailable
 from nebuko.engine.harness.mcp import build_mcp_servers as _build_mcp_servers
@@ -72,6 +76,7 @@ from nebuko.engine.lib.agent_script.sub_domains.metrics.token_telemetry_collecto
     install,
     maybe_register_langfuse,
 )
+from nebuko.engine.lib.repo_resolution import resolve_repo
 from nebuko.engine.lib.resolve_config.features.skill_context.skill_context import (
     skill_context_from_env,
 )
@@ -457,6 +462,8 @@ def _run_harness_agent(
         )
     elif error is not None:
         conversation.execution_status = SimpleNamespace(value="error")
+        if isinstance(error, ProviderFailure):
+            raise error
         failure = classify_failure(error)
         _raise_if_provider_failure(failure, llm_config or {})
         outcome = RunOutcome(status=OutcomeStatus.FAILURE, failure=failure)
@@ -554,7 +561,123 @@ def _harness_system_prompt(role_name: str) -> str:
     return f"{_SYSTEM_PROMPT}\n\n{context}" if context else _SYSTEM_PROMPT
 
 
-def _enforce_harness_credentials(agent_cfg: Any, llm_config: dict | None = None) -> None:
+_CALLER_PERMISSIONS_AUTHORIZED = frozenset({"admin", "maintain", "write"})
+
+
+def _caller_association(login: str) -> str | None:
+    """Map a login's repository permission onto a CALLER_AUTH association.
+
+    ``None`` on any lookup failure, which the continuation rule refuses.
+    """
+    repo = resolve_repo(os.environ, None).strip()
+    if not repo or not login:
+        return None
+    try:
+        permission = subprocess.run(
+            ["gh", "api", f"repos/{repo}/collaborators/{login}/permission", "--jq", ".permission"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return "COLLABORATOR" if permission in _CALLER_PERMISSIONS_AUTHORIZED else None
+
+
+def _trigger_facts_from_env() -> "ContinuationContext":
+    """The trigger and lane facts behind this run, for every trigger type (ADR 0017).
+
+    A fresh ``/nebuko run workflow`` (no ``--step``) starts a workflow of its own,
+    so it inherits no lane from the previous state; ``--step`` continues it. An
+    untrusted-only thread (no bot-authored state) assumes a user-repo lane may
+    exist, and so does a newer-schema state whose lane the engine refuses to read
+    (ADR 0017): both fail closed. Any other undecodable hand-off carries no lane.
+    """
+    from nebuko.engine.harness.credentials import (  # noqa: PLC0415
+        USER_REPO_LANE,
+        ContinuationContext,
+    )
+    from nebuko.engine.lib.workflow_state.state_codec import WorkflowStateCodec  # noqa: PLC0415
+    from nebuko.engine.lib.workflow_state.workflow_state import (  # noqa: PLC0415
+        dispatch_actor_from_event,
+        is_fresh_run,
+        lane_binding_from_env,
+    )
+
+    login = (os.environ.get("TRIGGER_AUTHOR_LOGIN") or "").strip()
+    actor_type = (os.environ.get("TRIGGER_AUTHOR_TYPE") or "").strip()
+    codec = WorkflowStateCodec()
+    loaded = codec.load_prev()
+    previous = loaded.state
+    previous_lane = getattr(previous, "lane", None)
+    previous_owner = getattr(previous, "credential_owner", None)
+    untrusted_only = previous is None and (
+        codec.untrusted_handoff_marked() or loaded.refused_newer_lane
+    )
+    if untrusted_only:
+        previous_lane = USER_REPO_LANE
+    if is_fresh_run(os.environ):
+        previous_lane, previous_owner = None, None
+    lane, owner = lane_binding_from_env(os.environ, dispatch_actor_from_event(os.environ))
+    try:
+        parsed = json.loads(os.environ.get("TRUSTED_BOTS") or '["nebuko[bot]"]')
+    except ValueError:
+        parsed = []
+    trusted = tuple(str(item) for item in parsed) if isinstance(parsed, list) else ()
+    return ContinuationContext(
+        trigger_login=login,
+        trigger_type=actor_type,
+        trusted_bots=trusted,
+        comment_header=os.environ.get("TRIGGER_COMMENT_HEADER") or "",
+        started_by=getattr(previous, "started_by", None) or None,
+        credential_owner=owner,
+        lane=lane,
+        previous_lane=previous_lane,
+        previous_credential_owner=previous_owner,
+        untrusted_only=untrusted_only,
+        lane_action=(os.environ.get("NEBUKO_LANE_ACTION") or "").strip(),
+    )
+
+
+def _continuation_from_env() -> "ContinuationContext | None":
+    """The bot-trigger facts behind this run, or None for a human-triggered run."""
+    from nebuko.engine.harness.credentials import is_bot_actor  # noqa: PLC0415
+
+    ctx = _trigger_facts_from_env()
+    return ctx if is_bot_actor(ctx.trigger_login, ctx.trigger_type) else None
+
+
+def _record_lane_rebaseline(login: str) -> None:
+    """Move the hand-off state off its user-repo lane, recording who did it (ADR 0017).
+
+    build_state carries the hand-off forward, so the posted state and footer
+    show the re-baseline without any further plumbing.
+    """
+    from nebuko.engine.harness.credentials import SHARED_LANE, USER_REPO_LANE  # noqa: PLC0415
+    from nebuko.engine.lib.workflow_state.state_codec import WorkflowStateCodec  # noqa: PLC0415
+
+    codec = WorkflowStateCodec()
+    previous = codec.load_prev().state
+    if previous is None:
+        return
+    codec.save_prev(
+        previous.model_copy(
+            update={
+                "lane": SHARED_LANE,
+                "credential_owner": None,
+                "lane_changed_from": USER_REPO_LANE,
+                "lane_changed_by": login,
+            }
+        )
+    )
+
+
+def _enforce_harness_credentials(
+    agent_cfg: Any,
+    llm_config: dict | None = None,
+    continuation: "ContinuationContext | None" = None,
+) -> None:
     """Refuse a backend/credential pairing the linter would reject (ADR 0017).
 
     An Anthropic subscription token (``CLAUDE_CODE_OAUTH_TOKEN``) or a
@@ -570,6 +693,7 @@ def _enforce_harness_credentials(agent_cfg: Any, llm_config: dict | None = None)
     if agent_cfg is None:
         return
     from nebuko.engine.harness.credentials import (  # noqa: PLC0415
+        CLAUDE_CODE_BACKEND,
         enforce_backend_credentials,
         is_subscription_token,
     )
@@ -588,6 +712,42 @@ def _enforce_harness_credentials(agent_cfg: Any, llm_config: dict | None = None)
         api_token_env = getattr(provider, "api_token_env", None)
         if is_subscription_token(api_token_env):
             subscription_token = api_token_env
+
+    # ADR 0017: lane binding runs before the per-model backend gate, for every
+    # trigger. A continuation of a user-repo workflow must stay in its lane, for
+    # every trigger (a human resume too) and whatever the backend, so the payer
+    # never changes silently. Only the starter may re-baseline it.
+    ctx = continuation if continuation is not None else _trigger_facts_from_env()
+    from nebuko.engine.harness.credentials import (  # noqa: PLC0415
+        ClaudeCredentialError,
+        authorize_bot_continuation,
+        authorize_lane_binding,
+        authorize_lane_rebaseline,
+        is_bot_actor,
+    )
+
+    lane_decision = authorize_lane_binding(ctx)
+    if not lane_decision.allowed:
+        subscription_free = backend != CLAUDE_CODE_BACKEND and subscription_token is None
+        rebaseline = authorize_lane_rebaseline(ctx, subscription_free, _caller_association)
+        if not rebaseline.allowed:
+            raise ClaudeCredentialError(
+                f"{lane_decision.refusal_message()} Re-baseline refused: rule "
+                f"'{rebaseline.failed_rule}' ({rebaseline.detail})."
+            )
+        _record_lane_rebaseline(ctx.trigger_login)
+
+    # ADR 0017 / #1424: a bot-triggered run may spend the subscription only as a
+    # continuation of a human-started, still-authorized workflow.
+    is_bot = is_bot_actor(ctx.trigger_login, ctx.trigger_type)
+    if is_bot and (backend == CLAUDE_CODE_BACKEND or subscription_token is not None):
+        decision = authorize_bot_continuation(ctx, _caller_association)
+        if not decision.allowed:
+            raise ClaudeCredentialError(decision.refusal_message())
+
+    for ref in refs:
+        provider = getattr(ref, "provider_ref", None)
+        api_token_env = getattr(provider, "api_token_env", None)
         enforce_backend_credentials(
             backend, getattr(ref, "model_path", None), api_token_env
         )
@@ -603,6 +763,7 @@ def _enforce_harness_credentials(agent_cfg: Any, llm_config: dict | None = None)
             ),
             subscription_token,
         )
+
 
 
 def run_agent(

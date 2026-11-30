@@ -89,6 +89,20 @@ class TestCodecRoundTrip(unittest.TestCase):
 
         self.assertIsInstance(json.loads(raw), dict)
 
+    def test_disk_roundtrip_preserves_agent_config(self):
+        """The per-run agent config survives the hand-off file (issue #1389)."""
+        state = _state_v7().model_copy(
+            update={"agent_config": "agent-config-anthropic.yaml"}
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            codec = WorkflowStateCodec(runner_temp=tmp)
+            codec.save_prev(state)
+
+            restored = codec.load_prev().state
+
+        self.assertIsNotNone(restored)
+        self.assertEqual(restored.agent_config, "agent-config-anthropic.yaml")
+
 
 def _state_with_per_entry_outcomes() -> WorkflowState:
     """A state whose history entries each carry their own turn outcome (#685)."""
@@ -232,6 +246,28 @@ class TestCodecRoundTripPreservesGateDecisions(unittest.TestCase):
         restored = codec.decode(codec.encode(state, compact=True))
 
         self.assertEqual(restored.gate_decision.feedback, multiline)
+
+
+class TestNewerSchemaLaneStateIsRefused(unittest.TestCase):
+    """ADR 0017: an older engine must not rewrite a newer lane state without the lane."""
+
+    def _raw(self, **overrides) -> str:
+        data = json.loads(WorkflowStateCodec().encode(_state_v7()))
+        data.update(overrides)
+        return json.dumps(data)
+
+    def test_newer_schema_with_lane_is_refused(self):
+        raw = self._raw(schema_version=STATE_SCHEMA_VERSION + 1, lane="user-repo")
+        with self.assertRaises(ValueError):
+            WorkflowStateCodec().decode(raw)
+
+    def test_newer_schema_without_lane_still_decodes(self):
+        raw = self._raw(schema_version=STATE_SCHEMA_VERSION + 1, lane=None)
+        self.assertEqual(WorkflowStateCodec().decode(raw).lane, None)
+
+    def test_current_schema_with_lane_decodes(self):
+        raw = self._raw(schema_version=STATE_SCHEMA_VERSION, lane="user-repo")
+        self.assertEqual(WorkflowStateCodec().decode(raw).lane, "user-repo")
 
 
 class TestMalformedPositionNeverSilentlyDropped(unittest.TestCase):

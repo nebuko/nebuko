@@ -5,8 +5,10 @@ from __future__ import annotations
 from nebuko.engine.paths import (
     ConfigPathAnchor,
     LIB_DIR,
+    NebukoPaths,
     defaults_dir,
     repo_root,
+    secret_scan_enabled,
 )
 
 
@@ -25,6 +27,19 @@ class TestLibDir:
     def test_points_at_the_migrated_orchestration_library(self):
         assert LIB_DIR.is_dir()
         assert (LIB_DIR / "event_normalizer.py").is_file()
+
+
+class TestManifestMergeMain:
+    """``merge_main`` in ``.nebuko/nebuko.yaml`` (issue #1344)."""
+
+    def test_an_absent_manifest_defaults_to_merging_main(self, tmp_path):
+        assert NebukoPaths.discover(tmp_path).manifest.merge_main is True
+
+    def test_the_manifest_can_turn_the_merge_off(self, tmp_path):
+        (tmp_path / ".nebuko").mkdir()
+        (tmp_path / ".nebuko" / "nebuko.yaml").write_text("merge_main: false\n")
+
+        assert NebukoPaths.discover(tmp_path).manifest.merge_main is False
 
 
 class TestConfigPathAnchorResolve:
@@ -133,8 +148,41 @@ class TestConfigPathAnchorCallerRoot:
         )
 
 
+class TestSecretScanFlag:
+    """``features.secret_scan`` is opt-in and defaults to false (issue #1347)."""
+
+    def test_absent_manifest_disables_the_guard(self, tmp_path):
+        assert secret_scan_enabled(tmp_path) is False
+
+    def test_an_explicit_true_enables_the_guard(self, tmp_path):
+        (tmp_path / ".nebuko").mkdir()
+        (tmp_path / ".nebuko" / "nebuko.yaml").write_text(
+            "features:\n  secret_scan: true\n", encoding="utf-8"
+        )
+
+        assert secret_scan_enabled(tmp_path) is True
+
+    def test_a_manifest_without_the_flag_disables_it(self, tmp_path):
+        (tmp_path / ".nebuko").mkdir()
+        (tmp_path / ".nebuko" / "nebuko.yaml").write_text(
+            "default_workflow: default\n", encoding="utf-8"
+        )
+
+        assert secret_scan_enabled(tmp_path) is False
+
+    def test_an_invalid_manifest_reads_as_disabled(self, tmp_path):
+        (tmp_path / ".nebuko").mkdir()
+        (tmp_path / ".nebuko" / "nebuko.yaml").write_text(
+            "features: [not-a-mapping\n", encoding="utf-8"
+        )
+
+        assert secret_scan_enabled(tmp_path) is False
+
+
 def test_manifest_ignores_unknown_keys():
     from nebuko.engine.models import NebukoManifest
 
-    m = NebukoManifest.model_validate({"default_workflow": "x", "features": {"secret_scan": False}})
+    m = NebukoManifest.model_validate(
+        {"default_workflow": "x", "features": {"secret_scan": False}}
+    )
     assert m.default_workflow == "x"

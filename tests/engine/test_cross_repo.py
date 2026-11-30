@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import os
@@ -241,7 +242,8 @@ def _restore_env(monkeypatch) -> None:
     for name in (MAP_ENV, "NEBUKO_CROSS_REPO_SHIM_DIR", "GIT_CONFIG_COUNT",
                  "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1",
                  "GIT_CONFIG_VALUE_1", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_2"):
-        monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
     monkeypatch.setenv("PATH", os.environ.get("PATH", ""))
 
 
@@ -344,5 +346,5 @@ def test_credential_transport_names_are_reserved() -> None:
 
 def test_credential_dataclass_is_frozen() -> None:
     cred = Credential(host="github.com", repos=("a/b",), access="read", token="t")
-    with pytest.raises(Exception):
+    with pytest.raises(dataclasses.FrozenInstanceError):
         cred.token = "other"  # type: ignore[misc]
