@@ -454,6 +454,30 @@ See this repo's [`agent-config.yaml`](../defaults/agents/agent-config.yaml) for 
 
 ---
 
+## Cross-repository access
+
+By default the agent's `gh` and `git` calls reach only the project repository.
+When the token broker returns a `credentials` list, the engine routes calls per
+repository through a credential map:
+
+- **Read token** — read-only calls (`gh issue list`, `gh api` GET, GraphQL
+  queries, `gh search`) against a listed repository.
+- **Write token** — everything else (`GH_TOKEN`). A write to a repository the
+  map does not grant write on fails with a 403, as it does without the map.
+
+Routing is decided by the call kind, not by retrying a failed call. Unknown
+`gh` subcommands count as writes.
+
+The map is written to a 0600 file under `RUNNER_TEMP`, outside the workspace,
+and its path is passed in `NEBUKO_CREDENTIAL_MAP_FILE`. With no map, nothing
+changes. The file permission does not hide tokens from the agent: it runs as
+the same user, so a read token is exposed to the agent as `GH_TOKEN` is today.
+Do not treat the map as a security boundary.
+
+Limits: the broker only grants repositories with the same owner as the
+project, and never more than the triggering user can already do. Cloning extra
+repositories and cross-owner access are out of scope.
+
 ## Runtime Override
 
 Per-invocation dispatch fields override the YAML cascade. Precedence

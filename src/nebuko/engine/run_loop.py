@@ -5016,6 +5016,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         return init_main(raw_args[1:])
 
+    from nebuko.engine.lib.cross_repo.installer import install_from_environment
+
+    install_from_environment()
+
     from nebuko.adapters import build_adapter
 
     parser = argparse.ArgumentParser(description="Run one orchestration engine step")

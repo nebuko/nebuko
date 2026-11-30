@@ -360,6 +360,12 @@ yet.
 
 ---
 
+## 4a. Cross-repository access
+
+To let the agent read other repositories of the same owner, see
+[Cross-repository access](configuration.md#cross-repository-access). It is opt-in
+and read-only for extra repositories; the write token stays scoped to the project.
+
 ## 5. Provider configuration — ready-to-paste configs
 
 Commit your agent config at `.nebuko/agents/agent-config.yaml` — **mandatory
