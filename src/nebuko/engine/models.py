@@ -973,13 +973,19 @@ def _test_env_names(
     An exact name passes even when it looks secret (the repo owner opted in). A prefix
     entry passes only names that do not look secret, and is refused whole when it
     nests with an engine prefix. ``unknown_secrets`` (why an agent config could not be
-    read) makes secret-looking exact names refused for the whole run.
+    read) makes secret-looking exact names and every prefix entry refused for the whole run.
     """
     passed: dict[str, str] = {}
     notices: list[str] = []
     for entry in entries:
         if entry.endswith("*"):
             prefix = entry[:-1]
+            if unknown_secrets:
+                notices.append(
+                    f"test_env prefix entry {entry!r} refused: agent configs could not all be read "
+                    f"({unknown_secrets}), so an unlisted api_token_env could match it"
+                )
+                continue
             if any(guard.startswith(prefix) or prefix.startswith(guard) for guard in _TEST_ENV_PREFIX_GUARDS):
                 notices.append(
                     f"test_env prefix entry {entry!r} refused: it covers engine credentials "
@@ -1024,7 +1030,8 @@ def _agent_token_env_names(workspace: Path | None) -> tuple[frozenset[str], str 
     Covers the shipped ``defaults/agents``, the repo's ``.nebuko/agents`` (the engine's
     working directory and the workspace) and the personal snapshot. The second item is
     ``None`` when everything was read; otherwise it names what failed, and the caller
-    refuses secret-looking exact names for the run. No fallback list is used.
+    refuses secret-looking exact names and all prefix entries for the run. Names read
+    before the failure are kept, so they stay denied. No fallback list is used.
     """
     from nebuko.engine.lib.default_paths import checkout_root, user_dir
     from nebuko.engine.lib.resolve_config.features.resolve_route.agent_config_resolver import (
@@ -1053,7 +1060,7 @@ def _agent_token_env_names(workspace: Path | None) -> tuple[frozenset[str], str 
             for text in snapshot.agents.values():
                 names.update(required_secret_names_from_text(text))
     except Exception:
-        return frozenset(), f"{where} could not be read"
+        return frozenset(names), f"{where} could not be read"
     return frozenset(names), None
 
 

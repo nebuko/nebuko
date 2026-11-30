@@ -528,6 +528,65 @@ class TestRunTestsTestEnv:
         assert "could not all be read" in result.output
         assert "PLAIN_SETTING" in names
 
+    def test_a_readable_api_token_env_is_denied_by_exact_and_prefix_when_another_config_is_unreadable(
+        self, tmp_path, monkeypatch, engine_env
+    ):
+        for name, value in {"MY_AUTH": "tok-auth", "MY_PLAIN": "ok"}.items():
+            monkeypatch.setenv(name, value)
+        checkout = _repo(
+            tmp_path,
+            committed="test_command: env\ntest_env: [MY_AUTH, \"MY_*\"]\n",
+            working=None,
+        )
+        agents = checkout / ".nebuko" / "agents"
+        agents.mkdir(parents=True)
+        (agents / "a_good.yaml").write_text("api_token_env: MY_AUTH\n", encoding="utf-8")
+        (agents / "zz_broken.yaml").write_bytes(b"\xff\xfe\x00")
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+
+        result = _run_tests_step().execute(adapter=None)
+
+        names = _probe_names(result.output)
+        assert "MY_AUTH" not in names
+        assert "tok-auth" not in result.output
+        assert "test_env exact name 'MY_AUTH' refused" in result.output
+        assert "test_env prefix entry 'MY_*' refused" in result.output
+        assert "could not all be read" in result.output
+        assert "MY_PLAIN" not in names
+
+    def test_a_prefix_entry_is_refused_whole_when_an_agent_config_is_unreadable(
+        self, tmp_path, monkeypatch, engine_env
+    ):
+        monkeypatch.setenv("PLAIN_SETTING", "ok")
+        checkout = _repo(tmp_path, committed='test_command: env\ntest_env: ["PLAIN_*"]\n', working=None)
+        agents = checkout / ".nebuko" / "agents"
+        agents.mkdir(parents=True)
+        (agents / "broken.yaml").write_bytes(b"\xff\xfe\x00")
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+
+        result = _run_tests_step().execute(adapter=None)
+
+        assert "PLAIN_SETTING" not in _probe_names(result.output)
+        assert "test_env prefix entry 'PLAIN_*' refused" in result.output
+
+    def test_a_configured_api_token_env_is_not_reached_through_a_prefix_entry(
+        self, tmp_path, monkeypatch, engine_env
+    ):
+        for name, value in {"MY_AUTH": "tok-auth", "MY_PLAIN": "ok"}.items():
+            monkeypatch.setenv(name, value)
+        checkout = _repo(tmp_path, committed='test_command: env\ntest_env: ["MY_*"]\n', working=None)
+        agents = checkout / ".nebuko" / "agents"
+        agents.mkdir(parents=True)
+        (agents / "good.yaml").write_text("api_token_env: MY_AUTH\n", encoding="utf-8")
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+
+        result = _run_tests_step().execute(adapter=None)
+
+        names = _probe_names(result.output)
+        assert "MY_AUTH" not in names
+        assert "tok-auth" not in result.output
+        assert "MY_PLAIN" in names
+
     def test_test_env_comes_from_the_base_snapshot_only(self, tmp_path, monkeypatch, engine_env):
         monkeypatch.setenv("JAVA_HOME", "/opt/jdk")
         checkout = _repo(
