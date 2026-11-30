@@ -403,6 +403,145 @@ class TestRunTestsChildEnvironment:
         assert "tok-" not in result.output
 
 
+def _probe_names(output: str) -> set[str]:
+    return {line.split("=", 1)[0] for line in output.splitlines() if "=" in line}
+
+
+class TestRunTestsTestEnv:
+    """The manifest's ``test_env`` opts names into the scrubbed child (issue #1511)."""
+
+    def _run(self, tmp_path, monkeypatch, test_env: str, values: dict[str, str]):
+        for name, value in values.items():
+            monkeypatch.setenv(name, value)
+        checkout = _repo(tmp_path, committed=f"test_command: env\n{test_env}", working=None)
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+        return _run_tests_step().execute(adapter=None), checkout
+
+    def test_without_test_env_no_extra_name_reaches_the_child(self, tmp_path, monkeypatch, engine_env):
+        result, _ = self._run(tmp_path, monkeypatch, "", {"JAVA_HOME": "/opt/jdk", "NPM_TOKEN": "tok-npm"})
+
+        assert result.ok, result.output
+        assert not _probe_names(result.output) & {"JAVA_HOME", "NPM_TOKEN"}
+
+    def test_an_exact_name_passes(self, tmp_path, monkeypatch, engine_env):
+        result, _ = self._run(
+            tmp_path, monkeypatch, "test_env: [JAVA_HOME]\n", {"JAVA_HOME": "/opt/jdk"}
+        )
+
+        assert "JAVA_HOME" in _probe_names(result.output)
+        assert "/opt/jdk" in result.output
+
+    def test_a_prefix_passes_plain_names_and_not_secret_looking_ones(self, tmp_path, monkeypatch, engine_env):
+        result, _ = self._run(
+            tmp_path,
+            monkeypatch,
+            'test_env: ["npm_config_*"]\n',
+            {"npm_config_registry": "https://registry.example", "npm_config_authtoken": "tok-auth"},
+        )
+
+        names = _probe_names(result.output)
+        assert "npm_config_registry" in names
+        assert "npm_config_authtoken" not in names
+        assert "tok-auth" not in result.output
+
+    def test_an_exact_secret_looking_name_passes_because_the_owner_opted_in(self, tmp_path, monkeypatch, engine_env):
+        result, _ = self._run(tmp_path, monkeypatch, "test_env: [NPM_TOKEN]\n", {"NPM_TOKEN": "tok-npm"})
+
+        assert "NPM_TOKEN" in _probe_names(result.output)
+
+    def test_engine_credentials_and_lane_values_are_refused_with_a_reason(
+        self, tmp_path, monkeypatch, engine_env, caplog
+    ):
+        values = {
+            "GH_TOKEN": "tok-gh",
+            "GITHUB_TOKEN": "tok-gt",
+            "WORKFLOW_KIND": "single-job",
+            "NEBUKO_PERSONAL_SNAPSHOT": "snap-text",
+        }
+        test_env = "test_env: [GH_TOKEN, GITHUB_TOKEN, WORKFLOW_KIND, NEBUKO_PERSONAL_SNAPSHOT]\n"
+
+        with caplog.at_level("WARNING"):
+            result, _ = self._run(tmp_path, monkeypatch, test_env, values)
+
+        assert result.ok, result.output
+        assert not _probe_names(result.output) & set(values)
+        for name in values:
+            assert f"test_env exact name {name!r} refused" in result.output
+        assert "tok-gh" not in result.output and "snap-text" not in result.output
+        assert "refused" in caplog.text
+
+    def test_a_prefix_that_covers_engine_names_is_refused_whole(self, tmp_path, monkeypatch, engine_env):
+        values = {
+            "WORKFLOW_KIND": "single-job",
+            "NEBUKO_PERSONAL_SNAPSHOT": "snap-text",
+            "GITHUB_EVENT_NAME": "push",
+        }
+        test_env = 'test_env: ["WORKFLOW_*", "NEBUKO_*", "GITHUB_*"]\n'
+
+        result, _ = self._run(tmp_path, monkeypatch, test_env, values)
+
+        assert not _probe_names(result.output) & set(values)
+        for prefix in ("WORKFLOW_*", "NEBUKO_*", "GITHUB_*"):
+            assert f"test_env prefix entry {prefix!r} refused" in result.output
+
+    def test_an_exact_github_name_is_opt_in_but_github_token_never_is(self, tmp_path, monkeypatch, engine_env):
+        result, _ = self._run(
+            tmp_path,
+            monkeypatch,
+            "test_env: [GITHUB_SHA, GITHUB_TOKEN]\n",
+            {"GITHUB_SHA": "abc123", "GITHUB_TOKEN": "tok-gt"},
+        )
+
+        names = _probe_names(result.output)
+        assert "GITHUB_SHA" in names
+        assert "GITHUB_TOKEN" not in names
+        assert "tok-gt" not in result.output
+
+    def test_a_provider_key_from_a_shipped_config_is_refused_as_an_exact_name(
+        self, tmp_path, monkeypatch, engine_env
+    ):
+        result, _ = self._run(
+            tmp_path, monkeypatch, "test_env: [OPENROUTER_API_KEY]\n", {"OPENROUTER_API_KEY": "tok-or"}
+        )
+
+        assert "OPENROUTER_API_KEY" not in _probe_names(result.output)
+        assert "api_token_env of an agent config" in result.output
+        assert "tok-or" not in result.output
+
+    def test_an_unreadable_agent_config_refuses_secret_looking_exact_names(self, tmp_path, monkeypatch, engine_env):
+        for name, value in {"MY_SERVICE_TOKEN": "tok-svc", "PLAIN_SETTING": "ok"}.items():
+            monkeypatch.setenv(name, value)
+        checkout = _repo(
+            tmp_path,
+            committed="test_command: env\ntest_env: [MY_SERVICE_TOKEN, PLAIN_SETTING]\n",
+            working=None,
+        )
+        (checkout / ".nebuko" / "agents").mkdir(parents=True)
+        (checkout / ".nebuko" / "agents" / "broken.yaml").write_bytes(b"\xff\xfe\x00")
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+
+        result = _run_tests_step().execute(adapter=None)
+
+        names = _probe_names(result.output)
+        assert "MY_SERVICE_TOKEN" not in names
+        assert "tok-svc" not in result.output
+        assert "could not all be read" in result.output
+        assert "PLAIN_SETTING" in names
+
+    def test_test_env_comes_from_the_base_snapshot_only(self, tmp_path, monkeypatch, engine_env):
+        monkeypatch.setenv("JAVA_HOME", "/opt/jdk")
+        checkout = _repo(
+            tmp_path,
+            committed="test_command: env\n",
+            working="test_command: env\ntest_env: [JAVA_HOME]\n",
+        )
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+
+        result = _run_tests_step().execute(adapter=None)
+
+        assert "JAVA_HOME" not in _probe_names(result.output)
+
+
 class TestScriptTimeoutBoundsTheStep:
     def test_a_normal_exit_returns_its_code_and_output(self, tmp_path):
         code, output = _run_in_process_group(
