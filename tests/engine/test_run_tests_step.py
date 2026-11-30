@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
+import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,7 +20,14 @@ import pytest
 import yaml
 
 from nebuko.engine.lib.config import load_workflow
-from nebuko.engine.models import DeterministicStep, ExitCode, RunOutcome, _manifest_overlay
+from nebuko.engine.models import (
+    DeterministicStep,
+    ExitCode,
+    RunOutcome,
+    _as_text,
+    _manifest_overlay,
+    _run_in_process_group,
+)
 from nebuko.engine.step_driver import DriverConfig, StepDriver
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -68,6 +78,19 @@ def _publish_branch(checkout: Path, name: str, manifest: str) -> None:
     _git(checkout, "commit", "-q", "-am", name)
     _git(checkout, "push", "-q", "origin", name)
     _git(checkout, "checkout", "-q", "feature/issue-1-x")
+
+
+def _shallow_clone(tmp_path: Path, committed: str) -> Path:
+    """A depth-1 single-branch clone of the feature branch, so ``origin/main`` is absent (issue #1480)."""
+    checkout = _repo(tmp_path, committed=committed, working=None)
+    _git(checkout, "push", "-q", "origin", "feature/issue-1-x")
+    shallow = tmp_path / "shallow"
+    subprocess.run(
+        ["git", "clone", "-q", "--depth", "1", "--single-branch", "--branch", "feature/issue-1-x",
+         (tmp_path / "remote.git").as_uri(), str(shallow)],
+        check=True,
+    )
+    return shallow
 
 
 def _shipped_script(workflow: str, step_name: str):
@@ -224,6 +247,36 @@ class TestRunTestsStep:
         assert NO_COMMAND not in result.output
         assert "could not read .nebuko/nebuko.yaml from origin/not-fetched" in caplog.text
 
+    def test_a_depth_one_clone_fetches_the_base_and_runs_the_committed_command(
+        self, tmp_path, monkeypatch, engine_env
+    ):
+        checkout = _shallow_clone(tmp_path, committed="test_command: echo committed-cmd\n")
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+        monkeypatch.setenv("NEBUKO_BASE_BRANCH", "main")
+
+        result = _run_tests_step().execute(adapter=None)
+
+        assert result.ok
+        assert "committed-cmd" in result.output
+        assert "could not be read" not in result.output
+        assert NO_COMMAND not in result.output
+
+    def test_a_failed_base_fetch_keeps_the_unreadable_note_and_passes(
+        self, tmp_path, monkeypatch, engine_env, caplog
+    ):
+        checkout = _shallow_clone(tmp_path, committed="test_command: echo committed-cmd\n")
+        _git(checkout, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+        monkeypatch.setenv("NEBUKO_BASE_BRANCH", "main")
+
+        with caplog.at_level(logging.WARNING):
+            result = _run_tests_step().execute(adapter=None)
+
+        assert result.ok
+        assert "could not be read from origin/main" in result.output
+        assert "committed-cmd" not in result.output
+        assert "could not authenticate to fetch origin/main" in caplog.text
+
     def test_an_invalid_committed_manifest_is_reported_as_invalid(
         self, tmp_path, monkeypatch, engine_env, caplog
     ):
@@ -313,3 +366,76 @@ class TestBaseSnapshotInTheSingleJobLoop:
 
 def _outcome(code: ExitCode) -> RunOutcome:
     return RunOutcome(exit_code=code, turn_outcome=None, prompt=None, posted_body=None, state=None, phases=())
+
+
+LEAKED = {
+    "GITHUB_TOKEN": "tok-github",
+    "GH_TOKEN": "tok-gh",
+    "NEBUKO_GIT_TOKEN": "tok-git",
+    "ANTHROPIC_API_KEY": "tok-anthropic",
+    "UV_INDEX_PRIVATE_PASSWORD": "tok-index",
+    "GITHUB_EVENT_NAME": "repository_dispatch",
+    "GITHUB_REPOSITORY": "olivier-norture/nebuko-personal",
+    "WORKFLOW_NO_CONTINUE": "1",
+    "WORKFLOW_STEP": "run_tests",
+}
+
+
+class TestRunTestsChildEnvironment:
+    def test_the_child_sees_no_credentials_or_lane_values_and_pytest_still_runs(
+        self, tmp_path, monkeypatch, engine_env
+    ):
+        for name, value in LEAKED.items():
+            monkeypatch.setenv(name, value)
+        checkout = _repo(
+            tmp_path,
+            committed=f"test_command: env && {sys.executable} -m pytest --version\n",
+            working=None,
+        )
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+
+        result = _run_tests_step().execute(adapter=None)
+
+        assert result.ok, result.output
+        names = {line.split("=", 1)[0] for line in result.output.splitlines() if "=" in line}
+        assert not names & set(LEAKED), names & set(LEAKED)
+        assert "pytest" in result.output
+        assert "tok-" not in result.output
+
+
+class TestScriptTimeoutBoundsTheStep:
+    def test_a_normal_exit_returns_its_code_and_output(self, tmp_path):
+        code, output = _run_in_process_group(
+            ["sh", "-c", "echo hi; exit 3"], cwd=str(tmp_path), env={"PATH": os.environ["PATH"]}, timeout=10
+        )
+
+        assert (code, output) == (3, "hi\n")
+
+    def test_a_timeout_kills_the_group_and_returns_within_a_margin(self, tmp_path):
+        pidfile = tmp_path / "child.pid"
+        script = f"sleep 30 & echo $! > {pidfile}; echo started; sleep 30"
+
+        started = time.monotonic()
+        with pytest.raises(subprocess.TimeoutExpired) as info:
+            _run_in_process_group(
+                ["sh", "-c", script], cwd=str(tmp_path), env={"PATH": os.environ["PATH"]}, timeout=1.0
+            )
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 1.0 + 5.0
+        assert "started" in _as_text(info.value.stdout)
+        child = int(pidfile.read_text(encoding="utf-8"))
+        deadline = time.monotonic() + 5
+        while _process_alive(child) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not _process_alive(child)
+
+
+def _process_alive(pid: int) -> bool:
+    """False once the process is gone or only a zombie left (Linux /proc)."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+            state = f.read().rsplit(")", 1)[1].split()[0]
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    return state != "Z"

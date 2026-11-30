@@ -1187,8 +1187,31 @@ class Engine:
             history: Sequence[CommentEntry] = list(
                 self.adapter.load_history(limit=self.history_limit)
             )
+            self._unsubscribe_on_seed(history)
 
             self._enter(phases, "guards")
+            # A bot comment on a user-repo thread belongs to the personal job (issue
+            # #1501). Skip before any script runs here: no post, no label, no refusal.
+            from nebuko.engine.harness.credentials import (  # noqa: PLC0415
+                should_skip_bot_continuation,
+            )
+            from nebuko.engine.lib.agent_script.features.run_agent.run_agent import (  # noqa: PLC0415
+                _trigger_facts_from_env,
+            )
+
+            if should_skip_bot_continuation(_trigger_facts_from_env()):
+                log.info("[phase:guards] bot continuation of a user-repo thread: skipped")
+                return RunOutcome(
+                    exit_code=ExitCode.TERMINAL,
+                    turn_outcome=TurnOutcome.for_incomplete(
+                        IncompleteReason.NO_OUTCOME,
+                        note="bot continuation of a user-repo thread: left to the personal job",
+                    ),
+                    prompt=None,
+                    posted_body=None,
+                    state=None,
+                    phases=tuple(phases),
+                )
             # The deterministic-step contract (``delete comments`` /
             # ``run_script``) is executed here, *before* the resolver's
             # SKIP_AGENT verdict: the same contract sets SKIP_AGENT=true, so
@@ -3168,6 +3191,20 @@ class Engine:
             self.adapter.post(notice.render())
         except Exception as exc:  # noqa: BLE001 - a notice must not abort a run
             log.warning("[phase:publish] human-action notice failed: %s", exc)
+
+    def _unsubscribe_on_seed(self, history: Sequence[CommentEntry]) -> None:
+        """Mute the engine's notifications on a thread's first run (opt-out: ``unsubscribe_on_start``).
+
+        Only the seed run (empty thread) unsubscribes; the thread stays ignored
+        afterwards. Best-effort: a failure is logged and never aborts the run.
+        """
+        if history or not self._manifest().unsubscribe_on_start:
+            return
+        try:
+            if not self.adapter.unsubscribe_thread():
+                log.warning("[phase:resolve_config] issue unsubscribe did not apply")
+        except Exception as exc:  # noqa: BLE001 - a mute must not abort a run
+            log.warning("[phase:resolve_config] issue unsubscribe failed: %s", exc)
 
     def _set_status(self, status: "RunStatus | None") -> None:
         """Publish this run's status through the adapter (issue #1336).

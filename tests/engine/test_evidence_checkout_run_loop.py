@@ -11,6 +11,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -293,6 +294,44 @@ class TestExecInputs:
 
         assert failure is None
         assert _git(workspace, "rev-parse", "HEAD") == _pushed_sha(workspace)
+
+
+class TestUnsubscribeOnSeed:
+    """The engine mutes its own notifications on a thread's seed run (opt-out: manifest)."""
+
+    def _engine_with_adapter(self, tmp_path, workspace, monkeypatch):
+        engine = _engine(tmp_path, workspace, monkeypatch)
+        monkeypatch.setattr(engine.adapter, "unsubscribe_thread", MagicMock(return_value=True))
+        return engine
+
+    def test_seed_run_unsubscribes_by_default(self, tmp_path, workspace, monkeypatch):
+        engine = self._engine_with_adapter(tmp_path, workspace, monkeypatch)
+
+        engine._unsubscribe_on_seed([])
+
+        engine.adapter.unsubscribe_thread.assert_called_once_with()
+
+    def test_later_runs_do_not_unsubscribe(self, tmp_path, workspace, monkeypatch):
+        engine = self._engine_with_adapter(tmp_path, workspace, monkeypatch)
+
+        engine._unsubscribe_on_seed([MagicMock()])
+
+        engine.adapter.unsubscribe_thread.assert_not_called()
+
+    def test_the_manifest_can_turn_it_off(self, tmp_path, workspace, monkeypatch):
+        (workspace / ".nebuko").mkdir(exist_ok=True)
+        (workspace / ".nebuko" / "nebuko.yaml").write_text("unsubscribe_on_start: false\n")
+        engine = self._engine_with_adapter(tmp_path, workspace, monkeypatch)
+
+        engine._unsubscribe_on_seed([])
+
+        engine.adapter.unsubscribe_thread.assert_not_called()
+
+    def test_a_failure_never_aborts_the_run(self, tmp_path, workspace, monkeypatch):
+        engine = self._engine_with_adapter(tmp_path, workspace, monkeypatch)
+        engine.adapter.unsubscribe_thread.side_effect = RuntimeError("boom")
+
+        engine._unsubscribe_on_seed([])  # must not raise
 
 
 class TestMergeBaseBeforeTests:

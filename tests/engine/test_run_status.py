@@ -321,12 +321,18 @@ class TestCredentialRefusalThroughMain:
         def refuse(agent_cfg, llm_config=None, continuation=None):
             raise ClaudeCredentialError(self.REFUSAL)
 
+        # The refusal path reads the repository from the env; set it rather than inherit it.
+        monkeypatch.setenv("GITHUB_REPOSITORY", "nebuko/nebuko")
         run_dir = tmp_path / "run"
         run_dir.mkdir()
         (run_dir / TRIGGER_FILE).write_text(
             json.dumps(dataclasses.asdict(_trigger())), encoding="utf-8"
         )
         _stub_resolved(monkeypatch, dict(_RESOLVED_MID_WORKFLOW))
+        # The agent env needs a repository; without one the credential preflight
+        # is skipped and the agent runs (it passed in CI only because Actions
+        # sets GITHUB_REPOSITORY, issue #1505).
+        monkeypatch.setenv("REPO_NAME", "owner/repo")
         monkeypatch.setattr(
             resolve_module,
             "resolve_llm_config",

@@ -13,6 +13,7 @@ engine.
 | `test_command` | `NEBUKO_TEST_COMMAND` | none | Shell command that runs the repo's tests. The shipped `run_tests` step runs it with `eval` from the workspace. Blank counts as unset. |
 | `test_timeout_minutes` | `NEBUKO_TEST_TIMEOUT_MINUTES` | `20` | Minutes allowed for `run_tests`. |
 | `merge_main` | | `true` | Script steps merge `origin/<base_branch>` first, so they test what CI tests. A step opts out with its own `NEBUKO_MERGE_MAIN=0`. The shipped `git_diff` and `run_tests` opt out, so they test the branch head: a semantic conflict with newer base commits (no textual conflict) shows up in CI on the merge commit, not in `run_tests`. Other script steps, such as the red-test loop's `run_tests`, still merge. |
+| `unsubscribe_on_start` | | `true` | On a thread's first run the engine mutes its own notifications on the issue (GraphQL `updateSubscription`, state `IGNORED`), so Nebuko's comments do not notify. Acts on the account the token posts as: with a PAT that is the author, with an App token only the bot. Set `false` to keep the default subscription. The author is still pinged at the end of the run. |
 | `default_workflow` | | `default` | Workflow used when none is named. |
 | `agent_config` | `AGENT_CONFIG_PATH` | | Agent config file. |
 | `circuit_breaker_threshold` | `CIRCUIT_BREAKER_THRESHOLD` | | Agent calls allowed per issue. |
