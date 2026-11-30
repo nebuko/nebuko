@@ -271,10 +271,6 @@ class TestHints(unittest.TestCase):
         self.assertFalse(footer.endswith("|"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestPersonalLaneGateHint(unittest.TestCase):
     """A personal-lane footer flags each gate command it names (issue #1493)."""
 
@@ -289,3 +285,7 @@ class TestPersonalLaneGateHint(unittest.TestCase):
             "approve or reject: /nebuko approve gate --personal"
             "|/nebuko reject gate --personal",
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -645,7 +645,6 @@ class TestRealStepPath:
         assert all(CONTINUE_TOKEN not in body for body in real_loop.thread.posted)
 
 
-
 class TestStopNoticeLaneFlag:
     """The single-job stop notice names the gate command with the lane's flag (#1493)."""
 
