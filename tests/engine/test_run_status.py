@@ -327,6 +327,10 @@ class TestCredentialRefusalThroughMain:
             json.dumps(dataclasses.asdict(_trigger())), encoding="utf-8"
         )
         _stub_resolved(monkeypatch, dict(_RESOLVED_MID_WORKFLOW))
+        # The agent env needs a repository; without one the credential preflight
+        # is skipped and the agent runs (it passed in CI only because Actions
+        # sets GITHUB_REPOSITORY, issue #1505).
+        monkeypatch.setenv("REPO_NAME", "owner/repo")
         monkeypatch.setattr(
             resolve_module,
             "resolve_llm_config",
