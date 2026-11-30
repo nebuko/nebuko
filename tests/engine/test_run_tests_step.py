@@ -70,6 +70,19 @@ def _publish_branch(checkout: Path, name: str, manifest: str) -> None:
     _git(checkout, "checkout", "-q", "feature/issue-1-x")
 
 
+def _shallow_clone(tmp_path: Path, committed: str) -> Path:
+    """A depth-1 single-branch clone of the feature branch, so ``origin/main`` is absent (issue #1480)."""
+    checkout = _repo(tmp_path, committed=committed, working=None)
+    _git(checkout, "push", "-q", "origin", "feature/issue-1-x")
+    shallow = tmp_path / "shallow"
+    subprocess.run(
+        ["git", "clone", "-q", "--depth", "1", "--single-branch", "--branch", "feature/issue-1-x",
+         (tmp_path / "remote.git").as_uri(), str(shallow)],
+        check=True,
+    )
+    return shallow
+
+
 def _shipped_script(workflow: str, step_name: str):
     definition = load_workflow(str(SHIPPED / f"{workflow}.yaml"))
     return next(s for s in definition.steps if s.name == step_name).script
@@ -223,6 +236,36 @@ class TestRunTestsStep:
         assert "could not be read from origin/not-fetched" in result.output
         assert NO_COMMAND not in result.output
         assert "could not read .nebuko/nebuko.yaml from origin/not-fetched" in caplog.text
+
+    def test_a_depth_one_clone_fetches_the_base_and_runs_the_committed_command(
+        self, tmp_path, monkeypatch, engine_env
+    ):
+        checkout = _shallow_clone(tmp_path, committed="test_command: echo committed-cmd\n")
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+        monkeypatch.setenv("NEBUKO_BASE_BRANCH", "main")
+
+        result = _run_tests_step().execute(adapter=None)
+
+        assert result.ok
+        assert "committed-cmd" in result.output
+        assert "could not be read" not in result.output
+        assert NO_COMMAND not in result.output
+
+    def test_a_failed_base_fetch_keeps_the_unreadable_note_and_passes(
+        self, tmp_path, monkeypatch, engine_env, caplog
+    ):
+        checkout = _shallow_clone(tmp_path, committed="test_command: echo committed-cmd\n")
+        _git(checkout, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+        monkeypatch.setenv("NEBUKO_BASE_BRANCH", "main")
+
+        with caplog.at_level(logging.WARNING):
+            result = _run_tests_step().execute(adapter=None)
+
+        assert result.ok
+        assert "could not be read from origin/main" in result.output
+        assert "committed-cmd" not in result.output
+        assert "could not authenticate to fetch origin/main" in caplog.text
 
     def test_an_invalid_committed_manifest_is_reported_as_invalid(
         self, tmp_path, monkeypatch, engine_env, caplog

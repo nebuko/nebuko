@@ -174,6 +174,7 @@ _MANAGED_ENV_KEYS = (
 
 _MANIFEST_RELPATH = ".nebuko/nebuko.yaml"
 _MANIFEST_NOTE_ENV = "NEBUKO_MANIFEST_NOTE"
+_BASE_FETCH_TIMEOUT_S = 120
 _DEFAULT_BASE_BRANCH = "main"
 _BRANCH_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
 
@@ -692,9 +693,50 @@ def base_snapshot_scope() -> Iterator[None]:
 def resolve_base_snapshot(workspace: Path) -> BaseSnapshot:
     """The base name, its commit and the manifest committed at that commit."""
     branch = _trusted_base_branch(workspace)
-    sha = _git_stdout(workspace, "rev-parse", "--verify", "--quiet", f"origin/{branch}^{{commit}}")
+    sha = _base_sha(workspace, branch)
+    if not sha and _fetch_base(workspace, branch):
+        sha = _base_sha(workspace, branch)
     manifest, note = _committed_manifest(workspace, branch, sha)
     return BaseSnapshot(branch=branch, sha=sha, manifest=manifest, note=note)
+
+
+def _base_sha(workspace: Path, branch: str) -> str:
+    return _git_stdout(workspace, "rev-parse", "--verify", "--quiet", f"origin/{branch}^{{commit}}")
+
+
+def _fetch_base(workspace: Path, branch: str) -> bool:
+    """Fetch ``origin/<branch>`` for a snapshot taken before any checkout fetched it (issue #1480).
+
+    A depth-1 ``issue_comment`` clone has no remote-tracking base yet. The fetch
+    uses the evidence checkout's authenticated environment, so a private repo
+    works. Returns False, with a warning, when it fails; the warning never
+    carries the token or the extraheader value.
+    """
+    from nebuko.engine.lib.git.branch_scaffold import git_subprocess_env
+    from nebuko.engine.lib.git.git_session import GitSessionGuard
+
+    try:
+        auth = GitSessionGuard(workspace, os.environ).preflight()
+        if not auth.ok:
+            log.warning("could not authenticate to fetch origin/%s: %s", branch, auth.detail)
+            return False
+        completed = subprocess.run(
+            [
+                "git", "-C", str(workspace), "fetch", "--no-tags", "origin",
+                f"+refs/heads/{branch}:refs/remotes/origin/{branch}",
+            ],
+            capture_output=True,
+            text=True,
+            env=git_subprocess_env(os.environ),
+            timeout=_BASE_FETCH_TIMEOUT_S,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        log.warning("could not fetch origin/%s for the base snapshot: %s", branch, type(exc).__name__)
+        return False
+    if completed.returncode != 0:
+        log.warning("could not fetch origin/%s for the base snapshot: git exited %d", branch, completed.returncode)
+        return False
+    return True
 
 
 def _manifest_overlay(workspace: Path | None) -> dict[str, str] | None:
