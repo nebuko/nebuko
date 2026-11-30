@@ -1,6 +1,6 @@
 # ADR-0018: Trigger Layers and the No-Hosted-Execution Rule
 
-**Status:** Proposed — 2026-11-30. Section 1 (the rule) and section 3 are the decision; section 4 needs the decider's explicit confirmation before this ADR is Accepted.
+**Status:** Proposed — 2026-11-30. Section 1 (the rule) and section 3 are the decision; section 4 is open (two App options, the decider has not chosen) and must be decided before this ADR is Accepted.
 **Decider:** Olivier Norture (to confirm section 4)
 **Related:** `docs/triggers-and-modes.md`, ADR-0017 (credential strategies, rule 2 "no custody", guards 1–6, Lane R #1393), `docs/claude-code.md`, `docs/adoption.md`, `src/nebuko/engine/models.py` (`Trigger`), issues #1099, #1451, token-broker #53, #56, #62
 
@@ -60,16 +60,27 @@ that would need to be made first include:
 
 ### 4. Implications for the GitHub Apps
 
-The broker's webhook is on the main Nebuko App. There is one App to install, with
-the webhook enabled and the Issue comment event subscribed.
+The broker's webhook needs a GitHub App that subscribes to the `issue_comment`
+event. Two options are open. The decider has not chosen between them, so neither
+is adopted here.
 
-Proposed consequence, pending the decider's confirmation: every issue comment in every repository where the App is
-installed is delivered to the broker. The broker verifies the signature, answers
-202 for anything that is not a personal command, keeps no comment text, and logs
-reason codes only. The privacy note and the setup lessons are tracked in
-token-broker #64, and the rollout in token-broker #62. Adopters are told before
-the webhook is enabled. The way back is to blank the webhook URL in the App
-settings.
+- **Option A: the main Nebuko App.** One App to install, with the webhook enabled
+  and `issue_comment` subscribed. The main App is changed.
+  Trade-off: every issue comment in every repository where the App is installed
+  is delivered to the broker, including adopters who never opted into the personal
+  lane. The broker verifies the signature, answers 202 for anything that is not a
+  personal command, keeps no comment text, and logs reason codes only. Adopters
+  would need to be told before the webhook is enabled.
+- **Option B: a separate opt-in App for the personal lane** (staging:
+  `nebuko-staging`, token-broker #62). The main App is not changed. Only users who
+  install this App get the `issue_comment` subscription.
+  Trade-off: a second App to install and maintain, and the webhook bridge is only
+  reachable through it. The main App's installations never reach the broker.
+
+The issue's stated preference is Option B, because it keeps the subscription away
+from adopters who did not opt in. The privacy note and setup lessons are tracked
+in token-broker #64. Whichever option is chosen, the way back is to blank the
+webhook URL in the App settings.
 
 Rule 1 is unchanged by this decision. The broker still never runs the engine and
 never holds a user's LLM credential.
