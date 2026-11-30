@@ -170,6 +170,11 @@ class LocalAdapter:  # structurally satisfies adapters.base.PlatformAdapter
         return len(entries)
 
     # @stub-protected
+    def unsubscribe_thread(self) -> bool:
+        """No subscriptions locally: nothing to mute."""
+        return False
+
+    # @stub-protected
     def set_status(self, status: RunStatus) -> None:
         """Record the run status in the run directory (#1336).
 

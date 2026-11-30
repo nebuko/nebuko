@@ -260,6 +260,12 @@ class TestNebukoManifest:
     def test_merge_main_can_be_turned_off(self):
         assert NebukoManifest(merge_main=False).merge_main is False
 
+    def test_unsubscribe_on_start_defaults_to_true(self):
+        assert NebukoManifest().unsubscribe_on_start is True
+
+    def test_unsubscribe_on_start_can_be_turned_off(self):
+        assert NebukoManifest(unsubscribe_on_start=False).unsubscribe_on_start is False
+
     def test_unknown_keys_are_ignored(self):
         # A manifest written for a newer engine must not abort an older run.
         manifest = NebukoManifest(unknown_key=True)

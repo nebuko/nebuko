@@ -84,6 +84,9 @@ class NebukoManifest(BaseModel):
     skills_dir: str | None = None
     default_workflow: str | None = None
     merge_main: bool = True
+    #: Mute the engine's own notifications on the issue at the seed run, so the
+    #: thread does not notify per Nebuko message. The author is pinged at the end.
+    unsubscribe_on_start: bool = True
     features: NebukoFeatures = NebukoFeatures()
     agent_config: str | None = None
     circuit_breaker_threshold: int | None = Field(None, ge=1)
