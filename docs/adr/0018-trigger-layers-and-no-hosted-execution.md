@@ -1,7 +1,7 @@
 # ADR-0018: Trigger Layers and the No-Hosted-Execution Rule
 
-**Status:** Accepted — 2026-11-29
-**Decider:** Olivier Norture
+**Status:** Proposed — 2026-11-30. Section 1 (the rule) and section 3 are the decision; section 4 needs the decider's explicit confirmation before this ADR is Accepted.
+**Decider:** Olivier Norture (to confirm section 4)
 **Related:** `docs/triggers-and-modes.md`, ADR-0017 (credential strategies, rule 2 "no custody", guards 1–6, Lane R #1393), `docs/claude-code.md`, `docs/adoption.md`, `src/nebuko/engine/models.py` (`Trigger`), issues #1099, #1451, token-broker #53, #56, #62
 
 ## Context
@@ -63,7 +63,7 @@ that would need to be made first include:
 The broker's webhook is on the main Nebuko App. There is one App to install, with
 the webhook enabled and the Issue comment event subscribed.
 
-Accepted consequence: every issue comment in every repository where the App is
+Proposed consequence, pending the decider's confirmation: every issue comment in every repository where the App is
 installed is delivered to the broker. The broker verifies the signature, answers
 202 for anything that is not a personal command, keeps no comment text, and logs
 reason codes only. The privacy note and the setup lessons are tracked in
@@ -81,9 +81,9 @@ never holds a user's LLM credential.
   counts as implemented.
 - The engine's `Trigger` contract is the seam for any future adapter. A new
   platform adapter must build the same `Trigger` and must not add hosted execution.
-- The broker and the webhook bridge are implemented in `nebuko/token-broker`
-  (see its `docs/webhook.md`), not in this repository. Their claims can be checked
-  there.
+- The broker and the webhook bridge are reported as implemented in
+  `nebuko/token-broker` (see its `docs/webhook.md`), not in this repository. That
+  status is not verified here and must be checked there.
 - Open inconsistency: ADR-0017 places `gh_token` in the dispatch payload in two
   places (around lines 133–135 and 192–193) with different wording. This ADR
   follows the issue: the one-hour project token is in the payload. The ADR-0017

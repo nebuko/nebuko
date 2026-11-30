@@ -29,11 +29,11 @@ Each layer is optional. No layer requires the one below it to exist.
    (short-lived scoped tokens instead of a PAT), a webhook bridge (a comment
    becomes a `repository_dispatch`, so the project repo needs no workflow file
    and no secret), and a setup page. The broker and the webhook bridge are
-   implemented in `nebuko/token-broker`, not in this repository. The webhook
-   bridge has been live on the production Nebuko App since 2026-11-27. The setup
-   page (setup.nebuko.dev) is deployed; its create-from-template step stays gated
-   until nebuko issue 1487 publishes the template repository. Self-hosters never
-   need them.
+   reported as implemented in `nebuko/token-broker`. That code is not in this
+   repository, so its status is not verified here. The setup page
+   (setup.nebuko.dev) is reported as deployed, with the same caveat; its
+   create-from-template step stays gated until nebuko issue 1487 publishes the
+   template repository. Self-hosters never need them.
 3. **One normalized trigger.** Every entry point builds the same `Trigger`
    (`src/nebuko/engine/models.py`). The engine does not care which one fired.
 
@@ -64,7 +64,7 @@ any dispatch whose `client_payload.actor` is not the repo owner (guard 4).
 | `workflow_dispatch` | Yes | Actions | Repo secrets or `GH_PAT` | Core | Not implemented yet. The reusable workflow has no such trigger and no caller ships one. |
 | `schedule` (cron) | Yes, a `schedule:` caller with a fixed task | Project or personal repo's Actions | Repo secrets or `GH_PAT` | Core | Not implemented yet. The example below is illustrative and untested. |
 | CLI (`nebuko run agent`) | No | The user's machine | The user's environment | Core | Not implemented yet (#1451). The `nebuko` script today has `lint`, `lint-config`, `init` and the one-step runner. |
-| `--personal` comment via the webhook | Only in the user's `nebuko-personal` repo | The user's own Actions | The user's own secret, sealed in the browser | Convenience | Implemented in `nebuko/token-broker` (not in this repository; see `docs/webhook.md` there). Live on the production Nebuko App since 2026-11-27: a comment whose first line is the `nebuko run` command with `--personal` becomes a `repository_dispatch` on the commenter's private `nebuko-personal` repo, and the run happens in the user's own Actions. |
+| `--personal` comment via the webhook | Only in the user's `nebuko-personal` repo | The user's own Actions | The user's own secret, sealed in the browser | Convenience | Reported as implemented in `nebuko/token-broker` (not verified in this repository; see `docs/webhook.md` there). A comment whose first line is the `nebuko run` command with `--personal` becomes a `repository_dispatch` on the commenter's private `nebuko-personal` repo, and the run happens in the user's own Actions. |
 
 ## Choosing a mode
 
@@ -72,9 +72,10 @@ any dispatch whose `client_payload.actor` is not the repo owner (guard 4).
   caller workflow to your repo, put your provider key in repo secrets and `GH_PAT`
   in the secrets, and the comment trigger works. Nothing else is needed.
 - **GitHub with the setup page.** Use this for the personal lane (`--personal`).
-  The setup page is deployed at setup.nebuko.dev. Its create-from-template step
-  stays gated until nebuko issue 1487 publishes the template repository. The code
-  is in `nebuko/token-broker`, not in this repository. Your credential is sealed in
+  The setup page is reported as deployed at setup.nebuko.dev (not verified in this
+  repository). Its create-from-template step stays gated until nebuko issue 1487
+  publishes the template repository. The code is in `nebuko/token-broker`, not in
+  this repository. Your credential is sealed in
   the browser and sent straight to your repo's secrets. Nebuko never stores it.
 - **CLI only.** Use this to run the engine on your own machine with your own
   environment. `nebuko run agent` is not implemented yet (#1451), so today the
