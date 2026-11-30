@@ -1261,7 +1261,7 @@ class TestLaneBinding(unittest.TestCase):
         )
 
         self._bot_dispatch_env("alice")
-        ctx = self.ra._trigger_facts_from_env()
+        ctx = self.ra.trigger_facts_from_env()
         self.assertEqual((ctx.trigger_login, ctx.trigger_type), ("", ""))
         self.assertIsNone(self.ra._continuation_from_env())
         self.assertEqual((ctx.lane, ctx.credential_owner), ("user-repo", "alice"))
@@ -1275,6 +1275,6 @@ class TestLaneBinding(unittest.TestCase):
         )
 
         self._bot_dispatch_env("mallory")
-        ctx = self.ra._trigger_facts_from_env()
+        ctx = self.ra.trigger_facts_from_env()
         self.assertEqual((ctx.lane, ctx.credential_owner), (None, None))
         self.assertEqual(personal_dispatch_actor(os.environ), ("mallory", REASON_NOT_OWNER))

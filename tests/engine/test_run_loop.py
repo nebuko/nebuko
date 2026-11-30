@@ -6192,6 +6192,28 @@ class TestLaneBindingForScriptSteps:
         assert outcome.posted_body is None
         assert engine.adapter.load_history() == []
 
+    def test_a_bot_continuation_reaching_an_agent_step_in_another_lane_is_silent(
+        self, tmp_path, monkeypatch
+    ):
+        engine = _engine(tmp_path, _trigger(body="<!-- workflow-continue -->", number=1507))
+        _carry_previous_state(monkeypatch, _user_repo_prev_state())
+        _human_env(monkeypatch, login="nebuko[bot]")
+        monkeypatch.setenv("TRIGGER_AUTHOR_TYPE", "Bot")
+        _stub_resolved(
+            monkeypatch,
+            {"SKIP_AGENT": "false", "WORKFLOW_STEP": "review", "WORKFLOW_NAME": "default"},
+        )
+        monkeypatch.setattr(Engine, "invoke_agent", lambda self, prompt: pytest.fail("agent ran"))
+        monkeypatch.setattr(
+            Engine, "notify_agent_started", lambda self, notice: pytest.fail("agent acknowledged")
+        )
+
+        outcome = engine.run()
+
+        assert outcome.phases[-1] == "guards"
+        assert outcome.posted_body is None
+        assert engine.adapter.load_history() == []
+
     def test_a_script_step_in_the_personal_lane_still_runs(self, tmp_path, monkeypatch):
         """A personal-lane dispatch carries the same lane facts as run_agent (ADR 0017)."""
         event = tmp_path / "event.json"
@@ -6251,7 +6273,7 @@ class TestGateReleasedWhenTheWorkflowMovesOn:
             resolved={"WORKFLOW_NAME": "default", "WORKFLOW_STEP": "implement"},
         )
 
-        assert notice is None or notice.kind != "awaiting_approval"
+        assert notice is None
 
     def test_the_notice_still_names_the_gate_on_its_own_step(self, tmp_path):
         engine = _engine(tmp_path)

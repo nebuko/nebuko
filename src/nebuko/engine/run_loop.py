@@ -1202,10 +1202,10 @@ class Engine:
                 should_skip_bot_continuation,
             )
             from nebuko.engine.lib.agent_script.features.run_agent.run_agent import (  # noqa: PLC0415
-                _trigger_facts_from_env,
+                trigger_facts_from_env,
             )
 
-            if should_skip_bot_continuation(_trigger_facts_from_env()):
+            if should_skip_bot_continuation(trigger_facts_from_env()):
                 log.info("[phase:guards] bot continuation of a user-repo thread: skipped")
                 return RunOutcome(
                     exit_code=ExitCode.TERMINAL,
@@ -2304,10 +2304,10 @@ class Engine:
         """
         from nebuko.engine.harness.credentials import authorize_lane_binding  # noqa: PLC0415
         from nebuko.engine.lib.agent_script.features.run_agent.run_agent import (  # noqa: PLC0415
-            _trigger_facts_from_env,
+            trigger_facts_from_env,
         )
 
-        decision = authorize_lane_binding(_trigger_facts_from_env())
+        decision = authorize_lane_binding(trigger_facts_from_env())
         if decision.allowed:
             return None
         log.info("[phase:guards] lane binding refused: %s", decision.failed_rule)
