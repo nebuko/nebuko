@@ -39,7 +39,7 @@ Each layer is optional. No layer requires the one below it to exist.
 |-------|--------|--------|
 | `author` | the event | the login that triggered the event |
 | `body` | the event | the comment or prompt text |
-| `type` | the event | `issue`, `issue_comment`, `workflow_dispatch` or `pull_request_review_comment` |
+| `type` | the event | a free string (`Trigger.type` is not validated); the event names used today are `issue`, `issue_comment`, `workflow_dispatch` and `pull_request_review_comment` |
 | `number` | the event | the issue or PR number |
 | `issue_body` | the event | the body of the issue (`""` when unavailable) |
 | `payload` | the event | the raw event JSON, for legacy resolvers |
