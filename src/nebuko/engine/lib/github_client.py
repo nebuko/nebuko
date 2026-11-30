@@ -777,6 +777,38 @@ def get_issue(
     return payload if isinstance(payload, dict) else None
 
 
+def update_issue_body(
+    repo: str,
+    issue_number: int,
+    body: str,
+    token: Optional[str] = None,
+    dry_run: bool = False,
+    *,
+    transport: Optional[GitHubTransport] = None,
+) -> bool:
+    """Replace the body of an issue or PR (the body is sent as JSON on stdin)."""
+    if dry_run:
+        return True
+
+    transport = transport or _default_transport(token)
+    result = transport.call(
+        [
+            "api",
+            "--method",
+            "PATCH",
+            f"/repos/{repo}/issues/{issue_number}",
+            "--input",
+            "-",
+        ],
+        mutative=True,
+        input_data=json.dumps({"body": body}),
+    )
+    if result.ok:
+        return True
+    print(f"Error updating issue body: {result.detail}", file=sys.stderr)
+    return False
+
+
 def get_authenticated_user(
     token: Optional[str] = None,
     dry_run: bool = False,
