@@ -508,7 +508,7 @@ class TestRunTestsTestEnv:
         assert "api_token_env of an agent config" in result.output
         assert "tok-or" not in result.output
 
-    def test_an_unreadable_agent_config_refuses_secret_looking_exact_names(self, tmp_path, monkeypatch, engine_env):
+    def test_an_unreadable_agent_config_refuses_every_exact_name(self, tmp_path, monkeypatch, engine_env):
         for name, value in {"MY_SERVICE_TOKEN": "tok-svc", "PLAIN_SETTING": "ok"}.items():
             monkeypatch.setenv(name, value)
         checkout = _repo(
@@ -526,7 +526,8 @@ class TestRunTestsTestEnv:
         assert "MY_SERVICE_TOKEN" not in names
         assert "tok-svc" not in result.output
         assert "could not all be read" in result.output
-        assert "PLAIN_SETTING" in names
+        # The unreadable file may declare PLAIN_SETTING as its api_token_env, so it is refused too.
+        assert "PLAIN_SETTING" not in names
 
     def test_a_readable_api_token_env_is_denied_by_exact_and_prefix_when_another_config_is_unreadable(
         self, tmp_path, monkeypatch, engine_env

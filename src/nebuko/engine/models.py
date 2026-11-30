@@ -973,7 +973,8 @@ def _test_env_names(
     An exact name passes even when it looks secret (the repo owner opted in). A prefix
     entry passes only names that do not look secret, and is refused whole when it
     nests with an engine prefix. ``unknown_secrets`` (why an agent config could not be
-    read) makes secret-looking exact names and every prefix entry refused for the whole run.
+    read) makes every exact name and every prefix entry refused for the whole run, since
+    an unreadable file may declare any name as its ``api_token_env``.
     """
     passed: dict[str, str] = {}
     notices: list[str] = []
@@ -1001,10 +1002,10 @@ def _test_env_names(
                     passed[name] = value
             continue
         reason = _test_env_refusal(entry, extra_denied)
-        if reason is None and unknown_secrets and _looks_secret(entry):
+        if reason is None and unknown_secrets:
             reason = (
-                f"agent configs could not all be read ({unknown_secrets}), so secret-looking "
-                "exact names are refused this run"
+                f"agent configs could not all be read ({unknown_secrets}), so an unlisted "
+                "api_token_env could match it; exact names are refused this run"
             )
         if reason is not None:
             notices.append(f"test_env exact name {entry!r} refused: {reason}")

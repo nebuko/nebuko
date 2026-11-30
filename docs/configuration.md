@@ -87,11 +87,14 @@ test_env: [NODE_OPTIONS, "npm_config_*", NPM_TOKEN]
     (except the `NEBUKO_*` values the step sets);
   - the `api_token_env` names of every agent config: the shipped `defaults/agents`,
     the repo's `.nebuko/agents` and the personal snapshot.
-- A **prefix entry** that nests with one of the engine prefixes above, or with
-  `GITHUB_`, is refused whole. An exact name such as `GITHUB_SHA` or `GITHUB_REF_NAME`
-  can still be opted in, with the visibility warning above.
-- If an agent config cannot be read, secret-looking **exact names** are refused for
-  that run, because the deny-list would be incomplete.
+- A **prefix entry** is refused whole when it is a prefix of one of the guard prefixes
+  of the guard prefixes `ACTIONS_`, `CLAUDE_CODE_`, `ANTHROPIC_`, `WORKFLOW_`, `NEBUKO_`
+  and `GITHUB_`, or starts with one of them. So `GIT*` and `A*` are refused, because
+  they cover `GITHUB_` and `ANTHROPIC_`. An exact name such as `GITHUB_SHA` or `GITHUB_REF_NAME` can still be
+  opted in, with the visibility warning above.
+- If an agent config cannot be read, **every exact name** is refused for that run and
+  every prefix entry is refused too, because an unreadable file may declare any name as
+  its `api_token_env`.
 
 A refused entry does not stop the step. The step runs without it, the output
 starts with a line such as `test_env exact name 'GH_TOKEN' refused: it is an engine
