@@ -4,6 +4,7 @@ The guard step is plain bash driven by env vars, so each case runs the
 exact ``run:`` script from the workflow file with a minimal env.
 """
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -34,7 +35,9 @@ def _guard_script() -> str:
 def _run(tmp_path, **overrides):
     script = tmp_path / "guard.sh"
     script.write_text(_guard_script())
-    env = {"PATH": "/usr/bin:/bin"}
+    # The host's PATH, not a fixed one: the guard needs ``jq``, which a Nix host
+    # has only under its profile, never in ``/usr/bin`` (issue #1505).
+    env = {"PATH": os.environ.get("PATH") or "/usr/bin:/bin"}
     env.update(BASE_ENV)
     env.update(overrides)
     return subprocess.run(
