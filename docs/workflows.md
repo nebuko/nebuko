@@ -107,6 +107,9 @@ file, select the config for **one run** from the command itself (issue #1389):
 >   not a lane violation. Resume in the owner's repo, or start over with
 >   `/nebuko run workflow`.
 >
+> A bot comment on such a thread is skipped with no comment, label change or script
+> run: the personal job continues by itself (issue #1501).
+>
 > A fresh `/nebuko run workflow` does not inherit the previous lane (see ADR 0017,
 > re-baseline rule).
 

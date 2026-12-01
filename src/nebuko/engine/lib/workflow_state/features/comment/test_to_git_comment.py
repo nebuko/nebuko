@@ -1,7 +1,7 @@
 import os
 import sys
 import unittest
-
+from unittest.mock import patch
 
 from nebuko.engine.lib.config import brand
 from nebuko.engine.lib.workflow_state import WorkflowState, HistoryEntry, StateMetrics
@@ -162,6 +162,27 @@ class TestStripStateSection(unittest.TestCase):
 
 class TestWrapScriptComment(unittest.TestCase):
     """The script-step envelope mirrors the agent-answer framing (issue #885)."""
+
+    def test_single_job_mode_drops_the_continue_token_from_line_one(self):
+        # Issue #1501: a personal job's script comment must not wake the project side.
+        from nebuko.engine.lib.prepare_comment import BOT_MARKER, CONTINUE_TOKEN
+
+        state = WorkflowState(workflow="default", step="run_tests", agent="script")
+        with patch.dict(os.environ, {"WORKFLOW_NO_CONTINUE": "1"}):
+            wrapped = wrap_script_comment("run_tests", state, "*run_tests*")
+
+        self.assertEqual(wrapped.splitlines()[0], BOT_MARKER)
+        self.assertNotIn(CONTINUE_TOKEN, wrapped)
+        self.assertIn("<!-- bot-command-run_tests -->", wrapped)
+
+    def test_a_shared_lane_run_keeps_the_continue_token(self):
+        from nebuko.engine.lib.prepare_comment import LIVE_HEADER_LINE
+
+        state = WorkflowState(workflow="default", step="run_tests", agent="script")
+        with patch.dict(os.environ, {"WORKFLOW_NO_CONTINUE": ""}):
+            wrapped = wrap_script_comment("run_tests", state, "*run_tests*")
+
+        self.assertEqual(wrapped.splitlines()[0], LIVE_HEADER_LINE)
 
     def test_carries_marker_continue_token_state_and_body(self):
         state = WorkflowState(workflow="default", step="run_tests", agent="script")

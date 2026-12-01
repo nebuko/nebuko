@@ -3,10 +3,8 @@
 A broker-created dispatch is made with the App installation token, so
 ``github.actor`` is the bot. The human who started the run is
 ``client_payload.actor``, accepted only when it equals ``github.repository_owner``
-(a GitHub-set value). The patch to ``nebuko-workflow.yaml`` is delivered as
-``nebuko-task-logs/workflow-patch.diff`` and applied by a human, so the positive
-dispatch cases are ``xfail(strict=True)`` until then; remove the marker by hand
-once the patch is on the branch.
+(a GitHub-set value). The actor expression is applied in ``nebuko-workflow.yaml``,
+so the owner-dispatch case is enforced like the others.
 """
 
 from __future__ import annotations
@@ -82,12 +80,6 @@ def _resolve(context: dict[str, Any]) -> tuple[Any, Any]:
     )
 
 
-OWNER_DISPATCH_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason="needs the nebuko-workflow.yaml actor patch (workflow-patch.diff) applied by a human",
-)
-
-
 @pytest.mark.parametrize(
     ("context", "login", "user_type"),
     [
@@ -101,6 +93,5 @@ def test_actor_expression_cases(context, login, user_type):
     assert _resolve(context) == (login, user_type)
 
 
-@OWNER_DISPATCH_XFAIL
 def test_dispatch_by_owner_resolves_to_the_human():
     assert _resolve(_dispatch(OWNER)) == (OWNER, "User")

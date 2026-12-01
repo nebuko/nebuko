@@ -278,6 +278,53 @@ class TestTestCommand:
             NebukoManifest.model_validate({"test_timeout_minutes": 0})
 
 
+class TestTestEnv:
+    def test_exact_names_and_prefixes_are_kept_in_order(self):
+        manifest = NebukoManifest.model_validate(
+            {"test_env": ["JAVA_HOME", "npm_config_*", "NPM_TOKEN"]}
+        )
+
+        assert manifest.test_env == ["JAVA_HOME", "npm_config_*", "NPM_TOKEN"]
+
+    def test_duplicates_are_dropped_and_an_empty_list_is_absent(self):
+        manifest = NebukoManifest.model_validate({"test_env": ["JAVA_HOME", " JAVA_HOME "]})
+
+        assert manifest.test_env == ["JAVA_HOME"]
+        assert NebukoManifest.model_validate({"test_env": []}).test_env is None
+
+    def test_no_test_env_is_none(self):
+        assert NebukoManifest().test_env is None
+
+    @pytest.mark.parametrize(
+        "entry",
+        ["", "1ABC", "JAVA HOME", "JAVA-HOME", "*", "FOO**", "FOO*BAR", "A*B*", "npm_config_*\n*", 7],
+    )
+    def test_an_invalid_entry_makes_the_manifest_invalid(self, entry):
+        with pytest.raises(ValidationError, match="test_env"):
+            NebukoManifest.model_validate({"test_env": ["JAVA_HOME", entry]})
+
+    @pytest.mark.parametrize("value", ["JAVA_HOME", {"JAVA_HOME": 1}, 3])
+    def test_a_non_list_value_is_rejected(self, value):
+        with pytest.raises(ValidationError, match="must be a list"):
+            NebukoManifest.model_validate({"test_env": value})
+
+    def test_a_very_long_list_is_rejected(self):
+        names = [f"VAR_{index}" for index in range(65)]
+
+        with pytest.raises(ValidationError, match="limit is 64"):
+            NebukoManifest.model_validate({"test_env": names})
+
+    def test_a_list_at_the_limit_is_accepted(self):
+        names = [f"VAR_{index}" for index in range(64)]
+
+        assert NebukoManifest.model_validate({"test_env": names}).test_env == names
+
+    def test_test_env_is_not_exported_as_a_variable(self):
+        manifest = NebukoManifest.model_validate({"test_env": ["JAVA_HOME"]})
+
+        assert not any("JAVA_HOME" in key for key in manifest.env_defaults())
+
+
 class TestBaseBranchValidation:
     @pytest.mark.parametrize("name", ["main", "trunk", "release/1.x", "feature-2_b.c"])
     def test_a_git_branch_name_is_accepted(self, name):

@@ -134,6 +134,11 @@ class PlatformAdapter(Protocol):
         ...
 
     # @stub-protected
+    def unsubscribe_thread(self) -> bool:
+        """Mute the engine's own notifications on this issue; best-effort."""
+        ...
+
+    # @stub-protected
     def set_status(self, status: RunStatus) -> None:
         """Publish ``status`` as the run's single current state.
 

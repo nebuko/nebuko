@@ -547,7 +547,11 @@ def apply_gate_lock(
         # Moving off the gated step resolves its lock (issue #1301): a lock
         # armed for another step must not survive into an ungated one, where
         # it would park a step that declares no gate and carry the consult
-        # budget across steps.
+        # budget across steps. ``None`` would not clear it: the state writer
+        # carries the previous lock forward on ``None``, so the lock is
+        # returned released (issue #1507).
+        if gate is not None and gate.armed():
+            return outcome, gate.model_copy(update={"status": GateStatus.RELEASED})
         return outcome, None
     if gate is not None and gate.step == workflow_step and gate.armed():
         # A lock already armed for this step is preserved verbatim so a re-run

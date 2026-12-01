@@ -585,7 +585,7 @@ def _caller_association(login: str) -> str | None:
     return "COLLABORATOR" if permission in _CALLER_PERMISSIONS_AUTHORIZED else None
 
 
-def _trigger_facts_from_env() -> "ContinuationContext":
+def trigger_facts_from_env() -> "ContinuationContext":
     """The trigger and lane facts behind this run, for every trigger type (ADR 0017).
 
     A fresh ``/nebuko run workflow`` (no ``--step``) starts a workflow of its own,
@@ -644,7 +644,7 @@ def _continuation_from_env() -> "ContinuationContext | None":
     """The bot-trigger facts behind this run, or None for a human-triggered run."""
     from nebuko.engine.harness.credentials import is_bot_actor  # noqa: PLC0415
 
-    ctx = _trigger_facts_from_env()
+    ctx = trigger_facts_from_env()
     return ctx if is_bot_actor(ctx.trigger_login, ctx.trigger_type) else None
 
 
@@ -717,7 +717,7 @@ def _enforce_harness_credentials(
     # trigger. A continuation of a user-repo workflow must stay in its lane, for
     # every trigger (a human resume too) and whatever the backend, so the payer
     # never changes silently. Only the starter may re-baseline it.
-    ctx = continuation if continuation is not None else _trigger_facts_from_env()
+    ctx = continuation if continuation is not None else trigger_facts_from_env()
     from nebuko.engine.harness.credentials import (  # noqa: PLC0415
         ClaudeCredentialError,
         authorize_bot_continuation,

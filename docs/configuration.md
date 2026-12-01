@@ -12,7 +12,9 @@ engine.
 | `base_branch` | `NEBUKO_BASE_BRANCH` | `main` | The default branch. The engine resolves it once per run, with its commit `NEBUKO_BASE_SHA`; `git_diff` diffs against that commit, and the evidence checkout resolves against the branch. Letters, digits and `._/-`, at most 200 characters, no `..`, no leading `-`; anything else fails the run with a clear error. |
 | `test_command` | `NEBUKO_TEST_COMMAND` | none | Shell command that runs the repo's tests. The shipped `run_tests` step runs it with `eval` from the workspace. Blank counts as unset. |
 | `test_timeout_minutes` | `NEBUKO_TEST_TIMEOUT_MINUTES` | `20` | Minutes allowed for `run_tests`. |
+| `test_env` | none (not exported) | none | Extra environment variables the `run_tests` child may inherit: exact names, or prefixes ending in `*`. See [The `run_tests` environment](#the-run_tests-environment). |
 | `merge_main` | | `true` | Script steps merge `origin/<base_branch>` first, so they test what CI tests. A step opts out with its own `NEBUKO_MERGE_MAIN=0`. The shipped `git_diff` and `run_tests` opt out, so they test the branch head: a semantic conflict with newer base commits (no textual conflict) shows up in CI on the merge commit, not in `run_tests`. Other script steps, such as the red-test loop's `run_tests`, still merge. |
+| `unsubscribe_on_start` | | `true` | On a thread's first run the engine mutes its own notifications on the issue (GraphQL `updateSubscription`, state `IGNORED`), so Nebuko's comments do not notify. Acts on the account the token posts as: with a PAT that is the author, with an App token only the bot. Set `false` to keep the default subscription. The author is still pinged at the end of the run. |
 | `default_workflow` | | `default` | Workflow used when none is named. |
 | `agent_config` | `AGENT_CONFIG_PATH` | | Agent config file. |
 | `circuit_breaker_threshold` | `CIRCUIT_BREAKER_THRESHOLD` | | Agent calls allowed per issue. |
@@ -52,6 +54,61 @@ workflow. The committed-manifest rule keeps a branch under review from changing
 the command by editing it; it does not sandbox the command. Treat the base
 branch's protection as the control for this setting. Repo-local workflow
 overrides under `.nebuko/workflows/` have the same property.
+
+### The `run_tests` environment
+
+`run_tests` does not pass the engine's environment to the tests. The tests are
+branch code, and they run next to the engine's credentials. The child gets only:
+
+- `PATH`, `HOME`, `LANG`, `TERM`, `CI`, `TMPDIR`, `XDG_CACHE_HOME`, `SSL_CERT_FILE`,
+  `SSL_CERT_DIR`;
+- variables with the `UV_`, `PYTHON` and `LC_` prefixes, unless the name looks
+  like a secret (it contains `TOKEN`, `PASSWORD`, `SECRET`, `CREDENTIAL` or `KEY`);
+- the `NEBUKO_*` values the step sets itself (`NEBUKO_TEST_COMMAND`,
+  `NEBUKO_TEST_TIMEOUT_MINUTES`, `NEBUKO_BASE_BRANCH`, `NEBUKO_BASE_SHA`,
+  `NEBUKO_MANIFEST_NOTE`);
+- the step's own `env`.
+
+Tests that need more name them in `test_env`, read from the base snapshot like
+`test_command`:
+
+```yaml
+test_command: npm test
+test_env: [NODE_OPTIONS, "npm_config_*", NPM_TOKEN]
+```
+
+- An **exact name** passes if it is set in the engine's environment, even when it
+  looks like a secret. You opted in on purpose. The value is then visible to branch
+  code: a branch can print it or send it anywhere the tests can reach.
+- A **prefix entry** (`name*`) passes the names it covers that do not look like a
+  secret. `npm_config_*` passes `npm_config_registry` and not `npm_config_authtoken`.
+- A **deny-list** overrides `test_env`, for both forms. These never reach the child:
+  - `GH_TOKEN`, `GITHUB_TOKEN`, `GH_PAT`;
+  - names starting with `ACTIONS_`, `CLAUDE_CODE_`, `ANTHROPIC_`, `WORKFLOW_` or `NEBUKO_`
+    (except the `NEBUKO_*` values the step sets);
+  - the `api_token_env` names of every agent config: the shipped `defaults/agents`,
+    the repo's `.nebuko/agents` and the personal snapshot.
+- A **prefix entry** is refused whole when it is a prefix of one of the guard prefixes
+  of the guard prefixes `ACTIONS_`, `CLAUDE_CODE_`, `ANTHROPIC_`, `WORKFLOW_`, `NEBUKO_`
+  and `GITHUB_`, or starts with one of them. So `GIT*` and `A*` are refused, because
+  they cover `GITHUB_` and `ANTHROPIC_`. An exact name such as `GITHUB_SHA` or `GITHUB_REF_NAME` can still be
+  opted in, with the visibility warning above.
+- If an agent config cannot be read, **every exact name** is refused for that run and
+  every prefix entry is refused too, because an unreadable file may declare any name as
+  its `api_token_env`.
+
+A refused entry does not stop the step. The step runs without it, the output
+starts with a line such as `test_env exact name 'GH_TOKEN' refused: it is an engine
+credential or lane value`, and the engine logs a warning. The step exits as usual.
+
+Examples by ecosystem:
+
+| Ecosystem | `test_command` | `test_env` |
+|-----------|----------------|------------|
+| Java (Gradle or Maven) | `./gradlew test` | `[JAVA_HOME]` |
+| Rust | `cargo test` | `[CARGO_HOME, RUSTUP_HOME]` |
+| Node (private registry) | `npm test` | `[NODE_OPTIONS, "npm_config_*", NPM_TOKEN]` |
+| Go | `go test ./...` | `[GOPATH, GOCACHE, GOFLAGS, GOPRIVATE]` |
 
 ## `nebuko init`
 
