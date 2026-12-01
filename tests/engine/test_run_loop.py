@@ -6117,3 +6117,174 @@ class TestPersonalConfigFrozenForAgentInvocation:
         assert second_env["AGENT_CONFIG_PATH"] == str(config_path)
         assert child_base_url(first_env).startswith(self.PERSONAL_ENDPOINT)
         assert child_base_url(second_env) == child_base_url(first_env)
+
+
+def _user_repo_prev_state() -> WorkflowState:
+    """A workflow the starter began in their own ``nebuko-personal`` lane (ADR 0017)."""
+    return WorkflowState(
+        workflow="default",
+        step="implement",
+        lane="user-repo",
+        credential_owner="olivier-norture",
+        started_by="olivier-norture",
+    )
+
+
+def _carry_previous_state(monkeypatch, prev: WorkflowState) -> None:
+    """Make the engine read ``prev`` as the hand-off state of this run."""
+    from nebuko.engine.lib.workflow_state.state_codec import PrevStateLoad, WorkflowStateCodec
+
+    monkeypatch.setattr(
+        WorkflowStateCodec,
+        "load_prev",
+        lambda self: PrevStateLoad(state=prev, status="ok", detail=""),
+    )
+
+
+def _human_env(monkeypatch, login: str = "olivier-norture") -> None:
+    monkeypatch.setenv("TRIGGER_AUTHOR_LOGIN", login)
+    monkeypatch.setenv("TRIGGER_AUTHOR_TYPE", "User")
+
+
+class TestLaneBindingForScriptSteps:
+    """Issue #1507: lane binding is checked before every step kind acts."""
+
+    @pytest.mark.parametrize("step_name", ["run_tests", "git_diff"])
+    def test_a_script_step_on_another_lane_is_refused_before_it_acts(
+        self, tmp_path, monkeypatch, step_name
+    ):
+        from nebuko.engine.models import DeterministicStep
+
+        engine = _engine(tmp_path, _trigger(body="/nebuko resume", number=1507))
+        _carry_previous_state(monkeypatch, _user_repo_prev_state())
+        _human_env(monkeypatch)
+        _stub_resolved(
+            monkeypatch,
+            {"SKIP_AGENT": "true", "RUN_SCRIPT": "true", "SCRIPT_PATH": sys.executable,
+             "SCRIPT_ARGS": "[]", "WORKFLOW_STEP": step_name, "WORKFLOW_NAME": "default"},
+        )
+        monkeypatch.setattr(
+            DeterministicStep, "execute",
+            lambda *a, **k: pytest.fail("script step ran in the wrong lane"),
+        )
+
+        outcome = engine.run()
+
+        assert outcome.exit_code == ExitCode.TERMINAL
+        assert "action" not in outcome.phases
+        assert "lane-binding" in outcome.posted_body
+
+    def test_a_bot_continuation_in_another_lane_is_silent(self, tmp_path, monkeypatch):
+        engine = _engine(tmp_path, _trigger(body="<!-- workflow-continue -->", number=1507))
+        _carry_previous_state(monkeypatch, _user_repo_prev_state())
+        _human_env(monkeypatch, login="nebuko[bot]")
+        monkeypatch.setenv("TRIGGER_AUTHOR_TYPE", "Bot")
+        _stub_resolved(
+            monkeypatch,
+            {"SKIP_AGENT": "true", "RUN_SCRIPT": "true", "SCRIPT_PATH": sys.executable,
+             "SCRIPT_ARGS": "[]", "WORKFLOW_STEP": "run_tests", "WORKFLOW_NAME": "default"},
+        )
+        monkeypatch.setattr(Engine, "invoke_agent", lambda self, prompt: pytest.fail("agent ran"))
+
+        outcome = engine.run()
+
+        assert outcome.phases[-1] == "guards"
+        assert outcome.posted_body is None
+        assert engine.adapter.load_history() == []
+
+    def test_a_bot_continuation_reaching_an_agent_step_in_another_lane_is_silent(
+        self, tmp_path, monkeypatch
+    ):
+        engine = _engine(tmp_path, _trigger(body="<!-- workflow-continue -->", number=1507))
+        _carry_previous_state(monkeypatch, _user_repo_prev_state())
+        _human_env(monkeypatch, login="nebuko[bot]")
+        monkeypatch.setenv("TRIGGER_AUTHOR_TYPE", "Bot")
+        _stub_resolved(
+            monkeypatch,
+            {"SKIP_AGENT": "false", "WORKFLOW_STEP": "review", "WORKFLOW_NAME": "default"},
+        )
+        monkeypatch.setattr(Engine, "invoke_agent", lambda self, prompt: pytest.fail("agent ran"))
+        monkeypatch.setattr(
+            Engine, "notify_agent_started", lambda self, notice: pytest.fail("agent acknowledged")
+        )
+
+        outcome = engine.run()
+
+        assert outcome.phases[-1] == "guards"
+        assert outcome.posted_body is None
+        assert engine.adapter.load_history() == []
+
+    def test_a_script_step_in_the_personal_lane_still_runs(self, tmp_path, monkeypatch):
+        """A personal-lane dispatch carries the same lane facts as run_agent (ADR 0017)."""
+        event = tmp_path / "event.json"
+        event.write_text(json.dumps({"client_payload": {"actor": "olivier-norture"}}))
+        monkeypatch.setenv("GITHUB_REPOSITORY", "olivier-norture/nebuko-personal")
+        monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", "olivier-norture")
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "repository_dispatch")
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+        _carry_previous_state(monkeypatch, _user_repo_prev_state())
+        engine = _engine(tmp_path, _trigger(body="/nebuko resume", number=1507))
+        _stub_resolved(
+            monkeypatch,
+            {"SKIP_AGENT": "true", "RUN_SCRIPT": "true", "SCRIPT_PATH": sys.executable,
+             "SCRIPT_ARGS": json.dumps(["-c", "print('hello')"]), "WORKFLOW_STEP": "run_tests",
+             "WORKFLOW_NAME": "default"},
+        )
+        monkeypatch.setattr(Engine, "invoke_agent", lambda self, prompt: pytest.fail("agent ran"))
+
+        outcome = engine.run()
+
+        assert "action" in outcome.phases
+        assert outcome.exit_code == ExitCode.ADVANCE
+        assert "lane-binding" not in (outcome.posted_body or "")
+
+
+class TestGateReleasedWhenTheWorkflowMovesOn:
+    """Issue #1507: a gate armed on a step the workflow has left must not stay armed."""
+
+    @staticmethod
+    def _armed_plan_gate():
+        from nebuko.engine.lib.workflow_state.sub_domains.gate_lock.gate_lock import GateLock, GateStatus
+
+        return GateLock(step="plan", status=GateStatus.ARMED)
+
+    def test_an_ungated_step_releases_the_armed_lock_it_leaves_behind(self):
+        from nebuko.engine.lib.agent_script.features.build_output.build_output import apply_gate_lock
+        from nebuko.engine.lib.workflow_state.features.build_state.build_state import build_state
+
+        prev = WorkflowState(workflow="default", step="plan", gate=self._armed_plan_gate())
+        _, gate = apply_gate_lock(_outcome("approved"), "default", "implement", gate=prev.gate)
+        new = build_state(
+            prev, workflow="default", step="implement", agent="dev", phase="publish",
+            turn_outcome=_outcome("approved"), gate=gate,
+        )
+
+        assert new.gate is not None and not new.gate.armed()
+
+    def test_the_notice_names_no_gate_the_workflow_has_moved_past(self, tmp_path):
+        engine = _engine(tmp_path)
+        state = WorkflowState(
+            workflow="default", step="implement", started_by="olivier-norture",
+            gate=self._armed_plan_gate(),
+        )
+
+        notice = engine.human_action_notice(
+            turn_outcome=_outcome("approved"), agent_ran=True, state=state,
+            resolved={"WORKFLOW_NAME": "default", "WORKFLOW_STEP": "implement"},
+        )
+
+        assert notice is None
+
+    def test_the_notice_still_names_the_gate_on_its_own_step(self, tmp_path):
+        engine = _engine(tmp_path)
+        state = WorkflowState(
+            workflow="default", step="plan", started_by="olivier-norture",
+            gate=self._armed_plan_gate(),
+        )
+
+        notice = engine.human_action_notice(
+            turn_outcome=_outcome("approved"), agent_ran=True, state=state,
+            resolved={"WORKFLOW_NAME": "default", "WORKFLOW_STEP": "plan"},
+        )
+
+        assert notice is not None and notice.kind == "awaiting_approval"

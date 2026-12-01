@@ -1,0 +1,52 @@
+# Epic manager: keep the epic issue's dashboard in step with every tracked ref.
+# Start manually or on a schedule (`/nebuko run workflow epic --personal`).
+# Changes in other repos do not wake the epic; see docs/epic-workflow.md.
+
+name: epic
+description: "Epic manager: sync the epic dashboard with the status of every tracked issue and PR"
+
+steps:
+  # The engine gathers the evidence (issue and PR state) so the PO cannot invent it.
+  - name: collect
+    script:
+      command: python
+      args: ["-m", "nebuko.engine.lib.epic.collect"]
+    next: sync
+    conditions:
+      - on_result: approved
+        next: sync
+      - on_result: rejected
+        next: null
+
+  # Not a human gate in v1: the dashboard ops are reversible and `apply` validates them.
+  - name: sync
+    agent: po
+    inputs: [collect]
+    skill:
+      - inject: ["epic-tracking"]
+    prompt: |
+      Epic sync. `collect` was run by the engine: trust its status over anything in the thread.
+      Follow the epic-tracking skill: compare the tracked tasks with the collected status and emit
+      `dashboard_ops` (and `proposals` when needed). If `apply` rejected your last ops, correct them.
+      End with `finalize(turn_outcome={appreciation:'approved'})`.
+    output:
+      fields:
+        - name: headline
+          title: true
+        - name: dashboard_ops
+          description: "JSON list of ops (add, set, note, drop) against EPIC_STATE, as the epic-tracking skill defines"
+        - name: proposals
+          required: false
+          description: "Issues to create or edit in other repos, as text only. No @@ mentions or /nebuko commands."
+    next: apply
+
+  # Fails closed: a rejected op list writes nothing and routes back to `sync`.
+  - name: apply
+    script:
+      command: python
+      args: ["-m", "nebuko.engine.lib.epic.apply"]
+    conditions:
+      - on_result: approved
+        next: null
+      - on_result: rejected
+        next: sync

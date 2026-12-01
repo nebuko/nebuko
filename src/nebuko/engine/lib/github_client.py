@@ -586,6 +586,49 @@ def remove_label_from_issue(
     return False
 
 
+# The mutation behind the web UI's "Unsubscribe" control, with the state set to
+# IGNORED so later comments cannot re-subscribe the token's account.
+_IGNORE_THREAD_MUTATION = (
+    "mutation($id: ID!) { updateSubscription(input: {subscribableId: $id, "
+    "state: IGNORED}) { subscribable { viewerSubscription } } }"
+)
+
+
+def unsubscribe_issue(
+    repo: str,
+    issue_number: int,
+    token: Optional[str] = None,
+    dry_run: bool = False,
+    *,
+    transport: Optional[GitHubTransport] = None,
+) -> bool:
+    """Mute the token's own notifications on an issue thread.
+
+    Acts on the account the token posts as, not on the issue author. Idempotent,
+    and a failure is logged and returned as ``False``, never raised.
+    """
+    if dry_run:
+        return True
+
+    transport = transport or _default_transport(token)
+    node = transport.call(
+        ["api", f"/repos/{repo}/issues/{issue_number}", "--jq", ".node_id"],
+        mutative=False,
+    )
+    node_id = node.payload.strip() if node.ok else ""
+    if not node_id:
+        print(f"Error fetching issue node ID: {node.detail}", file=sys.stderr)
+        return False
+    result = transport.call(
+        ["api", "graphql", "-f", f"query={_IGNORE_THREAD_MUTATION}", "-f", f"id={node_id}"],
+        mutative=True,
+    )
+    if result.ok:
+        return True
+    print(f"Error unsubscribing from issue {issue_number}: {result.detail}", file=sys.stderr)
+    return False
+
+
 def _last_page_from_link(link: Optional[str]) -> Optional[int]:
     """Parse the ``rel="last"`` page number out of a GitHub ``Link`` header."""
     if not link:
@@ -775,6 +818,38 @@ def get_issue(
     except json.JSONDecodeError:
         return None
     return payload if isinstance(payload, dict) else None
+
+
+def update_issue_body(
+    repo: str,
+    issue_number: int,
+    body: str,
+    token: Optional[str] = None,
+    dry_run: bool = False,
+    *,
+    transport: Optional[GitHubTransport] = None,
+) -> bool:
+    """Replace the body of an issue or PR (the body is sent as JSON on stdin)."""
+    if dry_run:
+        return True
+
+    transport = transport or _default_transport(token)
+    result = transport.call(
+        [
+            "api",
+            "--method",
+            "PATCH",
+            f"/repos/{repo}/issues/{issue_number}",
+            "--input",
+            "-",
+        ],
+        mutative=True,
+        input_data=json.dumps({"body": body}),
+    )
+    if result.ok:
+        return True
+    print(f"Error updating issue body: {result.detail}", file=sys.stderr)
+    return False
 
 
 def get_authenticated_user(

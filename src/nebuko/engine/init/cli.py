@@ -290,7 +290,10 @@ def _resolve_test_command(args: argparse.Namespace, prompter: InitPrompter) -> s
         return args.test_command.strip()
     if args.non_interactive:
         return ""
-    return prompter.ask_text("Test command (blank for none)").strip()
+    answer = prompter.ask_text("Test command (blank for none)").strip()
+    if answer:
+        print("If the tests need variables that are not passed by default, list them as test_env in .nebuko/nebuko.yaml.")
+    return answer
 
 
 def _resolve_base_branch(args: argparse.Namespace, prompter: InitPrompter) -> str:

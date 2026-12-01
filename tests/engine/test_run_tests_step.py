@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
+import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,7 +20,14 @@ import pytest
 import yaml
 
 from nebuko.engine.lib.config import load_workflow
-from nebuko.engine.models import DeterministicStep, ExitCode, RunOutcome, _manifest_overlay
+from nebuko.engine.models import (
+    DeterministicStep,
+    ExitCode,
+    RunOutcome,
+    _as_text,
+    _manifest_overlay,
+    _run_in_process_group,
+)
 from nebuko.engine.step_driver import DriverConfig, StepDriver
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -68,6 +78,19 @@ def _publish_branch(checkout: Path, name: str, manifest: str) -> None:
     _git(checkout, "commit", "-q", "-am", name)
     _git(checkout, "push", "-q", "origin", name)
     _git(checkout, "checkout", "-q", "feature/issue-1-x")
+
+
+def _shallow_clone(tmp_path: Path, committed: str) -> Path:
+    """A depth-1 single-branch clone of the feature branch, so ``origin/main`` is absent (issue #1480)."""
+    checkout = _repo(tmp_path, committed=committed, working=None)
+    _git(checkout, "push", "-q", "origin", "feature/issue-1-x")
+    shallow = tmp_path / "shallow"
+    subprocess.run(
+        ["git", "clone", "-q", "--depth", "1", "--single-branch", "--branch", "feature/issue-1-x",
+         (tmp_path / "remote.git").as_uri(), str(shallow)],
+        check=True,
+    )
+    return shallow
 
 
 def _shipped_script(workflow: str, step_name: str):
@@ -224,6 +247,36 @@ class TestRunTestsStep:
         assert NO_COMMAND not in result.output
         assert "could not read .nebuko/nebuko.yaml from origin/not-fetched" in caplog.text
 
+    def test_a_depth_one_clone_fetches_the_base_and_runs_the_committed_command(
+        self, tmp_path, monkeypatch, engine_env
+    ):
+        checkout = _shallow_clone(tmp_path, committed="test_command: echo committed-cmd\n")
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+        monkeypatch.setenv("NEBUKO_BASE_BRANCH", "main")
+
+        result = _run_tests_step().execute(adapter=None)
+
+        assert result.ok
+        assert "committed-cmd" in result.output
+        assert "could not be read" not in result.output
+        assert NO_COMMAND not in result.output
+
+    def test_a_failed_base_fetch_keeps_the_unreadable_note_and_passes(
+        self, tmp_path, monkeypatch, engine_env, caplog
+    ):
+        checkout = _shallow_clone(tmp_path, committed="test_command: echo committed-cmd\n")
+        _git(checkout, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+        monkeypatch.setenv("NEBUKO_BASE_BRANCH", "main")
+
+        with caplog.at_level(logging.WARNING):
+            result = _run_tests_step().execute(adapter=None)
+
+        assert result.ok
+        assert "could not be read from origin/main" in result.output
+        assert "committed-cmd" not in result.output
+        assert "could not authenticate to fetch origin/main" in caplog.text
+
     def test_an_invalid_committed_manifest_is_reported_as_invalid(
         self, tmp_path, monkeypatch, engine_env, caplog
     ):
@@ -313,3 +366,275 @@ class TestBaseSnapshotInTheSingleJobLoop:
 
 def _outcome(code: ExitCode) -> RunOutcome:
     return RunOutcome(exit_code=code, turn_outcome=None, prompt=None, posted_body=None, state=None, phases=())
+
+
+LEAKED = {
+    "GITHUB_TOKEN": "tok-github",
+    "GH_TOKEN": "tok-gh",
+    "NEBUKO_GIT_TOKEN": "tok-git",
+    "ANTHROPIC_API_KEY": "tok-anthropic",
+    "UV_INDEX_PRIVATE_PASSWORD": "tok-index",
+    "GITHUB_EVENT_NAME": "repository_dispatch",
+    "GITHUB_REPOSITORY": "olivier-norture/nebuko-personal",
+    "WORKFLOW_NO_CONTINUE": "1",
+    "WORKFLOW_STEP": "run_tests",
+}
+
+
+class TestRunTestsChildEnvironment:
+    def test_the_child_sees_no_credentials_or_lane_values_and_pytest_still_runs(
+        self, tmp_path, monkeypatch, engine_env
+    ):
+        for name, value in LEAKED.items():
+            monkeypatch.setenv(name, value)
+        checkout = _repo(
+            tmp_path,
+            committed=f"test_command: env && {sys.executable} -m pytest --version\n",
+            working=None,
+        )
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+
+        result = _run_tests_step().execute(adapter=None)
+
+        assert result.ok, result.output
+        names = {line.split("=", 1)[0] for line in result.output.splitlines() if "=" in line}
+        assert not names & set(LEAKED), names & set(LEAKED)
+        assert "pytest" in result.output
+        assert "tok-" not in result.output
+
+
+def _probe_names(output: str) -> set[str]:
+    return {line.split("=", 1)[0] for line in output.splitlines() if "=" in line}
+
+
+class TestRunTestsTestEnv:
+    """The manifest's ``test_env`` opts names into the scrubbed child (issue #1511)."""
+
+    def _run(self, tmp_path, monkeypatch, test_env: str, values: dict[str, str]):
+        for name, value in values.items():
+            monkeypatch.setenv(name, value)
+        checkout = _repo(tmp_path, committed=f"test_command: env\n{test_env}", working=None)
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+        return _run_tests_step().execute(adapter=None), checkout
+
+    def test_without_test_env_no_extra_name_reaches_the_child(self, tmp_path, monkeypatch, engine_env):
+        result, _ = self._run(tmp_path, monkeypatch, "", {"JAVA_HOME": "/opt/jdk", "NPM_TOKEN": "tok-npm"})
+
+        assert result.ok, result.output
+        assert not _probe_names(result.output) & {"JAVA_HOME", "NPM_TOKEN"}
+
+    def test_an_exact_name_passes(self, tmp_path, monkeypatch, engine_env):
+        result, _ = self._run(
+            tmp_path, monkeypatch, "test_env: [JAVA_HOME]\n", {"JAVA_HOME": "/opt/jdk"}
+        )
+
+        assert "JAVA_HOME" in _probe_names(result.output)
+        assert "/opt/jdk" in result.output
+
+    def test_a_prefix_passes_plain_names_and_not_secret_looking_ones(self, tmp_path, monkeypatch, engine_env):
+        result, _ = self._run(
+            tmp_path,
+            monkeypatch,
+            'test_env: ["npm_config_*"]\n',
+            {"npm_config_registry": "https://registry.example", "npm_config_authtoken": "tok-auth"},
+        )
+
+        names = _probe_names(result.output)
+        assert "npm_config_registry" in names
+        assert "npm_config_authtoken" not in names
+        assert "tok-auth" not in result.output
+
+    def test_an_exact_secret_looking_name_passes_because_the_owner_opted_in(self, tmp_path, monkeypatch, engine_env):
+        result, _ = self._run(tmp_path, monkeypatch, "test_env: [NPM_TOKEN]\n", {"NPM_TOKEN": "tok-npm"})
+
+        assert "NPM_TOKEN" in _probe_names(result.output)
+
+    def test_engine_credentials_and_lane_values_are_refused_with_a_reason(
+        self, tmp_path, monkeypatch, engine_env, caplog
+    ):
+        values = {
+            "GH_TOKEN": "tok-gh",
+            "GITHUB_TOKEN": "tok-gt",
+            "WORKFLOW_KIND": "single-job",
+            "NEBUKO_PERSONAL_SNAPSHOT": "snap-text",
+        }
+        test_env = "test_env: [GH_TOKEN, GITHUB_TOKEN, WORKFLOW_KIND, NEBUKO_PERSONAL_SNAPSHOT]\n"
+
+        with caplog.at_level("WARNING"):
+            result, _ = self._run(tmp_path, monkeypatch, test_env, values)
+
+        assert result.ok, result.output
+        assert not _probe_names(result.output) & set(values)
+        for name in values:
+            assert f"test_env exact name {name!r} refused" in result.output
+        assert "tok-gh" not in result.output and "snap-text" not in result.output
+        assert "refused" in caplog.text
+
+    def test_a_prefix_that_covers_engine_names_is_refused_whole(self, tmp_path, monkeypatch, engine_env):
+        values = {
+            "WORKFLOW_KIND": "single-job",
+            "NEBUKO_PERSONAL_SNAPSHOT": "snap-text",
+            "GITHUB_EVENT_NAME": "push",
+        }
+        test_env = 'test_env: ["WORKFLOW_*", "NEBUKO_*", "GITHUB_*"]\n'
+
+        result, _ = self._run(tmp_path, monkeypatch, test_env, values)
+
+        assert not _probe_names(result.output) & set(values)
+        for prefix in ("WORKFLOW_*", "NEBUKO_*", "GITHUB_*"):
+            assert f"test_env prefix entry {prefix!r} refused" in result.output
+
+    def test_an_exact_github_name_is_opt_in_but_github_token_never_is(self, tmp_path, monkeypatch, engine_env):
+        result, _ = self._run(
+            tmp_path,
+            monkeypatch,
+            "test_env: [GITHUB_SHA, GITHUB_TOKEN]\n",
+            {"GITHUB_SHA": "abc123", "GITHUB_TOKEN": "tok-gt"},
+        )
+
+        names = _probe_names(result.output)
+        assert "GITHUB_SHA" in names
+        assert "GITHUB_TOKEN" not in names
+        assert "tok-gt" not in result.output
+
+    def test_a_provider_key_from_a_shipped_config_is_refused_as_an_exact_name(
+        self, tmp_path, monkeypatch, engine_env
+    ):
+        result, _ = self._run(
+            tmp_path, monkeypatch, "test_env: [OPENROUTER_API_KEY]\n", {"OPENROUTER_API_KEY": "tok-or"}
+        )
+
+        assert "OPENROUTER_API_KEY" not in _probe_names(result.output)
+        assert "api_token_env of an agent config" in result.output
+        assert "tok-or" not in result.output
+
+    def test_an_unreadable_agent_config_refuses_every_exact_name(self, tmp_path, monkeypatch, engine_env):
+        for name, value in {"MY_SERVICE_TOKEN": "tok-svc", "PLAIN_SETTING": "ok"}.items():
+            monkeypatch.setenv(name, value)
+        checkout = _repo(
+            tmp_path,
+            committed="test_command: env\ntest_env: [MY_SERVICE_TOKEN, PLAIN_SETTING]\n",
+            working=None,
+        )
+        (checkout / ".nebuko" / "agents").mkdir(parents=True)
+        (checkout / ".nebuko" / "agents" / "broken.yaml").write_bytes(b"\xff\xfe\x00")
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+
+        result = _run_tests_step().execute(adapter=None)
+
+        names = _probe_names(result.output)
+        assert "MY_SERVICE_TOKEN" not in names
+        assert "tok-svc" not in result.output
+        assert "could not all be read" in result.output
+        # The unreadable file may declare PLAIN_SETTING as its api_token_env, so it is refused too.
+        assert "PLAIN_SETTING" not in names
+
+    def test_a_readable_api_token_env_is_denied_by_exact_and_prefix_when_another_config_is_unreadable(
+        self, tmp_path, monkeypatch, engine_env
+    ):
+        for name, value in {"MY_AUTH": "tok-auth", "MY_PLAIN": "ok"}.items():
+            monkeypatch.setenv(name, value)
+        checkout = _repo(
+            tmp_path,
+            committed="test_command: env\ntest_env: [MY_AUTH, \"MY_*\"]\n",
+            working=None,
+        )
+        agents = checkout / ".nebuko" / "agents"
+        agents.mkdir(parents=True)
+        (agents / "a_good.yaml").write_text("api_token_env: MY_AUTH\n", encoding="utf-8")
+        (agents / "zz_broken.yaml").write_bytes(b"\xff\xfe\x00")
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+
+        result = _run_tests_step().execute(adapter=None)
+
+        names = _probe_names(result.output)
+        assert "MY_AUTH" not in names
+        assert "tok-auth" not in result.output
+        assert "test_env exact name 'MY_AUTH' refused" in result.output
+        assert "test_env prefix entry 'MY_*' refused" in result.output
+        assert "could not all be read" in result.output
+        assert "MY_PLAIN" not in names
+
+    def test_a_prefix_entry_is_refused_whole_when_an_agent_config_is_unreadable(
+        self, tmp_path, monkeypatch, engine_env
+    ):
+        monkeypatch.setenv("PLAIN_SETTING", "ok")
+        checkout = _repo(tmp_path, committed='test_command: env\ntest_env: ["PLAIN_*"]\n', working=None)
+        agents = checkout / ".nebuko" / "agents"
+        agents.mkdir(parents=True)
+        (agents / "broken.yaml").write_bytes(b"\xff\xfe\x00")
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+
+        result = _run_tests_step().execute(adapter=None)
+
+        assert "PLAIN_SETTING" not in _probe_names(result.output)
+        assert "test_env prefix entry 'PLAIN_*' refused" in result.output
+
+    def test_a_configured_api_token_env_is_not_reached_through_a_prefix_entry(
+        self, tmp_path, monkeypatch, engine_env
+    ):
+        for name, value in {"MY_AUTH": "tok-auth", "MY_PLAIN": "ok"}.items():
+            monkeypatch.setenv(name, value)
+        checkout = _repo(tmp_path, committed='test_command: env\ntest_env: ["MY_*"]\n', working=None)
+        agents = checkout / ".nebuko" / "agents"
+        agents.mkdir(parents=True)
+        (agents / "good.yaml").write_text("api_token_env: MY_AUTH\n", encoding="utf-8")
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+
+        result = _run_tests_step().execute(adapter=None)
+
+        names = _probe_names(result.output)
+        assert "MY_AUTH" not in names
+        assert "tok-auth" not in result.output
+        assert "MY_PLAIN" in names
+
+    def test_test_env_comes_from_the_base_snapshot_only(self, tmp_path, monkeypatch, engine_env):
+        monkeypatch.setenv("JAVA_HOME", "/opt/jdk")
+        checkout = _repo(
+            tmp_path,
+            committed="test_command: env\n",
+            working="test_command: env\ntest_env: [JAVA_HOME]\n",
+        )
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(checkout))
+
+        result = _run_tests_step().execute(adapter=None)
+
+        assert "JAVA_HOME" not in _probe_names(result.output)
+
+
+class TestScriptTimeoutBoundsTheStep:
+    def test_a_normal_exit_returns_its_code_and_output(self, tmp_path):
+        code, output = _run_in_process_group(
+            ["sh", "-c", "echo hi; exit 3"], cwd=str(tmp_path), env={"PATH": os.environ["PATH"]}, timeout=10
+        )
+
+        assert (code, output) == (3, "hi\n")
+
+    def test_a_timeout_kills_the_group_and_returns_within_a_margin(self, tmp_path):
+        pidfile = tmp_path / "child.pid"
+        script = f"sleep 30 & echo $! > {pidfile}; echo started; sleep 30"
+
+        started = time.monotonic()
+        with pytest.raises(subprocess.TimeoutExpired) as info:
+            _run_in_process_group(
+                ["sh", "-c", script], cwd=str(tmp_path), env={"PATH": os.environ["PATH"]}, timeout=1.0
+            )
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 1.0 + 5.0
+        assert "started" in _as_text(info.value.stdout)
+        child = int(pidfile.read_text(encoding="utf-8"))
+        deadline = time.monotonic() + 5
+        while _process_alive(child) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not _process_alive(child)
+
+
+def _process_alive(pid: int) -> bool:
+    """False once the process is gone or only a zombie left (Linux /proc)."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8") as f:
+            state = f.read().rsplit(")", 1)[1].split()[0]
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    return state != "Z"

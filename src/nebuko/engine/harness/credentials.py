@@ -34,6 +34,7 @@ __all__ = [
     "is_claude_code_model",
     "is_subscription_token",
     "scrub_subscription_tokens",
+    "should_skip_bot_continuation",
     "uses_claude_code_credentials",
 ]
 
@@ -378,6 +379,22 @@ def authorize_lane_binding(ctx: ContinuationContext) -> ContinuationDecision:
         f"'{ctx.lane or 'shared'}'. To proceed: resume in {resume_in}; or have the "
         "starter re-baseline the lane by resuming with a non-subscription --config; "
         "or start over with /nebuko run workflow",
+    )
+
+
+def should_skip_bot_continuation(ctx: ContinuationContext) -> bool:
+    """True when a bot comment must not start a run on a user-repo thread (issue #1501).
+
+    The shared-lane run would otherwise execute the next deterministic step next
+    to the personal job and then refuse its agent step with ``lane-binding``. The
+    skip is for the shared lane only: a run already in the user-repo lane is the
+    personal job itself, and a human trigger keeps the explicit refusal.
+    """
+    return (
+        ctx.previous_lane == USER_REPO_LANE
+        and is_bot_actor(ctx.trigger_login, ctx.trigger_type)
+        and ctx.lane != USER_REPO_LANE
+        and ctx.lane_action not in DECIDED_LANE_ACTIONS
     )
 
 

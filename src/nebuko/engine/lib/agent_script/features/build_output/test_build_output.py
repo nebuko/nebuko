@@ -479,7 +479,9 @@ class TestGateLockArming(unittest.TestCase):
                 _, gate = apply_gate_lock(
                     _completed(), "wf", "implement", gate=prior
                 )
-        self.assertIsNone(gate)
+        # Released, not ``None``: the state writer carries ``None`` forward (#1507).
+        self.assertIsNotNone(gate)
+        self.assertFalse(gate.armed())
 
     def test_release_env_marks_the_lock_released(self):
         """The gate-decision run's own persist is released, not re-armed.
