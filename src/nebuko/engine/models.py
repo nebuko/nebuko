@@ -13,7 +13,7 @@ import re
 import signal
 import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from enum import Enum, IntEnum
@@ -97,6 +97,32 @@ class NebukoManifest(BaseModel):
     test_command: str | None = None
     #: Minutes allowed for ``run_tests``; the workflow's static timeout otherwise.
     test_timeout_minutes: int | None = Field(None, ge=1)
+    #: Extra env names the ``run_tests`` child may inherit: exact names or ``prefix*``.
+    test_env: list[str] | None = None
+
+    @field_validator("test_env", mode="before")
+    @classmethod
+    def _check_test_env(cls, value: object) -> list[str] | None:
+        """Each entry is an exact env name or a ``prefix*``; one bad entry invalidates the manifest."""
+        if value is None:
+            return None
+        if not isinstance(value, list):
+            raise ValueError("test_env must be a list of environment variable names")
+        if len(value) > _TEST_ENV_MAX_ENTRIES:
+            raise ValueError(
+                f"test_env lists {len(value)} names; the limit is {_TEST_ENV_MAX_ENTRIES}"
+            )
+        names: list[str] = []
+        for entry in value:
+            name = entry.strip() if isinstance(entry, str) else ""
+            if not _TEST_ENV_NAME_RE.fullmatch(name):
+                raise ValueError(
+                    f"test_env entry {entry!r} is not an environment variable name "
+                    "(letters, digits and '_', optionally ending in '*' as a prefix)"
+                )
+            if name not in names:
+                names.append(name)
+        return names or None
 
     @field_validator("base_branch")
     @classmethod
@@ -573,16 +599,17 @@ class DeterministicStep:
         captured merged (stderr folded into stdout) so the posted report shows
         the interleaved stream a terminal would.
         """
-        base_env = _manifest_overlay(workspace)
+        snapshot = None if workspace is None else (_BASE_SNAPSHOT or resolve_base_snapshot(workspace))
+        base_env = None if snapshot is None else _snapshot_overlay(snapshot)
         minutes = self._timeout_minutes_for(base_env)
         timeout = minutes * 60 if minutes else None
         cwd, env = _script_process_context(
             workspace, self.script_working_dir, self.script_env, base_env
         )
+        notices: list[str] = []
         if self.step_name == TEST_STEP_NAME:
-            env = _test_child_env(
-                os.environ if base_env is None else base_env, self.script_env
-            )
+            env, notices = _run_tests_env(workspace, snapshot, self.script_env, base_env)
+        notice_text = "".join(f"{notice}\n" for notice in notices)
         branch = str(getattr(checkout, "branch", "") or "")
         head_sha = str(getattr(checkout, "head_sha", "") or "")
         tested = str(getattr(checkout, "tested", "") or "")
@@ -600,7 +627,7 @@ class DeterministicStep:
                 ok=False,
                 detail=f"script timed out after {minutes}m",
                 affected=0,
-                output=_as_text(exc.stdout),
+                output=notice_text + _as_text(exc.stdout),
                 duration_seconds=time.monotonic() - started,
                 branch=branch,
                 head_sha=head_sha,
@@ -611,7 +638,7 @@ class DeterministicStep:
             ok=returncode == 0,
             detail=f"script exited with code {returncode}",
             affected=returncode,
-            output=output,
+            output=notice_text + output,
             duration_seconds=time.monotonic() - started,
             branch=branch,
             head_sha=head_sha,
@@ -748,13 +775,19 @@ def _manifest_overlay(workspace: Path | None) -> dict[str, str] | None:
     """The engine env with the base snapshot filling unset keys (issue #1475).
 
     ``None`` without a workspace, where the child keeps the ambient environment.
+    """
+    if workspace is None:
+        return None
+    return _snapshot_overlay(_BASE_SNAPSHOT or resolve_base_snapshot(workspace))
+
+
+def _snapshot_overlay(snapshot: BaseSnapshot) -> dict[str, str]:
+    """The engine env overlaid by ``snapshot``'s manifest.
+
     ``NEBUKO_BASE_BRANCH`` and ``NEBUKO_BASE_SHA`` are set after the overlay, so
     no ambient or step value can repoint them. ``NEBUKO_MANIFEST_NOTE`` says why
     no committed manifest was read, so ``run_tests`` can report it.
     """
-    if workspace is None:
-        return None
-    snapshot = _BASE_SNAPSHOT or resolve_base_snapshot(workspace)
     env = snapshot.manifest.overlay_env(os.environ)
     env["NEBUKO_BASE_BRANCH"] = snapshot.branch
     env["NEBUKO_BASE_SHA"] = snapshot.sha
@@ -894,11 +927,32 @@ _TEST_STEP_ENV_NAMES = frozenset(
 _SECRET_NAME_MARKERS = ("TOKEN", "PASSWORD", "SECRET", "CREDENTIAL", "KEY")
 
 
-def _test_child_env(source: Mapping[str, str], encoded_env: str) -> dict[str, str]:
-    """The allow-listed environment of the ``run_tests`` child, plus its step ``env``.
+#: ``test_env`` entries: an exact env name, or a ``prefix*`` ending in one ``*``.
+_TEST_ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\*?")
+_TEST_ENV_MAX_ENTRIES = 64
+#: Engine credentials no ``test_env`` entry can pass, exact or prefix (issue #1511).
+_TEST_ENV_DENY_NAMES = frozenset({"GH_TOKEN", "GITHUB_TOKEN", "GH_PAT"})
+#: Engine credentials and lane values. ``NEBUKO_`` is denied except the step's own
+#: values (``_TEST_STEP_ENV_NAMES``), which the allow-list passes anyway.
+_TEST_ENV_DENY_PREFIXES = ("ACTIONS_", "CLAUDE_CODE_", "ANTHROPIC_", "WORKFLOW_", "NEBUKO_")
+#: A prefix entry that nests with one of these is refused whole. ``GITHUB_`` joins
+#: only here: exact ``GITHUB_*`` names stay opt-in-able, prefixes may not sweep them.
+_TEST_ENV_PREFIX_GUARDS = (*_TEST_ENV_DENY_PREFIXES, "GITHUB_")
 
-    A name matching an allowed prefix (``UV_INDEX_*``) is still dropped when it
-    looks like a credential, so an index password never reaches the tests.
+
+def _test_child_env(
+    source: Mapping[str, str],
+    encoded_env: str,
+    test_env: Sequence[str] = (),
+    extra_denied: frozenset[str] = frozenset(),
+    unknown_secrets: str | None = None,
+) -> tuple[dict[str, str], list[str]]:
+    """The ``run_tests`` child environment and the notices for refused ``test_env`` entries.
+
+    The allow-listed names come first, then the opted-in ``test_env`` names found in
+    ``source``, then the step's own ``env`` (which wins). A name matching an allowed
+    prefix (``UV_INDEX_*``) is still dropped when it looks like a credential, so an
+    index password never reaches the tests.
     """
     inherited = {
         key: value
@@ -907,7 +961,131 @@ def _test_child_env(source: Mapping[str, str], encoded_env: str) -> dict[str, st
         or key in _TEST_STEP_ENV_NAMES
         or (key.startswith(_TEST_ENV_PREFIXES) and not _looks_secret(key))
     }
-    return {**inherited, **_script_env(encoded_env)}
+    opted_in, notices = _test_env_names(source, test_env, extra_denied, unknown_secrets)
+    return {**inherited, **opted_in, **_script_env(encoded_env)}, notices
+
+
+def _test_env_names(
+    source: Mapping[str, str],
+    entries: Sequence[str],
+    extra_denied: frozenset[str] = frozenset(),
+    unknown_secrets: str | None = None,
+) -> tuple[dict[str, str], list[str]]:
+    """The ``test_env`` names present in ``source``, and a notice for each refused entry.
+
+    An exact name passes even when it looks secret (the repo owner opted in). A prefix
+    entry passes only names that do not look secret, and is refused whole when it
+    nests with an engine prefix. ``unknown_secrets`` (why an agent config could not be
+    read) makes every exact name and every prefix entry refused for the whole run, since
+    an unreadable file may declare any name as its ``api_token_env``.
+    """
+    passed: dict[str, str] = {}
+    notices: list[str] = []
+    for entry in entries:
+        if entry.endswith("*"):
+            prefix = entry[:-1]
+            if unknown_secrets:
+                notices.append(
+                    f"test_env prefix entry {entry!r} refused: agent configs could not all be read "
+                    f"({unknown_secrets}), so an unlisted api_token_env could match it"
+                )
+                continue
+            if any(guard.startswith(prefix) or prefix.startswith(guard) for guard in _TEST_ENV_PREFIX_GUARDS):
+                notices.append(
+                    f"test_env prefix entry {entry!r} refused: it covers engine credentials "
+                    "or lane values; list the wanted names as exact names instead"
+                )
+                continue
+            for name, value in source.items():
+                if (
+                    name.startswith(prefix)
+                    and _test_env_refusal(name, extra_denied) is None
+                    and not _looks_secret(name)
+                ):
+                    passed[name] = value
+            continue
+        reason = _test_env_refusal(entry, extra_denied)
+        if reason is None and unknown_secrets:
+            reason = (
+                f"agent configs could not all be read ({unknown_secrets}), so an unlisted "
+                "api_token_env could match it; exact names are refused this run"
+            )
+        if reason is not None:
+            notices.append(f"test_env exact name {entry!r} refused: {reason}")
+        elif entry in source:
+            passed[entry] = source[entry]
+    return passed, notices
+
+
+def _test_env_refusal(name: str, extra_denied: frozenset[str]) -> str | None:
+    """Why ``name`` may never reach the ``run_tests`` child, or ``None`` when it may."""
+    if name in _TEST_STEP_ENV_NAMES:
+        return None
+    if name in _TEST_ENV_DENY_NAMES or name.startswith(_TEST_ENV_DENY_PREFIXES):
+        return "it is an engine credential or lane value"
+    if name in extra_denied:
+        return "it is an api_token_env of an agent config"
+    return None
+
+
+def _agent_token_env_names(workspace: Path | None) -> tuple[frozenset[str], str | None]:
+    """``api_token_env`` names of every agent config a run could load, and what could not be read.
+
+    Covers the shipped ``defaults/agents``, the repo's ``.nebuko/agents`` (the engine's
+    working directory and the workspace) and the personal snapshot. The second item is
+    ``None`` when everything was read; otherwise it names what failed, and the caller
+    refuses secret-looking exact names and all prefix entries for the run. Names read
+    before the failure are kept, so they stay denied. No fallback list is used.
+    """
+    from nebuko.engine.lib.default_paths import checkout_root, user_dir
+    from nebuko.engine.lib.resolve_config.features.resolve_route.agent_config_resolver import (
+        current_personal_snapshot,
+        required_secret_names_from_text,
+    )
+
+    directories = [checkout_root() / "defaults" / "agents", user_dir() / "agents"]
+    if workspace is not None:
+        directories.append(Path(workspace) / ".nebuko" / "agents")
+    names: set[str] = set()
+    where = ""
+    try:
+        for directory in directories:
+            if not directory.exists():
+                continue
+            where = str(directory)
+            for path in sorted(directory.iterdir()):
+                where = str(path)
+                if path.is_file():
+                    names.update(required_secret_names_from_text(path.read_text(encoding="utf-8")))
+        where = "the personal snapshot"
+        snapshot = current_personal_snapshot()
+        if snapshot is not None:
+            names.update(snapshot.secret_names)
+            for text in snapshot.agents.values():
+                names.update(required_secret_names_from_text(text))
+    except Exception:
+        return frozenset(names), f"{where} could not be read"
+    return frozenset(names), None
+
+
+def _run_tests_env(
+    workspace: Path | None,
+    snapshot: BaseSnapshot | None,
+    script_env: str,
+    base_env: Mapping[str, str] | None,
+) -> tuple[dict[str, str], list[str]]:
+    """The ``run_tests`` child env, with the base snapshot's ``test_env`` opt-ins applied.
+
+    ``test_env`` comes only from the base snapshot, so a branch edit cannot widen it.
+    Refused entries are logged here and returned so the step output can show them.
+    """
+    secrets, unknown = _agent_token_env_names(workspace)
+    entries = tuple(snapshot.manifest.test_env or ()) if snapshot is not None else ()
+    source = os.environ if base_env is None else base_env
+    env, notices = _test_child_env(source, script_env, entries, secrets, unknown)
+    for notice in notices:
+        log.warning("%s", notice)
+    return env, notices
 
 
 def _looks_secret(name: str) -> bool:

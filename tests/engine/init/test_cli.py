@@ -616,3 +616,25 @@ def test_non_interactive_prompter_never_confirms():
 def test_run_loop_dispatches_init(capsys):
     assert run_loop_main(["init", "--non-interactive"]) == 2
     assert "--repo is required" in capsys.readouterr().err
+
+
+class _Prompter:
+    def __init__(self, answer):
+        self.answer = answer
+
+    def ask_text(self, label, default=""):
+        return self.answer
+
+
+def test_a_test_command_answer_mentions_test_env(capsys):
+    args = Mock(test_command=None, non_interactive=False)
+
+    assert cli._resolve_test_command(args, _Prompter("npm test")) == "npm test"
+    assert "test_env" in capsys.readouterr().out
+
+
+def test_a_blank_test_command_answer_says_nothing_about_test_env(capsys):
+    args = Mock(test_command=None, non_interactive=False)
+
+    assert cli._resolve_test_command(args, _Prompter("")) == ""
+    assert "test_env" not in capsys.readouterr().out
