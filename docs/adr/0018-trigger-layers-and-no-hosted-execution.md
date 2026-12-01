@@ -80,9 +80,6 @@ a setup page that has to install that App as well. The main App is not changed.
 Rule 1 is unchanged by this decision. The broker still never runs the engine and
 never holds a user's LLM credential.
 
-Rule 1 is unchanged by this decision. The broker still never runs the engine and
-never holds a user's LLM credential.
-
 ## Consequences
 
 - Docs and the README link to one page of trigger facts. Each trigger row is
