@@ -232,14 +232,36 @@ class TestConfigLineOncePerRun:
         failed = SimpleNamespace(status=OutcomeStatus.FAILURE)
         advanced = TurnOutcome(status="completed", appreciation=Appreciation.APPROVED, note="")
 
-        refused = TurnOutcome(
+        assert _carried_config_announced(hold, None, None, None) == ""
+        assert _carried_config_announced(advanced, failed, None, None) == ""
+        assert _carried_config_announced(advanced, None, None, None) == self.LINE
+
+    def test_a_review_rejection_keeps_the_line_for_the_next_step(self, monkeypatch):
+        from nebuko.engine.lib.agent_script.features.build_output.build_output import (
+            _carried_config_announced,
+        )
+        from nebuko.engine.lib.workflow_state import Appreciation, TurnOutcome
+
+        monkeypatch.setenv("AGENT_CONFIG_ANNOUNCED", self.LINE)
+        rejected = TurnOutcome(
             status="completed", appreciation=Appreciation.REJECTED, note="",
         )
 
-        assert _carried_config_announced(hold, None, None) == ""
-        assert _carried_config_announced(refused, None, None) == ""
-        assert _carried_config_announced(advanced, failed, None) == ""
-        assert _carried_config_announced(advanced, None, None) == self.LINE
+        assert _carried_config_announced(rejected, None, None, None) == self.LINE
+
+    def test_a_gate_refusal_clears_the_line_so_the_resume_announces_again(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from nebuko.engine.lib.agent_script.features.build_output.build_output import (
+            _carried_config_announced,
+        )
+        from nebuko.engine.lib.workflow_state import Appreciation, TurnOutcome
+
+        monkeypatch.setenv("AGENT_CONFIG_ANNOUNCED", self.LINE)
+        advanced = TurnOutcome(status="completed", appreciation=Appreciation.APPROVED, note="")
+        refusal = SimpleNamespace(status="rejected", feedback="", target_step="plan")
+
+        assert _carried_config_announced(advanced, None, None, refusal) == ""
 
     def test_a_bot_triggered_first_step_leaves_the_line_unannounced(self, tmp_path, monkeypatch):
         from nebuko.engine import run_loop
