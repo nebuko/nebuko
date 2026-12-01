@@ -411,10 +411,10 @@ class BranchScaffold:
             )
         detail = f"fast-forwarded {branch} to origin/{base}: it had no commits of its own"
         logger.info("branch scaffold: %s", detail)
+        # Not ``already_up_to_date``: the branch had no work, so nothing
+        # committed is present and the dev step must not be told it is.
         return ScaffoldResult(
             ok=True,
-            already_up_to_date=True,
-            base_contained=True,
             fast_forwarded=True,
             detail=detail,
             branch=branch,

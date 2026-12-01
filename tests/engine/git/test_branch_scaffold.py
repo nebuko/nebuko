@@ -522,7 +522,8 @@ class TestStaleBaseIsVisible:
 
         result = _scaffold(checkout)
 
-        assert result.ok and result.fast_forwarded and result.already_up_to_date
+        assert result.ok and result.fast_forwarded
+        assert not result.already_up_to_date and not result.base_contained
         assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == BRANCH
         assert _git(checkout, "rev-parse", "HEAD") == new_main
         assert result.base_sha == new_main
@@ -627,6 +628,49 @@ class TestStaleBaseIsVisible:
         assert state.current_context["dev_branch_note"] == long_detail
         assert state.current_context["dev_branch_base_sha"] == full_sha
         assert state.current_context["dev_branch_head_sha"] == "b" * 40
+
+
+    def test_a_fast_forwarded_branch_is_not_recorded_as_up_to_date(self):
+        # Nothing committed was present: the dev step must not be told it is,
+        # and the git action must not read as already applied.
+        from nebuko.engine.lib.workflow_state.sub_domains.git_info.git_info import (
+            GitActionStatus,
+        )
+        from nebuko.engine.run_loop import Engine
+
+        result = ScaffoldResult(
+            ok=True,
+            fast_forwarded=True,
+            detail="fast-forwarded dev to origin/main: it had no commits of its own",
+            branch=BRANCH,
+            base_sha="a" * 40,
+            head_sha="a" * 40,
+        )
+
+        class _State:
+            def __init__(self, current_context):
+                self.current_context = current_context
+
+            def model_copy(self, update):
+                return _State(**{"current_context": update["current_context"]})
+
+        recorded: dict = {}
+
+        def record_git_action(state, status, **kwargs):
+            recorded["status"] = status
+            return state
+
+        engine = SimpleNamespace(
+            _scaffold_state={"result": result, "head_before": "b" * 40},
+            env={},
+            _record_git_action=record_git_action,
+        )
+
+        state = Engine._record_scaffold_branch(engine, _State({}))
+
+        assert "dev_branch_up_to_date" not in state.current_context
+        assert state.current_context["dev_branch_head_sha"] == "a" * 40
+        assert recorded["status"] != GitActionStatus.ALREADY_APPLIED
 
 
 class TestGitSubprocessEnv:
