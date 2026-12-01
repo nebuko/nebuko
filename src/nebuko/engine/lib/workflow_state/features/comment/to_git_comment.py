@@ -71,7 +71,7 @@ def wrap_script_comment(step: str, state: WorkflowState, body: str) -> str:
     bot marker (line 1), a distinct ``<!-- bot-command-{step} -->`` tag (kept
     apart from ``bot-agent-*`` so ``count_bot_markers`` never counts a script
     comment as an agent turn), the ``<!-- workflow-continue -->`` token that
-    re-triggers the workflow gate, then the collapsed workflow-state section and
+    re-triggers the workflow gate (absent in single-job mode, issue #1457), then the collapsed workflow-state section and
     the human-readable report body.
 
     Args:
@@ -84,10 +84,10 @@ def wrap_script_comment(step: str, state: WorkflowState, body: str) -> str:
     """
     # Deferred: ``prepare_comment`` imports this module at import time, so a
     # module-level import here would be circular.
-    from nebuko.engine.lib.prepare_comment import LIVE_HEADER_LINE
+    from nebuko.engine.lib.prepare_comment import _live_header_line
 
     return (
-        f"{LIVE_HEADER_LINE}\n"
+        f"{_live_header_line()}\n"
         f"<!-- bot-command-{step} -->\n"
         f"{format_collapsed_section(state)}"
         f"{body}"

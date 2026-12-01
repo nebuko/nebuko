@@ -33,6 +33,12 @@ def test_only_the_two_keys_change_and_comments_and_order_survive():
     )
 
 
+def test_the_merge_never_writes_test_env():
+    merged = merge_manifest_settings(EXISTING, base_branch="main", test_command="npm test")
+
+    assert "test_env" not in merged
+
+
 def test_a_blank_test_command_leaves_an_existing_one_alone():
     existing = "test_command: make test\n"
 

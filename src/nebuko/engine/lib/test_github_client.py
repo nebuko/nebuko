@@ -20,6 +20,7 @@ from nebuko.engine.lib.github_client import (
     minimize_comment,
     ensure_bot_marker,
     remove_label_from_issue,
+    unsubscribe_issue,
 )
 
 
@@ -325,6 +326,38 @@ class TestLabels:
 
         args = mock_run.call_args[0][0]
         assert "/repos/owner/repo/issues/42/labels" in args
+
+
+class TestUnsubscribeIssue:
+    """Test unsubscribe_issue: mutes the token's own thread, never raises."""
+
+    @patch("nebuko.engine.lib.github_client.subprocess.run")
+    def test_reads_node_id_then_sets_ignored_state(self, mock_run):
+        mock_run.side_effect = [
+            MagicMock(returncode=0, stdout="I_node1"),
+            MagicMock(returncode=0, stdout="{}"),
+        ]
+
+        assert unsubscribe_issue("owner/repo", 42, transport=_transport()) is True
+
+        first, second = (call[0][0] for call in mock_run.call_args_list)
+        assert "/repos/owner/repo/issues/42" in first
+        assert "--jq" in first
+        assert "graphql" in second
+        assert "state: IGNORED" in " ".join(second)
+        assert "id=I_node1" in second
+
+    @patch("nebuko.engine.lib.github_client.subprocess.run")
+    def test_failure_returns_false_without_raising(self, mock_run):
+        mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="HTTP 500")
+
+        assert unsubscribe_issue("owner/repo", 42, transport=_transport()) is False
+
+    def test_dry_run_makes_no_call(self):
+        transport = MagicMock()
+
+        assert unsubscribe_issue("owner/repo", 42, dry_run=True, transport=transport) is True
+        transport.call.assert_not_called()
 
 
 class TestMinimizeComment:

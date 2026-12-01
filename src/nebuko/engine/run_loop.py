@@ -701,6 +701,9 @@ class Engine:
     # truth and ``main`` passes ``normalized_count()`` explicitly; ``None``
     # survives only as an explicit Python-level opt-out (full thread).
     history_limit: int | None = 5
+    # Override layer for workflow resolution, set by ``nebuko run agent`` (its generated
+    # one-step workflow lives in a temp dir, not the caller's workspace).
+    staged_workflows_dir: str | None = None
     # Per-run memo of the resolver output. ``guard`` needs the same resolved
     # config the ``resolve_config`` phase already computed (it reads ``TASK``
     # and the workflow position back out of it), and the legacy job resolves
@@ -923,10 +926,19 @@ class Engine:
         after an agent step (issue #964).
         """
         from nebuko.engine.lib.workflow_state.features.build_state.build_state import build_state
+        from nebuko.engine.lib.workflow_state.sub_domains.gate_lock.gate_lock import GateStatus  # noqa: PLC0415
 
+        previous = self._previous_state()
+        # A script step is ungated, so an armed lock for another step is left
+        # behind: release it, as the agent path does (issue #1507). ``None``
+        # would carry it forward.
+        gate = getattr(previous, "gate", None)
+        left_behind = None
+        if gate is not None and gate.armed() and gate.step != step.step_name:
+            left_behind = gate.model_copy(update={"status": GateStatus.RELEASED})
         return self._with_trigger_metadata(
             build_state(
-                self._previous_state(),
+                previous,
                 workflow=str(self._get(resolved, "WORKFLOW_NAME") or ""),
                 step=step.step_name,
                 agent="script",
@@ -937,6 +949,7 @@ class Engine:
                         Appreciation.APPROVED if result.ok else Appreciation.REJECTED
                     ),
                 ),
+                gate=left_behind,
             )
         )
 
@@ -1184,8 +1197,37 @@ class Engine:
             history: Sequence[CommentEntry] = list(
                 self.adapter.load_history(limit=self.history_limit)
             )
+            self._unsubscribe_on_seed(history)
 
             self._enter(phases, "guards")
+            # A bot comment on a user-repo thread belongs to the personal job (issue
+            # #1501). Skip before any script runs here: no post, no label, no refusal.
+            from nebuko.engine.harness.credentials import (  # noqa: PLC0415
+                should_skip_bot_continuation,
+            )
+            from nebuko.engine.lib.agent_script.features.run_agent.run_agent import (  # noqa: PLC0415
+                trigger_facts_from_env,
+            )
+
+            if should_skip_bot_continuation(trigger_facts_from_env()):
+                log.info("[phase:guards] bot continuation of a user-repo thread: skipped")
+                return RunOutcome(
+                    exit_code=ExitCode.TERMINAL,
+                    turn_outcome=TurnOutcome.for_incomplete(
+                        IncompleteReason.NO_OUTCOME,
+                        note="bot continuation of a user-repo thread: left to the personal job",
+                    ),
+                    prompt=None,
+                    posted_body=None,
+                    state=None,
+                    phases=tuple(phases),
+                )
+            # A script step acts (posts, pushes, writes state), so it passes the
+            # lane check the agent path makes in run_agent, before it runs (#1507).
+            if DeterministicStep.from_resolved(resolved) is not None:
+                refused = self._lane_binding_refusal(trigger, phases)
+                if refused is not None:
+                    return refused
             # The deterministic-step contract (``delete comments`` /
             # ``run_script``) is executed here, *before* the resolver's
             # SKIP_AGENT verdict: the same contract sets SKIP_AGENT=true, so
@@ -2254,6 +2296,47 @@ class Engine:
             log.warning("[phase:guards] gate no-op notice failed: %s", exc)
         return notice
 
+    def _lane_binding_refusal(self, trigger: Trigger, phases: list[str]) -> RunOutcome | None:
+        """Refuse a run that would leave its user-repo lane, before its action (#1507).
+
+        The same facts and rule as ``run_agent``'s check. A human trigger gets
+        the visible refusal; a bot trigger is dropped without a post, because a
+        bot continuation is the personal job's business, not a user action.
+        A re-baseline is not offered here: it needs the run's model config,
+        which a script step does not load, so the refusal names the agent-step
+        resume instead.
+        """
+        from nebuko.engine.harness.credentials import authorize_lane_binding  # noqa: PLC0415
+        from nebuko.engine.lib.agent_script.features.run_agent.run_agent import (  # noqa: PLC0415
+            trigger_facts_from_env,
+        )
+
+        decision = authorize_lane_binding(trigger_facts_from_env())
+        if decision.allowed:
+            return None
+        log.info("[phase:guards] lane binding refused: %s", decision.failed_rule)
+        posted = None
+        if not _is_bot_trigger(trigger):
+            marker = _load_bridge_module("prepare_comment").BOT_MARKER
+            body = _neutralize_agent_triggers(
+                f"{marker}\n{self._human_ping()}{decision.refusal_message()}"
+            )
+            try:
+                self.adapter.post(body)
+            except Exception as exc:  # noqa: BLE001 - the refusal is best-effort
+                log.warning("[phase:guards] lane refusal notice failed: %s", exc)
+            posted = body
+        return RunOutcome(
+            exit_code=ExitCode.TERMINAL,
+            turn_outcome=TurnOutcome.for_incomplete(
+                IncompleteReason.NO_OUTCOME, note=decision.refusal_message()
+            ),
+            prompt=None,
+            posted_body=posted,
+            state=None,
+            phases=tuple(phases),
+        )
+
     # @stub-protected
     def _post_gate_hold_notice(self, reason: str) -> str:
         """Ping the trigger author with why an armed gate stopped the run (#1057).
@@ -3166,6 +3249,20 @@ class Engine:
         except Exception as exc:  # noqa: BLE001 - a notice must not abort a run
             log.warning("[phase:publish] human-action notice failed: %s", exc)
 
+    def _unsubscribe_on_seed(self, history: Sequence[CommentEntry]) -> None:
+        """Mute the engine's notifications on a thread's first run (opt-out: ``unsubscribe_on_start``).
+
+        Only the seed run (empty thread) unsubscribes; the thread stays ignored
+        afterwards. Best-effort: a failure is logged and never aborts the run.
+        """
+        if history or not self._manifest().unsubscribe_on_start:
+            return
+        try:
+            if not self.adapter.unsubscribe_thread():
+                log.warning("[phase:resolve_config] issue unsubscribe did not apply")
+        except Exception as exc:  # noqa: BLE001 - a mute must not abort a run
+            log.warning("[phase:resolve_config] issue unsubscribe failed: %s", exc)
+
     def _set_status(self, status: "RunStatus | None") -> None:
         """Publish this run's status through the adapter (issue #1336).
 
@@ -3261,9 +3358,16 @@ class Engine:
 
     @staticmethod
     def _gate_pending(state: WorkflowState | None) -> bool:
-        """True while an engine-owned gate blocks the advance (issue #1033)."""
-        gate = getattr(state, "gate", None) if state is not None else None
-        return bool(gate is not None and gate.armed())
+        """True while an engine-owned gate blocks the advance (issues #1033, #1507).
+
+        Step-scoped like the resolver's check (issue #1301): a lock armed on a
+        step the workflow has since moved past is stale and owes no approval.
+        """
+        from nebuko.engine.lib.resolve_config.features.resolve_route.resolve_route import (  # noqa: PLC0415
+            _gate_pending as step_gate_pending,
+        )
+
+        return step_gate_pending(state)
 
     def _step_skip_kind(
         self, resolved: Any, route_key: str | None = None
@@ -3348,7 +3452,7 @@ class Engine:
         roots = paths.search_roots(ConfigKind.WORKFLOW)
         return (
             str(roots[-1]),
-            str(roots[0]) if len(roots) > 1 else None,
+            self.staged_workflows_dir or (str(roots[0]) if len(roots) > 1 else None),
         )
 
     def _preflight_agent_credentials(self) -> None:
@@ -5540,6 +5644,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         return init_main(raw_args[1:])
 
+    if raw_args and raw_args[0] == "run":
+        from nebuko.engine.run_cli import main as run_cli_main
+
+        return run_cli_main(raw_args[1:])
+
     from nebuko.adapters import build_adapter
 
     parser = argparse.ArgumentParser(description="Run one orchestration engine step")
@@ -5550,6 +5659,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--run-dir", default=os.environ.get("ENGINE_RUN_DIR"))
     parser.add_argument("--repo", default=None, help="Override the target owner/name")
+    parser.add_argument(
+        "--staged-workflows-dir",
+        default=None,
+        help="Workflow override directory searched before the caller's workspace",
+    )
     args = parser.parse_args(raw_args)
 
     from nebuko.engine.boot import configure_logging, prewarm_agent_sdk
@@ -5613,6 +5727,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             env=dict(env),
             history_limit=window.normalized_count(),
             render_limit=window.render_limit(),
+            staged_workflows_dir=args.staged_workflows_dir,
             init_timings={"engine_init": init_ms} if index == 1 else {},
         )
 

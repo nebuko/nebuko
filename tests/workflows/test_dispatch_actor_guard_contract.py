@@ -3,10 +3,8 @@
 A broker-created dispatch is made with the App installation token, so
 ``github.actor`` is the bot. The human who started the run is
 ``client_payload.actor``, accepted only when it equals ``github.repository_owner``
-(a GitHub-set value). The patch to ``nebuko-workflow.yaml`` is delivered as
-``nebuko-task-logs/workflow-patch.diff`` and applied by a human, so the positive
-dispatch cases are ``xfail(strict=True)`` until then; remove the marker by hand
-once the patch is on the branch.
+(a GitHub-set value). The actor expression is applied in ``nebuko-workflow.yaml``,
+so the owner-dispatch case is enforced like the others.
 """
 
 from __future__ import annotations
