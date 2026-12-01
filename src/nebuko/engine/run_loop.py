@@ -2464,14 +2464,18 @@ class Engine:
         and is posted for human-started runs only, so loop continuations stay
         quiet. Marker-led and trigger-safe; best-effort.
         """
+        announced = self._announced_config_line()
+        carry = announced
         lines = [str(self._get(resolved, "LANE_NOTICE") or "").strip()]
         if not _is_bot_trigger(trigger):
             config_line = str(self._get(resolved, "AGENT_CONFIG_NOTICE") or "").strip()
-            if config_line != self._announced_config_line():
+            if config_line and config_line != announced:
                 lines.append(config_line)
+                carry = config_line
             lines.append(str(self._get(resolved, "CHECKOUT_NOTICE") or "").strip())
         lines = [line for line in lines if line]
         if not lines:
+            self._carry_config_announced(resolved, carry)
             return None
         marker = _load_bridge_module("prepare_comment").BOT_MARKER
         notice = _neutralize_agent_triggers(
@@ -2481,8 +2485,20 @@ class Engine:
             self.adapter.post(notice)
         except Exception as exc:  # noqa: BLE001 - the notice is best-effort
             log.warning("[phase:prompt] run notice failed: %s", exc)
+            self._carry_config_announced(resolved, announced)
             return None
+        self._carry_config_announced(resolved, carry)
         return notice
+
+    @staticmethod
+    def _carry_config_announced(resolved: Any, announced: str) -> None:
+        """Hand the config line this run has put on the thread to the agent child (#1493).
+
+        Carried only when it was posted (or was already on the thread): a step
+        whose line was skipped on a bot trigger must not mark it announced.
+        """
+        if isinstance(resolved, dict):
+            resolved["AGENT_CONFIG_ANNOUNCED"] = announced
 
     def _announced_config_line(self) -> str:
         """The config line this run already announced (issue #1493).

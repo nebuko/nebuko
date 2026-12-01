@@ -365,12 +365,15 @@ def _carried_config_announced(
     """The agent-config line this state carries forward (issue #1493).
 
     The line stays while the run continues, so its later steps stay quiet. A
-    run that stops (a failure, a hold, or an armed gate) clears it, so the next
-    command on the issue announces its config line again.
+    run that stops (a failure, a refusal, a hold, or an armed gate) clears it,
+    so the next command on the issue, or a resume, announces it again.
     """
     if run_outcome is not None and run_outcome.status is OutcomeStatus.FAILURE:
         return ""
-    if turn_outcome is not None and turn_outcome.appreciation is Appreciation.HOLD:
+    if turn_outcome is not None and turn_outcome.appreciation in (
+        Appreciation.HOLD,
+        Appreciation.REJECTED,
+    ):
         return ""
     if gate is not None and gate.armed():
         return ""

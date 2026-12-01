@@ -61,7 +61,11 @@ _GATE_ACTION = (
 # The personal-lane flag rides on every command a notice names (issue #1493):
 # the flagless form is refused on a ``user-repo`` run (lane stickiness, #1479).
 _PERSONAL_FLAG = " --personal"
-_FLAGGED_COMMANDS = ("`/nebuko resume`", "`/nebuko approve gate`", "`/nebuko reject gate`")
+_FLAGGED_COMMANDS = (
+    "`/nebuko resume`",
+    "`/nebuko approve gate`",
+    "`/nebuko reject gate`",
+)
 
 
 def _flag(text: str, personal: bool) -> str:

@@ -675,6 +675,7 @@ class TestStopNoticeLaneFlag:
         assert "first dispatch `/nebuko approve gate --personal` to the personal repo" in text
         assert "{approve_gate}" not in text
 
+
 class TestBotContinuationOnUserRepoThread:
     """A project-side bot comment on a personal thread is skipped; a human one is refused (issue #1501)."""
 

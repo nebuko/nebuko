@@ -620,10 +620,6 @@ class TestGateArmingFromTheWorkflowDefinition(unittest.TestCase):
         self.assertEqual(gated, ["plan"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestGateHoldReasonLaneFlag(unittest.TestCase):
     """The gate-hold reason names the flagged commands on a personal lane (#1493)."""
 
@@ -648,3 +644,8 @@ class TestGateHoldReasonLaneFlag(unittest.TestCase):
             "human_gate:plan held — use /nebuko approve gate --personal or "
             "/nebuko reject gate --personal",
         )
+        self.assertNotIn("<!--", reason)
+
+
+if __name__ == "__main__":
+    unittest.main()

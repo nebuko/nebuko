@@ -232,6 +232,94 @@ class TestConfigLineOncePerRun:
         failed = SimpleNamespace(status=OutcomeStatus.FAILURE)
         advanced = TurnOutcome(status="completed", appreciation=Appreciation.APPROVED, note="")
 
+        refused = TurnOutcome(
+            status="completed", appreciation=Appreciation.REJECTED, note="",
+        )
+
         assert _carried_config_announced(hold, None, None) == ""
+        assert _carried_config_announced(refused, None, None) == ""
         assert _carried_config_announced(advanced, failed, None) == ""
         assert _carried_config_announced(advanced, None, None) == self.LINE
+
+    def test_a_bot_triggered_first_step_leaves_the_line_unannounced(self, tmp_path, monkeypatch):
+        from nebuko.engine import run_loop
+        from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
+        from nebuko.engine.run_loop import Engine
+
+        monkeypatch.setattr(run_loop, "_is_bot_trigger", lambda trigger: True)
+        monkeypatch.setattr(run_loop, "handed_over_state", lambda: None)
+        adapter = _StateAdapter(WorkflowState(workflow="default", step="plan"))
+        engine = Engine(adapter=adapter, repo_root=tmp_path, env={})
+        resolved = {"AGENT_CONFIG_NOTICE": self.LINE}
+
+        assert engine._post_run_notices(resolved, object()) is None
+        assert resolved["AGENT_CONFIG_ANNOUNCED"] == ""
+        assert adapter.bodies == []
+
+    def test_a_posted_line_is_the_one_the_agent_child_carries(self, tmp_path, monkeypatch):
+        from nebuko.engine import run_loop
+        from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
+        from nebuko.engine.run_loop import Engine
+
+        monkeypatch.setattr(run_loop, "_is_bot_trigger", lambda trigger: False)
+        monkeypatch.setattr(run_loop, "handed_over_state", lambda: None)
+        adapter = _StateAdapter(WorkflowState(workflow="default", step="plan"))
+        engine = Engine(adapter=adapter, repo_root=tmp_path, env={})
+        resolved = {"AGENT_CONFIG_NOTICE": self.LINE}
+
+        assert engine._post_run_notices(resolved, object()) is not None
+        assert resolved["AGENT_CONFIG_ANNOUNCED"] == self.LINE
+
+
+class TestStaleGateNoticeIsSilent:
+    """A decided or moved-past gate owes no approval notice (issue #1493, item 3).
+
+    Both paths are covered: the released lock (what ``approve gate`` leaves) and
+    the armed lock the workflow has since moved past (issue #1301, #1507).
+    """
+
+    def _notice(self, state):
+        from nebuko.engine.lib.config import HumanActionNotice
+        from nebuko.engine.lib.resolve_config.features.resolve_route.resolve_route import (
+            _gate_pending,
+        )
+        from nebuko.engine.lib.workflow_state import Appreciation, TurnOutcome
+
+        outcome = TurnOutcome(
+            status="completed", appreciation=Appreciation.APPROVED, note="",
+        )
+        return HumanActionNotice.classify(
+            outcome,
+            terminal=False,
+            agent_ran=True,
+            target="olivier-norture",
+            step=state.step,
+            workflow=state.workflow,
+            gate_pending=_gate_pending(state),
+            personal=state.lane == "user-repo",
+        )
+
+    def test_a_released_gate_at_the_step_owes_nothing(self):
+        from nebuko.engine.lib.workflow_state.sub_domains.gate_lock.gate_lock import (
+            GateLock,
+            GateStatus,
+        )
+        from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
+
+        state = WorkflowState(
+            workflow="default", step="plan", lane="user-repo",
+            gate=GateLock(step="plan", status=GateStatus.RELEASED),
+        )
+
+        assert self._notice(state) is None
+
+    def test_an_armed_gate_the_workflow_moved_past_owes_nothing(self):
+        from nebuko.engine.lib.workflow_state.sub_domains.gate_lock.gate_lock import GateLock
+        from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
+
+        state = WorkflowState(
+            workflow="default", step="dev", lane="user-repo",
+            gate=GateLock(step="plan"),
+        )
+
+        assert self._notice(state) is None
