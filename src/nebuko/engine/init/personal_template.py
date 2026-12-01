@@ -3,7 +3,7 @@
 ``render_template_files`` is the only place the caller workflow and the starter
 files of a personal repo are defined. ``nebuko init claude-code-repo`` writes
 them into the user's repo, and ``--render-to`` writes them to a directory, which
-is how the template repository is published (by hand, not by a job).
+is how the template repository is published (by the release job, or by hand).
 """
 
 from __future__ import annotations
