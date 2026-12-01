@@ -120,7 +120,7 @@ class TestPersonalRunTakeover:
         )
         monkeypatch.setattr(codec_mod.WorkflowStateCodec, "untrusted_handoff_marked", lambda self: False)
 
-        ctx = run_agent._trigger_facts_from_env()
+        ctx = run_agent.trigger_facts_from_env()
         assert authorize_lane_binding(ctx).allowed
         # The state writer reads the same keys: the new owner is recorded.
         assert lane_binding_from_env(os.environ, "bob") == (USER_REPO_LANE, "bob")
