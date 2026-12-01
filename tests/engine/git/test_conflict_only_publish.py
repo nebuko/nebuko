@@ -66,7 +66,8 @@ def _stub_gh(monkeypatch) -> list[list[str]]:
     calls: list[list[str]] = []
 
     def _fake_gh(args, **kw):
-        calls.append(args)
+        # A comment body arrives on stdin (input_data); record it after argv.
+        calls.append(list(args) + ([kw["input_data"]] if kw.get("input_data") else []))
         if args[:2] == ["pr", "list"]:
             return ""
         if args[:1] == ["api"]:
