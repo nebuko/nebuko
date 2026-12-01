@@ -870,7 +870,7 @@ class Engine:
     ) -> RunOutcome:
         """Run a script step and post its start + completion comments (#885)."""
         from nebuko.engine.lib.config import ScriptStepReport
-        from nebuko.engine.lib.workflow_state.features.comment.to_git_comment import wrap_script_comment
+        from nebuko.engine.lib.workflow_state.features.comment.to_git_comment import fit_script_comment
 
         self.notify_script_started(self._script_start_notice(step, trigger))
         checkout, failure = self._evidence_checkout(
@@ -886,10 +886,10 @@ class Engine:
 
         state = self._advance_script_state(step, resolved, result)
         name = step.step_name or state.step
-        body = wrap_script_comment(
+        body = fit_script_comment(
             name,
             state,
-            ScriptStepReport(
+            lambda limit: ScriptStepReport(
                 step=name,
                 ok=result.ok,
                 exit_code=_script_exit_code(result),
@@ -898,7 +898,7 @@ class Engine:
                 branch=result.branch,
                 head_sha=result.head_sha,
                 tested=result.tested,
-            ).render(),
+            ).render(output_limit=limit),
         )
         state = self._post_script_output(state, body, result)
         return RunOutcome(
@@ -965,13 +965,52 @@ class Engine:
         (issue #1327), so a later reader can tell which SHA the evidence came
         from.
         """
+        from nebuko.adapters.github import PublishError
+
         self._publish_state["body"] = body
-        self._publish_state["comment_id"] = self.adapter.post(body).comment_id
+        try:
+            posted = self.adapter.post(body)
+        except PublishError as exc:
+            posted = self._post_script_fallback(state, result, exc)
+        self._publish_state["comment_id"] = posted.comment_id
         new_state = self._backfill_step_output(state)
         if result is not None:
             new_state = self._record_evidence_commit(new_state, result)
         self.adapter.save_state(new_state)
         return new_state
+
+    def _post_script_fallback(
+        self, state: WorkflowState, result: StepResult | None, exc: Exception
+    ) -> Any:
+        """Post a short notice in place of a script report that could not be posted.
+
+        The state block still rides in the notice: a restart loads the latest
+        valid state comment, so a comment without it would resume from an older
+        state. A failed notice raises a ``PublishError`` naming the step.
+        """
+        from nebuko.adapters.github import PublishError
+        from nebuko.engine.lib.workflow_state.features.comment.to_git_comment import wrap_script_comment
+
+        name = state.step or "script"
+        outcome = "failed" if result is not None and not result.ok else "succeeded"
+        error_kind = getattr(exc, "error_kind", None)
+        kind = getattr(error_kind, "value", None) or "unknown error"
+        detail = str(exc)[:500]
+        notice = (
+            f"**{name} command {outcome}.** Its report could not be posted "
+            f"({kind}): {detail}\n\n"
+            "The step result is kept in the workflow state above."
+        )
+        body = wrap_script_comment(name, state, notice)
+        self._publish_state["body"] = body
+        try:
+            return self.adapter.post(body)
+        except PublishError as second:
+            raise PublishError(
+                f"step {name}: its report could not be posted, and the short "
+                f"notice could not be posted either ({second.detail})",
+                second.error_kind,
+            ) from exc
 
     def _record_evidence_commit(
         self, state: WorkflowState, result: StepResult

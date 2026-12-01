@@ -28,10 +28,12 @@ def _truncate_output(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     """Cap ``text`` at ``limit`` chars, keeping the head and tail."""
     if len(text) <= limit:
         return text
-    half = limit // 2
+    half = max(limit, 0) // 2
     removed = len(text) - 2 * half
-    marker = f"\n… [{removed} characters truncated] …\n"
-    return text[:half] + marker + text[-half:]
+    # Generic wording: the comment does not promise where the rest is kept.
+    marker = f"\n… [{removed} characters omitted to fit the comment size limit] …\n"
+    tail = text[len(text) - half :] if half else ""
+    return text[:half] + marker + tail
 
 
 def _code_fence(text: str) -> str:
@@ -68,13 +70,15 @@ class ScriptStepReport(BaseModel):
     # value object).
     model_config = ConfigDict(frozen=True)
 
-    def render(self) -> str:
+    def render(self, *, output_limit: int = MAX_OUTPUT_CHARS) -> str:
         """Canonical Markdown body posted as the step's output comment.
 
         The banner carries the step name, exit code, and duration — never the
         command line. The command output is wrapped in a collision-proof fenced
         code block inside a collapsed ``<details>`` section, so trigger-like
         strings in the output stay inert and the thread stays scannable.
+        ``output_limit`` caps the output (head and tail kept) so the caller can
+        fit the whole comment under its size budget.
         """
         return "\n".join(
             [
@@ -84,7 +88,7 @@ class ScriptStepReport(BaseModel):
                 "<details>",
                 "<summary>command output</summary>",
                 "",
-                self._output_block(),
+                self._output_block(output_limit),
                 "",
                 "</details>",
             ]
@@ -116,7 +120,7 @@ class ScriptStepReport(BaseModel):
             f"({', '.join(parts)})"
         )
 
-    def _output_block(self) -> str:
+    def _output_block(self, limit: int = MAX_OUTPUT_CHARS) -> str:
         text = self.output if self.output.strip() else _EMPTY_OUTPUT
         fence = _code_fence(text)
-        return f"{fence}\n{_truncate_output(text)}\n{fence}"
+        return f"{fence}\n{_truncate_output(text, limit)}\n{fence}"
