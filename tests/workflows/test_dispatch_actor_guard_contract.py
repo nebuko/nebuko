@@ -82,12 +82,6 @@ def _resolve(context: dict[str, Any]) -> tuple[Any, Any]:
     )
 
 
-OWNER_DISPATCH_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason="needs the nebuko-workflow.yaml actor patch (workflow-patch.diff) applied by a human",
-)
-
-
 @pytest.mark.parametrize(
     ("context", "login", "user_type"),
     [
@@ -101,6 +95,5 @@ def test_actor_expression_cases(context, login, user_type):
     assert _resolve(context) == (login, user_type)
 
 
-@OWNER_DISPATCH_XFAIL
 def test_dispatch_by_owner_resolves_to_the_human():
     assert _resolve(_dispatch(OWNER)) == (OWNER, "User")

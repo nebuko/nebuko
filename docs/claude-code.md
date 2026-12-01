@@ -73,6 +73,43 @@ The generated workflow refuses to run unless the triggering actor is the
 repository owner, so only you can start a run in that repo. An existing repo is
 refused before anything is written; a missing token creates nothing.
 
+The workflow forwards every provider secret the reusable workflow accepts
+(`MISTRAL_API_KEY`, `OPENROUTER_API_KEY`, `COMMANDCODE_API_KEY`,
+`CHEAPERINFERENCE_API_KEY`, `OPENCODE_GO_API_KEY`, `LOCAL_VLLM_API_TOKEN`,
+`BRAVE_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`), so a secret stored on the personal repo
+reaches the engine.
+
+### Pin states
+
+A personal repo is in one of three states:
+
+| State | Caller `uses:` ref | How it gets there | Update |
+|-------|--------------------|-------------------|--------|
+| Following latest | `latest` (moves to each stable release) | Created from `nebuko/nebuko-personal-template` | `--update` reports nothing to do; `--update --pin` pins it |
+| Pinned | a full commit SHA, with a `# nebuko vX.Y.Z` comment after `--update --pin` | `nebuko init claude-code-repo`, `--update --pin`, or `--update --pin-ref <ref>`, or the setup page | `--update` re-renders at `--pin-ref` (default `main`) |
+| Pinned and old | an older SHA | A pin made before the latest release | Run `--update --pin` (or `--update`) to move it |
+
+Following `latest` runs each new release with your own `CLAUDE_CODE_OAUTH_TOKEN`;
+pin the repo if you want to choose when a release reaches it (ADR-0017 amendment, #1487).
+
+```bash
+nebuko init claude-code-repo --update            # re-render at --pin-ref (default: main)
+nebuko init claude-code-repo --update --pin      # pin to the current release commit
+```
+
+`--update` opens a pull request from `nebuko/update-pin` that changes only
+`.github/workflows/nebuko-run.yaml`. It needs the `workflow` scope on your `gh`
+token (`gh auth refresh -s workflow`). A repo that follows `latest` is reported as
+having nothing to update unless you pass `--pin`.
+
+To publish the template (maintainers only), render it and push the output by hand:
+
+```bash
+nebuko init claude-code-repo --render-to ./nebuko-personal-template   # --render-ref latest (default)
+```
+
+The template is republished only when the renderer changes, not on each release.
+
 ### Dispatch payload fields
 
 A continuation dispatched to your repo may carry two optional `client_payload`
