@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -381,7 +382,7 @@ class TestScaffold:
         result = _scaffold(checkout, env={"GITHUB_BASE_REF": "trunk"})
 
         assert result.ok
-        assert result.detail.endswith("from origin/trunk")
+        assert "from origin/trunk (base " in result.detail
         assert _git(checkout, "rev-parse", "HEAD") == _git(
             checkout, "rev-parse", "origin/trunk"
         )
@@ -403,7 +404,7 @@ class TestScaffold:
         result = _scaffold(checkout)
 
         assert result.ok
-        assert result.detail.endswith("from origin/develop")
+        assert "from origin/develop (base " in result.detail
 
     def test_defaults_to_main_without_a_remote_head_symref(self, checkout):
         # CI checkouts carry no ``origin/HEAD`` symref: the default base is
@@ -411,7 +412,7 @@ class TestScaffold:
         result = _scaffold(checkout)
 
         assert result.ok
-        assert result.detail.endswith("from origin/main")
+        assert "from origin/main (base " in result.detail
 
     def test_fails_closed_outside_a_git_checkout(self, tmp_path):
         result = _scaffold(tmp_path)
@@ -489,6 +490,143 @@ class TestContinuationChecksOutTheBranch:
 
         assert not result.ok
         assert BRANCH in result.detail and "'main'" in result.detail
+
+
+class TestStaleBaseIsVisible:
+    """A branch left on an old base must not look current.
+
+    A branch with no commits of its own follows origin/<base>; a branch with
+    commits keeps its base (#1242) and says how far behind it is. Every note
+    carries the base and head SHAs.
+    """
+
+    @staticmethod
+    def _advance_main(checkout: Path, name: str) -> str:
+        seed = checkout.parent / "seed"
+        _commit(seed, name, f"{name}\n", f"main: {name}")
+        _git(seed, "push", "-q", "origin", "main")
+        return _git(seed, "rev-parse", "HEAD")
+
+    @staticmethod
+    def _workless_branch_on_the_remote(checkout: Path) -> None:
+        """A branch cut from the current main with no commits of its own."""
+        _git(checkout, "checkout", "-q", "-b", BRANCH)
+        _git(checkout, "push", "-q", "origin", BRANCH)
+        _git(checkout, "checkout", "-q", "main")
+        _git(checkout, "branch", "-qD", BRANCH)
+        _git(checkout, "update-ref", "-d", f"refs/remotes/origin/{BRANCH}")
+
+    def test_workless_stale_branch_fast_forwards_to_origin_base(self, checkout):
+        self._workless_branch_on_the_remote(checkout)
+        new_main = self._advance_main(checkout, "main-2.txt")
+
+        result = _scaffold(checkout)
+
+        assert result.ok and result.fast_forwarded and result.already_up_to_date
+        assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == BRANCH
+        assert _git(checkout, "rev-parse", "HEAD") == new_main
+        assert result.base_sha == new_main
+        assert result.head_sha == new_main
+        assert result.behind == 0
+        assert f"(base {new_main[:7]}, head {new_main[:7]})" in result.detail
+
+    def test_create_path_starts_from_the_fetched_base(self, checkout):
+        new_main = self._advance_main(checkout, "main-2.txt")
+        # The work checkout still points at the old origin/main tip.
+        assert _git(checkout, "rev-parse", "origin/main") != new_main
+
+        result = _scaffold(checkout)
+
+        assert result.ok and result.created
+        assert _git(checkout, "rev-parse", "HEAD") == new_main
+        assert result.base_sha == new_main
+        assert f"created {BRANCH} from origin/main (base {new_main[:7]}" in result.detail
+
+    def test_branch_with_own_commits_is_left_on_its_base_and_says_how_far_behind(
+        self, checkout
+    ):
+        round1 = TestContinuationChecksOutTheBranch._round_one_on_the_remote(checkout)
+        self._advance_main(checkout, "main-2.txt")
+
+        result = _scaffold(checkout)
+
+        assert result.ok and not result.fast_forwarded
+        assert _git(checkout, "rev-parse", "HEAD") == round1
+        assert result.behind == 1
+        assert (
+            "This branch is 1 commit behind the base; rebase or merge before "
+            "applying a delivered workflow patch or opening the pull request."
+        ) in result.detail
+
+    def test_a_failed_base_refetch_is_noted_and_blocks_the_fast_forward(
+        self, checkout, monkeypatch
+    ):
+        self._workless_branch_on_the_remote(checkout)
+        self._advance_main(checkout, "main-2.txt")
+        real_fetch = BranchScaffold._fetch_base
+        calls: list[str] = []
+
+        def fetch_once(scaffold, base):
+            calls.append(base)
+            return real_fetch(scaffold, base) if len(calls) == 1 else False
+
+        monkeypatch.setattr(BranchScaffold, "_fetch_base", fetch_once)
+
+        result = _scaffold(checkout)
+
+        assert result.ok and not result.fast_forwarded
+        assert "base re-fetch failed, origin/main may be stale" in result.detail
+        assert _git(checkout, "rev-parse", "HEAD") != _git(checkout, "rev-parse", "origin/main")
+
+    def test_a_long_scaffold_note_is_kept_whole_in_the_run_state(self):
+        from nebuko.engine.run_loop import Engine
+
+        long_detail = (
+            "no conflicts merging origin/main into feature/issue-1407-multiple-repo-access"
+            " (base 1234567, head 89abcde). "
+            + (
+                "This branch is 3 commits behind the base; rebase or merge before "
+                "applying a delivered workflow patch or opening the pull request. "
+            )
+            * 40
+        )
+        full_sha = "a" * 40
+        result = ScaffoldResult(
+            ok=True,
+            already_up_to_date=True,
+            detail=long_detail,
+            branch=BRANCH,
+            base_sha=full_sha,
+            head_sha="b" * 40,
+            behind=3,
+        )
+
+        class _State:
+            def __init__(self, current_context):
+                self.current_context = current_context
+
+            def model_copy(self, update):
+                return _State(**{"current_context": update["current_context"]})
+
+        recorded: dict = {}
+
+        def record_git_action(state, status, **kwargs):
+            recorded.update(kwargs)
+            return state
+
+        engine = SimpleNamespace(
+            _scaffold_state={"result": result, "head_before": "b" * 40},
+            env={},
+            _record_git_action=record_git_action,
+        )
+
+        state = Engine._record_scaffold_branch(engine, _State({}))
+
+        assert len(long_detail) > 5000
+        assert recorded["detail"] == long_detail
+        assert state.current_context["dev_branch_note"] == long_detail
+        assert state.current_context["dev_branch_base_sha"] == full_sha
+        assert state.current_context["dev_branch_head_sha"] == "b" * 40
 
 
 class TestGitSubprocessEnv:

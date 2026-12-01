@@ -18,7 +18,7 @@ import os
 import re
 import subprocess
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -88,6 +88,19 @@ class ScaffoldResult:
     detail: str = ""
     branch: str = ""
     note: str = ""
+    # Full 40-character SHAs, recorded in the run state; ``None`` when unknown.
+    base_sha: str | None = None
+    head_sha: str | None = None
+    # Commits origin/<base> has that the prepared branch lacks: a branch left
+    # on an old base keeps drifting, so the note states the count.
+    behind: int | None = None
+    # True when the branch had no commits of its own and was moved onto
+    # origin/<base> (issue: stale scaffold base).
+    fast_forwarded: bool = False
+
+
+def _short(sha: str | None) -> str:
+    return sha[:7] if sha else "unknown"
 
 
 def branch_slug(title: str) -> str:
@@ -235,7 +248,53 @@ class BranchScaffold:
                     ),
                 )
             self._install_workflow_hook()
+            return self._stamp(result, base)
         return result
+
+    def _stamp(self, result: ScaffoldResult, base: str) -> ScaffoldResult:
+        """Add the base and head SHAs and the behind count to a prepared branch.
+
+        The human note carries the short SHAs, so a no-op merge against a
+        stale ref shows in the run state; the result keeps the full ones.
+        """
+        base_sha = self._sha(f"refs/remotes/origin/{base}")
+        head_sha = self._sha("HEAD")
+        behind = self._behind(base)
+        detail = f"{result.detail} (base {_short(base_sha)}, head {_short(head_sha)})"
+        # A conflict leaves a merge in progress: its HEAD is not the final state.
+        if behind and not result.conflict:
+            detail += (
+                f" This branch is {behind} commit{'s' if behind != 1 else ''} behind"
+                " the base; rebase or merge before applying a delivered workflow"
+                " patch or opening the pull request."
+            )
+        note = result.note
+        if note:
+            note += (
+                f"\n\nBase origin/{base} is at {_short(base_sha)}; "
+                f"the branch head is {_short(head_sha)}."
+            )
+        return replace(
+            result,
+            detail=detail,
+            note=note,
+            base_sha=base_sha,
+            head_sha=head_sha,
+            behind=behind,
+        )
+
+    def _sha(self, ref: str) -> str | None:
+        try:
+            return self._git("rev-parse", "--verify", "-q", ref) or None
+        except RuntimeError:
+            return None
+
+    def _behind(self, base: str) -> int | None:
+        """Commits origin/<base> has that the checked-out branch lacks."""
+        try:
+            return int(self._git("rev-list", "--count", f"HEAD..refs/remotes/origin/{base}"))
+        except (RuntimeError, ValueError):
+            return None
 
     def _base_branch(self) -> str:
         return resolve_base_branch(self.env, self._origin_head)
@@ -303,23 +362,63 @@ class BranchScaffold:
         """
         if self._branch_exists(branch):
             # The probe is read-only: sync origin/<base> here so it sees
-            # main's latest state. Offline, fall back to the stale ref.
-            self._fetch_base(base)
-            if self._idempotency.base_already_merged(branch, base):
-                return self._continue_as_is(
-                    branch,
-                    f"{branch} already contains origin/{base}: up to date",
-                    base_contained=True,
-                )
-            conflicts = self._idempotency.has_base_conflict(branch, base)
-            if conflicts == []:
-                # Clean probe: leave the branch as-is, main's changes must
-                # not enter the PR routinely (issue #1242).
-                return self._continue_as_is(
-                    branch, f"no conflicts merging origin/{base} into {branch}"
-                )
-            return self._merge_origin(branch, base)
+            # main's latest state. A failed sync is reported, never hidden:
+            # the probe then runs against the stale ref.
+            synced = self._fetch_base(base)
+            if synced:
+                fast_forward = self._fast_forward_if_workless(branch, base)
+                if fast_forward is not None:
+                    return fast_forward
+            result = self._continue_existing(branch, base)
+            if synced:
+                return result
+            return replace(
+                result,
+                detail=f"{result.detail}; base re-fetch failed, origin/{base} may be stale",
+            )
         return self._create_branch(branch, base)
+
+    def _continue_existing(self, branch: str, base: str) -> ScaffoldResult:
+        if self._idempotency.base_already_merged(branch, base):
+            return self._continue_as_is(
+                branch,
+                f"{branch} already contains origin/{base}: up to date",
+                base_contained=True,
+            )
+        conflicts = self._idempotency.has_base_conflict(branch, base)
+        if conflicts == []:
+            # Clean probe: leave the branch as-is, main's changes must
+            # not enter the PR routinely (issue #1242).
+            return self._continue_as_is(
+                branch, f"no conflicts merging origin/{base} into {branch}"
+            )
+        return self._merge_origin(branch, base)
+
+    def _fast_forward_if_workless(self, branch: str, base: str) -> ScaffoldResult | None:
+        """Move a branch with no commits of its own onto origin/<base>.
+
+        The #1242 rule keeps main out of a branch that carries work. A branch
+        with no work of its own would otherwise stay on an old base for good,
+        and the dev step would edit a stale tree. None: the branch has commits.
+        """
+        if self._idempotency.branch_has_own_commits(branch, base):
+            return None
+        try:
+            self._git("checkout", "-B", branch, f"origin/{base}")
+        except RuntimeError as exc:
+            return ScaffoldResult(
+                ok=False, detail=f"could not fast-forward {branch}: {exc}"
+            )
+        detail = f"fast-forwarded {branch} to origin/{base}: it had no commits of its own"
+        logger.info("branch scaffold: %s", detail)
+        return ScaffoldResult(
+            ok=True,
+            already_up_to_date=True,
+            base_contained=True,
+            fast_forwarded=True,
+            detail=detail,
+            branch=branch,
+        )
 
     def _branch_exists(self, branch: str) -> bool:
         """Whether the branch exists locally or on the remote.
