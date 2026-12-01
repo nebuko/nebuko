@@ -103,7 +103,11 @@ def check_applies(
         with open(patch_file, "w", encoding="utf-8") as handle:
             handle.write(diff if diff.endswith("\n") else diff + "\n")
         env = {"GIT_INDEX_FILE": os.path.join(workdir, "index")}
-        run_git(["read-tree", base_ref], env=env)
+        try:
+            run_git(["read-tree", base_ref], env=env)
+        except RuntimeError as exc:
+            # The check is advisory: a broken base must not withhold the patch.
+            return PatchApplicability("conflict", f"could not read the base tree: {exc}")
         try:
             run_git(["apply", "--cached", "--check", patch_file], env=env)
             return PatchApplicability("clean")

@@ -677,6 +677,7 @@ def _patch_git(
     after_rebuild=None,
     unmerged="",
     applies="clean",
+    read_tree_error=False,
 ):
     """Git fake for the path-split publication flow.
 
@@ -740,6 +741,8 @@ def _patch_git(
         if joined.startswith("diff --binary"):
             return patch
         if args[0] == "read-tree":
+            if read_tree_error:
+                raise RuntimeError("git read-tree failed (128): bad object")
             return ""
         if args[0] == "apply":
             # ``--cached --check`` answers only for a plain apply; the retry
@@ -1908,6 +1911,17 @@ class TestPatchAnchor(unittest.TestCase):
         self.assertNotIn("Applies cleanly", rendered.comment.body)
         self.assertNotIn("```bash", rendered.comment.body)
         self.assertIn("NOT determined", rendered.status)
+
+    def test_failed_base_tree_read_still_delivers_the_patch_with_a_notice(self):
+        from nebuko.engine.lib.agent_script.features.ensure_pr import ensure_pr as mod
+
+        git = _patch_git(applies="clean", read_tree_error=True)
+        with patch.object(mod, "_run_git", git):
+            rendered = mod._render_patch([_WORKFLOW], "origin/main", "main", "sha1")
+        self.assertIsNotNone(rendered)
+        self.assertTrue(rendered.diff.startswith("diff --git"))
+        self.assertIn("does **not** apply to `main`", rendered.comment.body)
+        self.assertNotIn("```bash", rendered.comment.body)
 
 
 class TestRealGitStaleBaseWorkflowPatch(unittest.TestCase):
