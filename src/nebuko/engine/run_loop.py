@@ -3850,6 +3850,8 @@ class Engine:
             issue_number=issue_number,
             repo=resolve_repo(self.env, trigger),
             issue_repo=issue_repo,
+            # The step's start commit: the workflow patch diffs from it (#1504).
+            session_base=str(self._scaffold_state.get("head_before") or ""),
         ).finalize()
         if result.ok:
             log.info("[phase:state] pr finalize: %s", result.detail)

@@ -70,12 +70,14 @@ class PrFinalizer:
         issue_number: int | None = None,
         repo: str = "",
         issue_repo: str = "",
+        session_base: str = "",
     ) -> None:
         self.issue_title = issue_title
         self.interrupted = interrupted
         self.issue_number = issue_number
         self.repo = repo
         self.issue_repo = issue_repo
+        self.session_base = session_base
 
     # @stub-protected
     def finalize(self) -> PrFinalizeResult:
@@ -100,6 +102,7 @@ class PrFinalizer:
                 issue_number=self.issue_number,
                 repo=self.repo,
                 issue_repo=self.issue_repo,
+                session_base=self.session_base,
             )
         except Exception as exc:  # noqa: BLE001 - never crash the host
             logger.error("pr finalize: ensure_pr crashed: %s", exc)

@@ -30,7 +30,7 @@ import os
 import re
 import subprocess
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from subprocess import TimeoutExpired
 from typing import Optional
 
@@ -38,8 +38,14 @@ from nebuko.engine.lib.agent_script.features.ensure_pr.workflow_patch import (
     APPLY_COMMAND,
     PATCH_ARTIFACT_DIR,
     PATCH_FILENAME,
+    PatchAnchor,
+    PatchApplicability,
+    PatchComment,
     build_patch,
+    check_applies,
     is_workflow_path,
+    patch_instruction,
+    patch_status_line,
     render_patch_comment,
     render_unlanded_patch_comment,
     revert_workflow_changes,
@@ -77,15 +83,22 @@ def _repo_root() -> Optional[str]:
 
 
 def _run_git(
-    args: list[str], timeout: int = DEFAULT_TIMEOUT, cwd: Optional[str] = None
+    args: list[str],
+    timeout: int = DEFAULT_TIMEOUT,
+    cwd: Optional[str] = None,
+    env: Optional[dict[str, str]] = None,
 ) -> str:
-    """Run a git command via subprocess with a timeout. Returns stdout."""
+    """Run a git command via subprocess with a timeout. Returns stdout.
+
+    ``env`` entries are added to the inherited environment (``PATH`` included).
+    """
     result = subprocess.run(
         ["git"] + args,
         capture_output=True,
         text=True,
         timeout=timeout,
         cwd=cwd if cwd is not None else _repo_root(),
+        env={**os.environ, **env} if env else None,
     )
     if result.returncode != 0:
         raise RuntimeError(
@@ -896,6 +909,7 @@ def _open_pr(
     interrupted: bool = False,
     patch_path: str = "",
     unlanded_note: str = "",
+    patch_note: str = "",
     issue_repo: str = "",
     transport: Optional[GitHubTransport] = None,
 ) -> str:
@@ -917,6 +931,8 @@ def _open_pr(
         ]
     if unlanded_note:
         body_lines += ["", unlanded_note]
+    if patch_note:
+        body_lines += ["", patch_note]
     if issue_number:
         body_lines.append("")
         body_lines.append(_closing_ref(issue_number, repo, issue_repo))
@@ -994,6 +1010,47 @@ class _PatchDelivery:
     # ``True`` when the comment carries the diff text itself (not just a link
     # to the run artifact, which does not outlive the runner).
     inline: bool = False
+    # One line naming the anchor and applicability, and the apply instruction.
+    status: str = ""
+    instruction: str = ""
+    anchor: Optional[PatchAnchor] = None
+    applicability: Optional[PatchApplicability] = None
+
+
+@dataclass(frozen=True)
+class _RenderedPatch:
+    diff: str
+    comment: PatchComment
+    status: str
+    instruction: str
+    anchor: PatchAnchor
+    applicability: PatchApplicability
+
+
+def _resolve_patch_anchor(session_base: str, patch_base: str) -> PatchAnchor:
+    """The commit the workflow patch diffs from, most faithful first.
+
+    The session base (``head_before``) is the file as the agent found it. When
+    it is empty or does not resolve, the merge-base of the branch and the base
+    is used. ``patch_base`` is the last resort: it is unverified, because
+    upstream changes made since the branch point then show up reversed.
+    """
+    if session_base.strip():
+        try:
+            sha = _run_git(
+                ["rev-parse", "--verify", "--quiet", f"{session_base.strip()}^{{commit}}"]
+            ).strip()
+        except RuntimeError:
+            sha = ""
+        if sha:
+            return PatchAnchor(ref=sha, kind="session")
+    try:
+        sha = _run_git(["merge-base", "HEAD", patch_base]).strip()
+    except RuntimeError:
+        sha = ""
+    if sha:
+        return PatchAnchor(ref=sha, kind="merge-base")
+    return PatchAnchor(ref=patch_base, kind="origin")
 
 
 def _post_patch_comment(
@@ -1040,21 +1097,44 @@ def _post_patch_comment(
     return out.strip().strip('"')
 
 
-def _render_patch(workflow_paths: Sequence[str], patch_base: str, base_name: str):
-    """Build the diff and render its comment body."""
+def _render_patch(
+    workflow_paths: Sequence[str],
+    patch_base: str,
+    base_name: str,
+    session_base: str = "",
+) -> Optional[_RenderedPatch]:
+    """Build the diff against the anchor, check it against the base, render it."""
+    anchor = _resolve_patch_anchor(session_base, patch_base)
     diff = build_patch(
-        base_ref=patch_base, workflow_paths=workflow_paths, run_git=_run_git
+        base_ref=anchor.ref, workflow_paths=workflow_paths, run_git=_run_git
     )
     if not diff.strip():
         # Delivery alias: identical content on both sides, nothing to apply.
         return None
-    # A non-empty diff against the base means the base does not carry the
+    # A non-empty diff against the anchor means the anchor does not carry the
     # change yet. (Probing the working tree instead would always answer
     # "already applied": the change is still there until it is reverted.)
-    return diff, render_patch_comment(
+    applicability = check_applies(base_ref=patch_base, diff=diff, run_git=_run_git)
+    comment = render_patch_comment(
         diff=diff,
         workflow_paths=workflow_paths,
         base_name=base_name,
+        anchor=anchor,
+        applicability=applicability,
+    )
+    status = patch_status_line(
+        base_name=base_name, anchor=anchor, applicability=applicability
+    )
+    instruction, _ = patch_instruction(
+        base_name=base_name, anchor=anchor, applicability=applicability
+    )
+    return _RenderedPatch(
+        diff=diff,
+        comment=comment,
+        status=status,
+        instruction=instruction,
+        anchor=anchor,
+        applicability=applicability,
     )
 
 
@@ -1064,6 +1144,7 @@ def _deliver_workflow_patch(
     base_name: str,
     workflow_paths: Sequence[str],
     transport: Optional[GitHubTransport] = None,
+    session_base: str = "",
 ) -> _PatchDelivery:
     """Build, comment and stage the workflow patch.
 
@@ -1071,19 +1152,22 @@ def _deliver_workflow_patch(
     workflow files are discarded (issue #1080 — silent loss is the one outcome
     that is not allowed).
     """
-    rendered = _render_patch(workflow_paths, patch_base, base_name)
+    rendered = _render_patch(workflow_paths, patch_base, base_name, session_base)
     if rendered is None:
         return _PatchDelivery()
-    diff, comment = rendered
     comment_url = _post_patch_comment(
-        comment.body, pr_url="", transport=transport
+        rendered.comment.body, pr_url="", transport=transport
     )
-    artifact = stage_patch_artifact(diff)
+    artifact = stage_patch_artifact(rendered.diff)
     return _PatchDelivery(
         comment_url=comment_url,
         artifact=artifact,
-        diff=diff,
-        inline=bool(comment_url) and not comment.oversized,
+        diff=rendered.diff,
+        inline=bool(comment_url) and not rendered.comment.oversized,
+        status=rendered.status,
+        instruction=rendered.instruction,
+        anchor=rendered.anchor,
+        applicability=rendered.applicability,
     )
 
 
@@ -1120,6 +1204,8 @@ def _post_unlanded_patch(
     workflow_paths: Sequence[str],
     base_name: str,
     *,
+    anchor: Optional[PatchAnchor] = None,
+    applicability: Optional[PatchApplicability] = None,
     transport: Optional[GitHubTransport] = None,
 ) -> str:
     """Post the patch text on the issue when it could not be committed.
@@ -1128,7 +1214,11 @@ def _post_unlanded_patch(
     nowhere must fail the run, not report ok.
     """
     body = render_unlanded_patch_comment(
-        diff=diff, workflow_paths=workflow_paths, base_name=base_name
+        diff=diff,
+        workflow_paths=workflow_paths,
+        base_name=base_name,
+        anchor=anchor,
+        applicability=applicability,
     )
     url = _post_patch_comment(body, pr_url="", transport=transport)
     if not url:
@@ -1139,16 +1229,26 @@ def _post_unlanded_patch(
     return url
 
 
-def _unlanded_note(workflow_paths: Sequence[str], comment_url: str) -> str:
+def _unlanded_note(workflow_paths: Sequence[str], comment_url: str, instruction: str) -> str:
     """PR-body note for a workflow change that is only in ``comment_url``."""
     listed = ", ".join(f"`{path}`" for path in workflow_paths)
     return (
         "**Workflow change NOT committed — a human must apply it.** The patch "
         "could not be committed to this branch, so "
         f"{listed} is missing here. The patch text is in {comment_url}: save it "
-        f"as `{PATCH_FILENAME}` and run `{APPLY_COMMAND}` on a clean checkout, "
-        "then commit with a token that has the `workflow` scope."
+        f"as `{PATCH_FILENAME}`. {instruction} Then commit with a token that has "
+        "the `workflow` scope."
     )
+
+
+def _patch_note(delivery: "_PatchDelivery") -> str:
+    """PR-body note stating the anchor, applicability and apply instruction.
+
+    Its first line is the status line, so a reader sees the anchor first.
+    """
+    if not delivery.status:
+        return ""
+    return f"{delivery.status}\n\n{delivery.instruction}"
 
 
 def _ensure_pr_impl(
@@ -1158,6 +1258,7 @@ def _ensure_pr_impl(
     issue_number: Optional[int] = None,
     repo: str = "",
     issue_repo: str = "",
+    session_base: str = "",
 ) -> EnsurePrResult:
     """The real ``ensure_pr`` body (wrapped by the public entry point)."""
     # One transport for the whole flow so the PR lookup, the PR creation and
@@ -1231,6 +1332,7 @@ def _ensure_pr_impl(
             base_name=base,
             workflow_paths=split.workflow_paths,
             transport=transport,
+            session_base=session_base,
         )
         if not delivery.comment_url and not delivery.artifact:
             raise RuntimeError(
@@ -1282,7 +1384,12 @@ def _ensure_pr_impl(
             delivery.comment_url
             if delivery.inline
             else _post_unlanded_patch(
-                delivery.diff, split.workflow_paths, base, transport=transport
+                delivery.diff,
+                split.workflow_paths,
+                base,
+                anchor=delivery.anchor,
+                applicability=delivery.applicability,
+                transport=transport,
             )
         )
 
@@ -1353,10 +1460,11 @@ def _ensure_pr_impl(
             interrupted=interrupted,
             patch_path=patch_commit_path,
             unlanded_note=(
-                _unlanded_note(split.workflow_paths, unlanded_url)
+                _unlanded_note(split.workflow_paths, unlanded_url, delivery.instruction)
                 if unlanded_url
                 else ""
             ),
+            patch_note=_patch_note(delivery) if not unlanded_url else "",
             issue_repo=issue_repo,
             transport=transport,
         )
@@ -1394,16 +1502,16 @@ def _ensure_pr_impl(
             pr_url
         ):
             try:
-                rendered = _render_patch(split.workflow_paths, patch_base, base)
+                rendered = _render_patch(
+                    split.workflow_paths, patch_base, base, session_base
+                )
                 comment_url = _post_patch_comment(
-                    rendered[1].body if rendered else "",
+                    rendered.comment.body if rendered else "",
                     pr_url=pr_url,
                     transport=transport,
                 )
                 if comment_url:
-                    delivery = _PatchDelivery(
-                        comment_url=comment_url, artifact=delivery.artifact
-                    )
+                    delivery = replace(delivery, comment_url=comment_url)
             except (RuntimeError, TimeoutExpired) as exc:
                 logger.warning(f"ensure_pr: PR patch re-post failed: {exc}")
         revert_workflow_changes(
@@ -1431,6 +1539,8 @@ def _ensure_pr_impl(
         message = "nothing to publish: no plain delta and no PR opened"
         if gap and gap != _NOT_AHEAD:
             message += f" ({gap})"
+    if split.workflow_paths and delivery.status:
+        message += " — " + delivery.status
     if unlanded_url:
         message += (
             " — WARNING: the workflow change was NOT committed; a human must apply "
@@ -1464,6 +1574,7 @@ def ensure_pr(
     issue_number: Optional[int] = None,
     repo: str = "",
     issue_repo: str = "",
+    session_base: str = "",
 ) -> EnsurePrResult:
     """Commit/push/open a PR for the current branch — idempotent.
 
@@ -1489,6 +1600,9 @@ def ensure_pr(
         repo: ``owner/name`` the PR is opened in. Falls back to the git remote.
         issue_repo: ``owner/name`` the issue lives in; ``Closes owner/repo#N``
             is written when it differs from ``repo``.
+        session_base: The commit the agent's step started from (``head_before``).
+            The workflow patch is diffed from it, so upstream changes made since
+            then are not reversed in the patch. Empty falls back to the merge-base.
 
     Returns:
         EnsurePrResult describing what happened.
@@ -1501,6 +1615,7 @@ def ensure_pr(
             issue_number=issue_number,
             repo=repo,
             issue_repo=issue_repo,
+            session_base=session_base,
         )
     except Exception as e:
         detail = format_failure_detail(e)
