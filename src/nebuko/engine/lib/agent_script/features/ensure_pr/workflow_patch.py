@@ -71,9 +71,10 @@ class PatchAnchor:
 @dataclass(frozen=True)
 class PatchApplicability:
     """Whether the patch applies to the base: ``clean``, only with ``--3way``
-    (``three_way``), or not at all (``conflict``)."""
+    (``three_way``), not at all (``conflict``), or not checked at all
+    (``unchecked``, when the base tree could not be read)."""
 
-    status: Literal["clean", "three_way", "conflict"]
+    status: Literal["clean", "three_way", "conflict", "unchecked"]
     detail: str = ""
 
     @property
@@ -107,7 +108,7 @@ def check_applies(
             run_git(["read-tree", base_ref], env=env)
         except RuntimeError as exc:
             # The check is advisory: a broken base must not withhold the patch.
-            return PatchApplicability("conflict", f"could not read the base tree: {exc}")
+            return PatchApplicability("unchecked", f"could not read the base tree: {exc}")
         try:
             run_git(["apply", "--cached", "--check", patch_file], env=env)
             return PatchApplicability("clean")
@@ -161,6 +162,11 @@ def patch_status_line(
             f"Does NOT apply to `{base_name}`: it has to be rebased or merged "
             "by hand first."
         )
+    elif status == "unchecked":
+        tail = (
+            f"Applicability to `{base_name}` was NOT checked: the base tree could "
+            "not be read."
+        )
     else:
         tail = f"Applies cleanly to `{base_name}`."
     return f"{head} {tail}"
@@ -195,6 +201,13 @@ def patch_instruction(
             f"The patch does **not** apply to `{base_name}`. Rebase or merge the "
             "branch onto the base by hand first, then regenerate the patch. No "
             "apply command is given.",
+            "",
+        )
+    if status == "unchecked":
+        return (
+            f"The patch could not be checked against `{base_name}`. Review every "
+            "hunk against the base before applying it by hand. No apply command "
+            "is given.",
             "",
         )
     return (

@@ -1229,7 +1229,9 @@ def _post_unlanded_patch(
     return url
 
 
-def _unlanded_note(workflow_paths: Sequence[str], comment_url: str, instruction: str) -> str:
+def _unlanded_note(
+    workflow_paths: Sequence[str], comment_url: str, instruction: str
+) -> str:
     """PR-body note for a workflow change that is only in ``comment_url``."""
     listed = ", ".join(f"`{path}`" for path in workflow_paths)
     return (

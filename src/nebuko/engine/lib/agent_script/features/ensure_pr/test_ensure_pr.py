@@ -1920,7 +1920,8 @@ class TestPatchAnchor(unittest.TestCase):
             rendered = mod._render_patch([_WORKFLOW], "origin/main", "main", "sha1")
         self.assertIsNotNone(rendered)
         self.assertTrue(rendered.diff.startswith("diff --git"))
-        self.assertIn("does **not** apply to `main`", rendered.comment.body)
+        self.assertIn("was NOT checked", rendered.comment.body)
+        self.assertNotIn("does **not** apply", rendered.comment.body)
         self.assertNotIn("```bash", rendered.comment.body)
 
 

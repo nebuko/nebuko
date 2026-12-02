@@ -401,15 +401,15 @@ class TestCheckApplies(unittest.TestCase):
         self.assertEqual(result.status, "conflict")
         self.assertFalse(result.ok)
 
-    def test_failed_read_tree_reports_a_conflict_instead_of_raising(self):
+    def test_failed_read_tree_reports_unchecked_instead_of_raising(self):
         def run_git(args, **kwargs):
             if args[0] == "read-tree":
                 raise RuntimeError("git read-tree failed (128): bad object main")
             raise AssertionError(f"apply must not run after read-tree fails: {args}")
 
         result = check_applies(base_ref="main", diff="diff --git a/x b/x\n", run_git=run_git)
-        self.assertEqual(result.status, "conflict")
-        self.assertFalse(result.ok)
+        self.assertEqual(result.status, "unchecked")
+        self.assertTrue(result.ok)
         self.assertIn("could not read the base tree", result.detail)
 
 
