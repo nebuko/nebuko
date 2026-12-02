@@ -870,7 +870,6 @@ class Engine:
     ) -> RunOutcome:
         """Run a script step and post its start + completion comments (#885)."""
         from nebuko.engine.lib.config import ScriptStepReport
-        from nebuko.engine.lib.workflow_state.features.comment.to_git_comment import wrap_script_comment
 
         self.notify_script_started(self._script_start_notice(step, trigger))
         checkout, failure = self._evidence_checkout(
@@ -886,21 +885,23 @@ class Engine:
 
         state = self._advance_script_state(step, resolved, result)
         name = step.step_name or state.step
-        body = wrap_script_comment(
-            name,
-            state,
-            ScriptStepReport(
-                step=name,
-                ok=result.ok,
-                exit_code=_script_exit_code(result),
-                duration_seconds=result.duration_seconds,
-                output=result.output,
-                branch=result.branch,
-                head_sha=result.head_sha,
-                tested=result.tested,
-            ).render(),
+        report = ScriptStepReport(
+            step=name,
+            ok=result.ok,
+            exit_code=_script_exit_code(result),
+            duration_seconds=result.duration_seconds,
+            output=result.output,
+            branch=result.branch,
+            head_sha=result.head_sha,
+            tested=result.tested,
         )
-        state = self._post_script_output(state, body, result)
+        state = self._post_script_output(
+            state,
+            lambda limit, note: report.render(output_limit=limit, evidence_note=note),
+            len(result.output),
+            result,
+        )
+        body = self._publish_state.get("body")
         return RunOutcome(
             exit_code=ExitCode.ADVANCE,
             turn_outcome=TurnOutcome(
@@ -954,24 +955,89 @@ class Engine:
         )
 
     def _post_script_output(
-        self, state: WorkflowState, body: str, result: StepResult | None = None
+        self,
+        state: WorkflowState,
+        report_for: Callable[[int, str | None], str],
+        total_chars: int,
+        result: StepResult | None = None,
     ) -> WorkflowState:
         """Post the script output comment and save its backfilled state.
 
-        The comment id is unknown when the state is embedded, so it is
-        backfilled into the persisted locator afterwards — the same seam agent
-        answers use (ADR-0013), which is what makes ``inputs: [...]`` resolve
-        this comment. The commit the command ran on is recorded alongside it
-        (issue #1327), so a later reader can tell which SHA the evidence came
-        from.
+        The output is posted in full and fitted only when GitHub rejects it as
+        too long (``ScriptCommentPoster``). The comment id is unknown when the
+        state is embedded, so it is backfilled into the persisted locator
+        afterwards — the same seam agent answers use (ADR-0013), which is what
+        makes ``inputs: [...]`` resolve this comment. The commit the command ran
+        on is recorded alongside it (issue #1327), so a later reader can tell
+        which SHA the evidence came from.
         """
-        self._publish_state["body"] = body
-        self._publish_state["comment_id"] = self.adapter.post(body).comment_id
+        from nebuko.adapters.github import PublishError
+        from nebuko.engine.lib.workflow_state.features.comment.post_script_comment import (
+            ScriptCommentPoster,
+            StatePublishError,
+        )
+
+        def post(body: str) -> Any:
+            # Every attempt is the body the publish phase stages if delivery fails.
+            self._publish_state["body"] = body
+            return self.adapter.post(body)
+
+        try:
+            outcome = ScriptCommentPoster(post).post(
+                state.step, state, report_for, total_chars
+            )
+        except StatePublishError:
+            raise
+        except PublishError as exc:
+            comment_id = self._post_script_fallback(state, result, exc).comment_id
+        else:
+            comment_id = outcome.comment_id
+            if outcome.evidence_truncated:
+                log.warning(
+                    "[phase:action] %s: output truncated to %d of %d characters to post",
+                    state.step,
+                    outcome.kept_chars,
+                    outcome.total_chars,
+                )
+        self._publish_state["comment_id"] = comment_id
         new_state = self._backfill_step_output(state)
         if result is not None:
             new_state = self._record_evidence_commit(new_state, result)
         self.adapter.save_state(new_state)
         return new_state
+
+    def _post_script_fallback(
+        self, state: WorkflowState, result: StepResult | None, exc: Exception
+    ) -> Any:
+        """Post a short notice in place of a script report that could not be posted.
+
+        The state block still rides in the notice: a restart loads the latest
+        valid state comment, so a comment without it would resume from an older
+        state. A failed notice raises a ``PublishError`` naming the step.
+        """
+        from nebuko.adapters.github import PublishError
+        from nebuko.engine.lib.workflow_state.features.comment.to_git_comment import wrap_script_comment
+
+        name = state.step or "script"
+        outcome = "failed" if result is not None and not result.ok else "succeeded"
+        error_kind = getattr(exc, "error_kind", None)
+        kind = getattr(error_kind, "value", None) or "unknown error"
+        detail = str(exc)[:500]
+        notice = (
+            f"**{name} command {outcome}.** Its report could not be posted "
+            f"({kind}): {detail}\n\n"
+            "The step result is kept in the workflow state above."
+        )
+        body = wrap_script_comment(name, state, notice)
+        self._publish_state["body"] = body
+        try:
+            return self.adapter.post(body)
+        except PublishError as second:
+            raise PublishError(
+                f"step {name}: its report could not be posted, and the short "
+                f"notice could not be posted either ({second.detail})",
+                second.error_kind,
+            ) from exc
 
     def _record_evidence_commit(
         self, state: WorkflowState, result: StepResult
@@ -3853,6 +3919,8 @@ class Engine:
             issue_number=issue_number,
             repo=resolve_repo(self.env, trigger),
             issue_repo=issue_repo,
+            # The step's start commit: the workflow patch diffs from it (#1504).
+            session_base=str(self._scaffold_state.get("head_before") or ""),
         ).finalize()
         if result.ok:
             log.info("[phase:state] pr finalize: %s", result.detail)
@@ -3878,12 +3946,16 @@ class Engine:
         ):
             return state
         context = dict(state.current_context)
+        # The note is the scaffold's detail untouched (short SHAs, behind count);
+        # the state keeps the full 40-character SHAs.
+        context["dev_branch_note"] = result.detail
+        context["dev_branch_base_sha"] = result.base_sha or ""
+        context["dev_branch_head_sha"] = result.head_sha or ""
         if getattr(result, "already_up_to_date", False):
             # Issue #1194: the branch already contains the base, so the
             # already-committed work is present — the prompt must say so
             # instead of letting the agent re-apply it.
             context["dev_branch_up_to_date"] = True
-            context["dev_branch_note"] = result.detail
         updated = state.model_copy(update={"current_context": context})
         return self._record_git_action(
             updated,
@@ -5643,6 +5715,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         from nebuko.engine.init.cli import main as init_main
 
         return init_main(raw_args[1:])
+
+    from nebuko.engine.lib.cross_repo.installer import install_from_environment
+
+    install_from_environment()
 
     if raw_args and raw_args[0] == "run":
         from nebuko.engine.run_cli import main as run_cli_main

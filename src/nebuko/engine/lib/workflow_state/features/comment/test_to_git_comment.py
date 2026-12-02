@@ -184,6 +184,7 @@ class TestWrapScriptComment(unittest.TestCase):
 
         self.assertEqual(wrapped.splitlines()[0], LIVE_HEADER_LINE)
 
+    @patch.dict(os.environ, {"WORKFLOW_NO_CONTINUE": ""})
     def test_carries_marker_continue_token_state_and_body(self):
         state = WorkflowState(workflow="default", step="run_tests", agent="script")
         body = "*run_tests command succeeded*"

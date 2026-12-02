@@ -53,7 +53,7 @@ class TestScriptStepReport:
             output="a" * (MAX_OUTPUT_CHARS + 5_000),
         )
         body = report.render()
-        assert "characters truncated" in body
+        assert "characters omitted" in body
         assert len(body) < MAX_OUTPUT_CHARS + 1_000
 
     def test_the_report_never_carries_a_command_line(self):
@@ -114,3 +114,23 @@ class TestScriptStepReport:
         report = ScriptStepReport(step="run_tests", ok=True, head_sha="0123456789abcdef")
 
         assert report.render().count(" · ") == 1
+
+    def test_output_limit_caps_the_output_with_head_and_tail(self):
+        report = ScriptStepReport(
+            step="git_diff",
+            ok=True,
+            exit_code=0,
+            output="HEAD" + "m" * 5_000 + "TAIL",
+        )
+        body = report.render(output_limit=100)
+        assert "HEAD" in body
+        assert "TAIL" in body
+        assert "characters omitted to fit the comment size limit" in body
+        assert "m" * 200 not in body
+
+    def test_zero_output_limit_keeps_only_the_marker(self):
+        report = ScriptStepReport(step="s", ok=True, output="a" * 1_000)
+        body = report.render(output_limit=0)
+        assert "1000 characters omitted" in body
+        assert "aaa" not in body
+

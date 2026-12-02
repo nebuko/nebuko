@@ -628,3 +628,30 @@ class TestWorkflowPathMarksCrashes:
             ("plan", True),
         ]
         assert default_inputs(path, "plan") == _wanted("context")
+
+
+class TestScriptEvidenceIdentity:
+    """A separate script-output comment names its own step (issue #1528)."""
+
+    def test_evidence_comment_is_attributed_to_its_step_not_the_previous_state(self):
+        from nebuko.engine.lib.workflow_state import WorkflowState
+        from nebuko.engine.lib.workflow_state.features.comment.to_git_comment import (
+            script_evidence_marker,
+            wrap_script_comment,
+        )
+
+        previous = wrap_script_comment(
+            "dev", WorkflowState(workflow="default", step="dev", agent="script"), "done"
+        )
+        evidence = f"{script_evidence_marker('git_diff')}\n**git_diff command succeeded**"
+        state = wrap_script_comment(
+            "git_diff", WorkflowState(workflow="default", step="git_diff", agent="script"), "report"
+        )
+        comments = [_comment(1, previous, BOT), _comment(2, evidence, BOT), _comment(3, state, BOT)]
+
+        entries = entries_from_raw_thread(None, comments, engine_login="nebuko-bot")
+
+        evidence_entries = [e for e in entries if "succeeded" in e.body]
+        assert evidence_entries, "the evidence comment is an entry"
+        assert all(e.step == "git_diff" for e in evidence_entries)
+

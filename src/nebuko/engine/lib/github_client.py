@@ -52,6 +52,18 @@ COMMENTS_PER_PAGE = 100
 
 _STATUS_RE = re.compile(r"HTTP[ /](\d{3})")
 _LINK_LAST_RE = re.compile(r'<[^>]*[?&]page=(\d+)[^>]*>\s*;\s*rel="last"')
+# GitHub's 422 for an oversized body reads "Body is too long (maximum is N
+# characters)". N is read from the response, never assumed: the documented
+# 65,536 is not confirmed against the thread (issue #1528).
+_BODY_LIMIT_RE = re.compile(r"maximum is\s+([\d,]+)\s+characters", re.IGNORECASE)
+
+
+def reported_body_limit(detail: str) -> Optional[int]:
+    """The maximum body length GitHub reported in a too-long rejection, or None."""
+    match = _BODY_LIMIT_RE.search(detail or "")
+    if match is None:
+        return None
+    return int(match.group(1).replace(",", ""))
 
 
 class ApiErrorKind(Enum):
@@ -63,6 +75,7 @@ class ApiErrorKind(Enum):
     NOT_FOUND = "not_found"
     TRANSIENT = "transient"
     DECODE = "decode"
+    BODY_TOO_LONG = "body_too_long"
     UNKNOWN = "unknown"
 
 
@@ -333,9 +346,20 @@ class GitHubTransport:
             if mutative:
                 self._last_write_at = self._monotonic()
             self.calls += 1
-            completed = self._exec(
-                args, env=env, input_data=input_data, cwd=cwd, timeout=timeout
-            )
+            try:
+                completed = self._exec(
+                    args, env=env, input_data=input_data, cwd=cwd, timeout=timeout
+                )
+            except OSError as exc:
+                # E2BIG (argv over the kernel limit) or a missing ``gh``: the
+                # same arguments fail every time, so this is never retried.
+                return ApiCallResult(
+                    ok=False,
+                    status=None,
+                    payload="",
+                    error_kind=ApiErrorKind.UNKNOWN,
+                    detail=f"could not run gh: {exc}",
+                )
             result, headers = self._interpret(completed)
             self._observe(headers)
             kind = self._classify(result, headers)
@@ -388,6 +412,10 @@ class GitHubTransport:
         headers = headers or {}
         text = f"{result.detail} {result.payload}".lower()
         status = result.status
+        if (status == 422 or "http 422" in text) and (
+            "too long" in text or "maximum is" in text
+        ):
+            return ApiErrorKind.BODY_TOO_LONG
         if status == 404 or "http 404" in text or "not found" in text:
             return ApiErrorKind.NOT_FOUND
         if status == 401 or "bad credentials" in text or "http 401" in text:
@@ -990,6 +1018,27 @@ def get_comment_node_id(
     return node_id if node_id else None
 
 
+def post_comment_json(
+    transport: GitHubTransport,
+    repo: str,
+    issue_number: int,
+    body: str,
+    *,
+    jq: Optional[str] = None,
+) -> ApiCallResult:
+    """Create an issue comment, sending the body as JSON on stdin.
+
+    A body in argv is capped per argument by the kernel (E2BIG at 128 KiB on
+    Linux), so no comment body may ever be passed as ``-f body=``.
+    """
+    args = ["api", f"/repos/{repo}/issues/{issue_number}/comments", "--input", "-"]
+    if jq is not None:
+        args += ["--jq", jq]
+    return transport.call(
+        args, mutative=True, input_data=json.dumps({"body": body})
+    )
+
+
 def post_comment(
     repo: str,
     issue_number: int,
@@ -1024,10 +1073,7 @@ def post_comment(
         return PostCommentResult(ok=True, detail="dry-run")
 
     transport = transport or _default_transport(token)
-    result = transport.call(
-        ["api", f"/repos/{repo}/issues/{issue_number}/comments", "-f", f"body={body}"],
-        mutative=True,
-    )
+    result = post_comment_json(transport, repo, issue_number, body)
 
     if not result.ok:
         print(f"Error posting comment: {result.detail}", file=sys.stderr)

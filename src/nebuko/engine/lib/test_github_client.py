@@ -1,6 +1,7 @@
 """Tests for github_client.py."""
 
 import json
+import os
 from unittest.mock import patch, MagicMock
 
 import pytest
@@ -70,9 +71,8 @@ class TestPostCommentMarker:
 
         post_comment("owner/repo", 42, "Hello")
 
-        args = mock_run.call_args[0][0]
-        body_arg = next(a for a in args if a.startswith("body="))
-        assert body_arg.split("=", 1)[1].split("\n")[0] == BOT_MARKER
+        body = json.loads(mock_run.call_args.kwargs["input"])["body"]
+        assert body.split("\n")[0] == BOT_MARKER
 
     @patch("nebuko.engine.lib.github_client.subprocess.run")
     def test_does_not_duplicate_existing_marker(self, mock_run):
@@ -80,9 +80,8 @@ class TestPostCommentMarker:
 
         post_comment("owner/repo", 42, f"{BOT_MARKER}\nHello")
 
-        args = mock_run.call_args[0][0]
-        body_arg = next(a for a in args if a.startswith("body="))
-        assert body_arg.split("=", 1)[1].count(BOT_MARKER) == 1
+        body = json.loads(mock_run.call_args.kwargs["input"])["body"]
+        assert body.count(BOT_MARKER) == 1
 
 
 class TestGetIssueComments:
@@ -261,6 +260,61 @@ class TestPostComment:
     def test_dry_run(self):
         result = post_comment("owner/repo", 42, "Hello", dry_run=True)
         assert result.ok is True
+
+    @patch("nebuko.engine.lib.github_client.subprocess.run")
+    def test_large_body_is_sent_on_stdin_not_argv(self, mock_run):
+        """A 200 KB body in argv fails with E2BIG; it must travel on stdin."""
+        mock_run.return_value = MagicMock(returncode=0, stdout=json.dumps({"id": 7}))
+        big = "x" * 200_000
+
+        result = post_comment("owner/repo", 42, big)
+
+        assert result.ok is True
+        args = mock_run.call_args.args[0]
+        assert not [a for a in args if a.startswith("body=") or big[:100] in a]
+        assert json.loads(mock_run.call_args.kwargs["input"])["body"].endswith(big)
+
+    @pytest.mark.skipif(os.name != "posix", reason="fake gh is a POSIX shell script")
+    def test_real_subprocess_posts_200kb_body_via_stdin(self, tmp_path, monkeypatch):
+        """Exercise the real exec path: a gh-like executable records argv and stdin."""
+        argv_log = tmp_path / "argv.txt"
+        stdin_log = tmp_path / "stdin.json"
+        fake_gh = tmp_path / "gh"
+        fake_gh.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s\\n" "$@" > "{argv_log}"\n'
+            f'cat > "{stdin_log}"\n'
+            "printf '%s' '{\"id\": 9, \"html_url\": \"https://example.test/c/9\"}'\n"
+        )
+        fake_gh.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+        big = "y" * 200_000
+
+        result = post_comment("owner/repo", 42, big, transport=_transport())
+
+        assert result.ok is True, result.detail
+        recorded_argv = argv_log.read_text().splitlines()
+        assert not [a for a in recorded_argv if a.startswith("body=")]
+        assert "--input" in recorded_argv
+        posted = json.loads(stdin_log.read_text())["body"]
+        assert len(posted) >= 200_000
+
+    def test_oserror_from_exec_is_a_failed_result_and_not_retried(self):
+        """E2BIG fails the same way on every attempt, so no retry and no backoff."""
+        sleep = MagicMock()
+        transport = _transport(max_attempts=3, sleep=sleep)
+        with patch.object(
+            GitHubTransport,
+            "_exec",
+            side_effect=OSError(7, "Argument list too long", "gh"),
+        ) as exec_mock:
+            result = post_comment("owner/repo", 42, "Hello", transport=transport)
+
+        assert result.ok is False
+        assert "Argument list too long" in result.detail
+        assert exec_mock.call_count == 1
+        sleep.assert_not_called()
+        assert transport.retries == 0
 
     @patch("nebuko.engine.lib.github_client.subprocess.run")
     def test_posts_comment(self, mock_run):
@@ -540,3 +594,33 @@ class TestGitHubTransport:
         kwargs = mock_run.call_args.kwargs
         assert kwargs["cwd"] == "/real/checkout"
         assert kwargs["timeout"] == 30
+
+
+class TestBodyTooLongClassification:
+    """GitHub's 422 for an oversized body is its own kind and is never retried (issue #1528)."""
+
+    @staticmethod
+    def _classify(status, detail):
+        from nebuko.engine.lib.github_client import ApiCallResult
+
+        result = ApiCallResult(
+            ok=False, status=status, payload="", error_kind=None, detail=detail
+        )
+        return GitHubTransport()._classify(result)
+
+    def test_422_too_long_is_body_too_long(self):
+        kind = self._classify(422, "HTTP 422: Body is too long (maximum is 65536 characters)")
+        assert kind is ApiErrorKind.BODY_TOO_LONG
+
+    def test_other_422_is_not_body_too_long(self):
+        kind = self._classify(422, "HTTP 422: Validation Failed")
+        assert kind is not ApiErrorKind.BODY_TOO_LONG
+
+    def test_500_is_still_transient(self):
+        assert self._classify(500, "HTTP 500: server error") is ApiErrorKind.TRANSIENT
+
+    def test_body_too_long_is_not_retried(self):
+        from nebuko.engine.lib.github_client import _RETRYABLE_KINDS
+
+        assert ApiErrorKind.BODY_TOO_LONG not in _RETRYABLE_KINDS
+

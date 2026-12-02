@@ -16,22 +16,27 @@ from pydantic import BaseModel, ConfigDict
 
 from ..brand import brand
 
-# GitHub caps a comment at 65,536 characters; the state block and framing add a
-# little on top, so the raw output is capped well below the limit. Head+tail is
-# kept (with a marker) because a failure's cause is often at either end.
+# The output cap for the first post. It is not a GitHub limit: the output is
+# posted in full and shrinks only when GitHub rejects the body as too long
+# (``ScriptCommentPoster``). Head+tail is kept (with a marker) because a
+# failure's cause is often at either end.
 MAX_OUTPUT_CHARS = 30_000
 
 _EMPTY_OUTPUT = "_(no output)_"
 
 
 def _truncate_output(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
-    """Cap ``text`` at ``limit`` chars, keeping the head and tail."""
+    """Cap ``text`` at exactly ``limit`` chars (head and tail), or keep it whole."""
     if len(text) <= limit:
         return text
-    half = limit // 2
-    removed = len(text) - 2 * half
-    marker = f"\n… [{removed} characters truncated] …\n"
-    return text[:half] + marker + text[-half:]
+    limit = max(limit, 0)
+    head = (limit + 1) // 2
+    tail = limit - head
+    removed = len(text) - limit
+    # Generic wording: the comment does not promise where the rest is kept.
+    marker = f"\n… [{removed} characters omitted to fit the comment size limit] …\n"
+    tail_text = text[len(text) - tail :] if tail else ""
+    return text[:head] + marker + tail_text
 
 
 def _code_fence(text: str) -> str:
@@ -68,23 +73,30 @@ class ScriptStepReport(BaseModel):
     # value object).
     model_config = ConfigDict(frozen=True)
 
-    def render(self) -> str:
+    def render(
+        self, *, output_limit: int = MAX_OUTPUT_CHARS, evidence_note: str | None = None
+    ) -> str:
         """Canonical Markdown body posted as the step's output comment.
 
         The banner carries the step name, exit code, and duration — never the
         command line. The command output is wrapped in a collision-proof fenced
         code block inside a collapsed ``<details>`` section, so trigger-like
         strings in the output stay inert and the thread stays scannable.
+        ``output_limit`` caps the output (head and tail kept). ``evidence_note``
+        is the first line of the body when the output was cut, so a reader of
+        the comment (the review step included) sees that the evidence is partial.
         """
+        note = [evidence_note, ""] if evidence_note else []
         return "\n".join(
-            [
+            note
+            + [
                 self._banner(),
                 "",
                 self._commit_line(),
                 "<details>",
                 "<summary>command output</summary>",
                 "",
-                self._output_block(),
+                self._output_block(output_limit),
                 "",
                 "</details>",
             ]
@@ -116,7 +128,7 @@ class ScriptStepReport(BaseModel):
             f"({', '.join(parts)})"
         )
 
-    def _output_block(self) -> str:
+    def _output_block(self, limit: int = MAX_OUTPUT_CHARS) -> str:
         text = self.output if self.output.strip() else _EMPTY_OUTPUT
         fence = _code_fence(text)
-        return f"{fence}\n{_truncate_output(text)}\n{fence}"
+        return f"{fence}\n{_truncate_output(text, limit)}\n{fence}"
