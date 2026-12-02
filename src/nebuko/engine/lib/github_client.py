@@ -52,6 +52,18 @@ COMMENTS_PER_PAGE = 100
 
 _STATUS_RE = re.compile(r"HTTP[ /](\d{3})")
 _LINK_LAST_RE = re.compile(r'<[^>]*[?&]page=(\d+)[^>]*>\s*;\s*rel="last"')
+# GitHub's 422 for an oversized body reads "Body is too long (maximum is N
+# characters)". N is read from the response, never assumed: the documented
+# 65,536 is not confirmed against the thread (issue #1528).
+_BODY_LIMIT_RE = re.compile(r"maximum is\s+([\d,]+)\s+characters", re.IGNORECASE)
+
+
+def reported_body_limit(detail: str) -> Optional[int]:
+    """The maximum body length GitHub reported in a too-long rejection, or None."""
+    match = _BODY_LIMIT_RE.search(detail or "")
+    if match is None:
+        return None
+    return int(match.group(1).replace(",", ""))
 
 
 class ApiErrorKind(Enum):
@@ -63,6 +75,7 @@ class ApiErrorKind(Enum):
     NOT_FOUND = "not_found"
     TRANSIENT = "transient"
     DECODE = "decode"
+    BODY_TOO_LONG = "body_too_long"
     UNKNOWN = "unknown"
 
 
@@ -399,6 +412,10 @@ class GitHubTransport:
         headers = headers or {}
         text = f"{result.detail} {result.payload}".lower()
         status = result.status
+        if (status == 422 or "http 422" in text) and (
+            "too long" in text or "maximum is" in text
+        ):
+            return ApiErrorKind.BODY_TOO_LONG
         if status == 404 or "http 404" in text or "not found" in text:
             return ApiErrorKind.NOT_FOUND
         if status == 401 or "bad credentials" in text or "http 401" in text:

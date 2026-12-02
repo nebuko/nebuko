@@ -98,7 +98,8 @@ both are **explicitly rejected** here. A step's output is the whole
 state-stripped comment, and the only bounds are the pre-existing ones:
 
 - `MAX_COMMENT_LENGTH = 60000` on an answer body, and
-- GitHub's 65,536-character hard limit on a comment.
+- GitHub's comment-size limit. The 65,536 figure is not confirmed; a script
+  output is fitted to the maximum GitHub reports (issue #1528).
 
 Storing locators rather than bodies is what makes this safe: resolution returns
 text that already fits in a comment, because it *is* a comment. The known
