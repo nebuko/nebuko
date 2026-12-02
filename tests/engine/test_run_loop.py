@@ -5537,6 +5537,7 @@ class TestPrFinalizerWiring:
                 issue_number=None,
                 repo="",
                 issue_repo="",
+                session_base="",
             ):
                 seen["interrupted"] = interrupted
                 seen["issue_number"] = issue_number

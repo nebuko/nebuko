@@ -353,6 +353,7 @@ def test_dev_step_e2e_branch_push_and_finalize_retry(tmp_path, monkeypatch) -> N
         issue_number: int | None = None,
         repo: str = "",
         issue_repo: str = "",
+        session_base: str = "",
     ):
         from nebuko.engine.lib.agent_script.features.ensure_pr.ensure_pr import EnsurePrResult
 
