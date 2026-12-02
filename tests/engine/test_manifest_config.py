@@ -357,3 +357,8 @@ class TestBaseBranchValidation:
         manifest = NebukoManifest.model_validate({"base_branch": "  "})
 
         assert "NEBUKO_BASE_BRANCH" not in manifest.env_defaults()
+
+
+def test_nebuko_manifest_reads_access_list():
+    assert NebukoManifest.model_validate({"access": ["acme/app"]}).access == ["acme/app"]
+    assert NebukoManifest().access == []

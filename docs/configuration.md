@@ -17,6 +17,7 @@ engine.
 | `unsubscribe_on_start` | | `true` | On a thread's first run the engine mutes its own notifications on the issue (GraphQL `updateSubscription`, state `IGNORED`), so Nebuko's comments do not notify. Acts on the account the token posts as: with a PAT that is the author, with an App token only the bot. Set `false` to keep the default subscription. The author is still pinged at the end of the run. |
 | `default_workflow` | | `default` | Workflow used when none is named. |
 | `agent_config` | `AGENT_CONFIG_PATH` | | Agent config file. |
+| `access` | none (read by the token step) | `[]` | `owner/repo` names the run asks the token broker for credentials to (see [Cross-repository access](#cross-repository-access)). |
 | `circuit_breaker_threshold` | `CIRCUIT_BREAKER_THRESHOLD` | | Agent calls allowed per issue. |
 | `history_comment_count` | `HISTORY_COMMENT_COUNT` | | Comments read as history. |
 | `pin_comment` | `PIN_COMMENT` | `false` | Pin the bot's comment. |
@@ -150,3 +151,12 @@ The `gh` and git-credential shims run the engine's venv Python
 Limits: the broker only grants repositories with the same owner as the
 project, and never more than the triggering user can already do. Cloning extra
 repositories and cross-owner access are out of scope.
+
+The project's `access:` key lists the extra `owner/repo` repositories the run
+asks for, for example `access: [acme/docs]`. The token step reads it from
+`.nebuko/nebuko.yaml` at the run's commit and sends it to the broker as
+`extra_repos`. With no `access:`, no request body is sent. It is a request only:
+each listed repository must still opt in with `.nebuko/access.yaml`, and the
+run's ref must be the default branch. The token step reads the file with
+`yq`, or with `python3` and PyYAML; if neither is available it skips the list
+with a notice.

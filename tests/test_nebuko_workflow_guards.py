@@ -138,5 +138,8 @@ def test_caller_pat_fast_path_gates_oidc_broker():
     doc = yaml.safe_load(WORKFLOW.read_text())
     for job in ("run-task", "agent-metrics"):
         steps = {s.get("id"): s for s in doc["jobs"][job]["steps"] if s.get("id")}
-        assert steps["caller_pat"]["env"] == {"CALLER_PAT": "${{ secrets.GH_PAT }}"}
+        env = steps["caller_pat"]["env"]
+        assert env["CALLER_PAT"] == "${{ secrets.GH_PAT }}"
+        # run-task also reads the caller's credential map (secret only; agent-metrics has none).
+        assert set(env) <= ({"CALLER_PAT", "CALLER_CREDENTIALS"} if job == "run-task" else {"CALLER_PAT"})
         assert steps["gh_token"]["if"] == "steps.caller_pat.outputs.present != 'true'"

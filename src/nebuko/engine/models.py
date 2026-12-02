@@ -93,6 +93,10 @@ class NebukoManifest(BaseModel):
     history_comment_count: int | None = None
     pin_comment: bool | None = None
     base_branch: str | None = None
+    #: ``owner/repo`` repos the run asks the token broker for (``extra_repos``).
+    #: A request only: the broker still needs each repo's ``.nebuko/access.yaml``
+    #: opt-in and a default-branch ref.
+    access: list[str] = Field(default_factory=list)
     #: Shell command that runs the repo's tests (``run_tests``); absent = none.
     test_command: str | None = None
     #: Minutes allowed for ``run_tests``; the workflow's static timeout otherwise.
@@ -236,15 +240,17 @@ def _is_true(value: str | None) -> bool:
 class PersonalManifest(BaseModel):
     """The personal repo's ``.nebuko/nebuko.yaml`` (issue #1479).
 
-    Only ``agent_config`` is read. Every other key belongs to the project
-    manifest (workflows, gates, guards, tests) and is ignored, with a warning
-    naming it, so a copied project manifest cannot change the project's
-    behaviour from the personal repo.
+    Only ``agent_config`` and ``access`` are read (``access`` is the list of
+    extra repos the token broker reads from this file). Every other key belongs
+    to the project manifest (workflows, gates, guards, tests) and is ignored,
+    with a warning naming it, so a copied project manifest cannot change the
+    project's behaviour from the personal repo.
     """
 
     model_config = ConfigDict(extra="ignore")
 
     agent_config: str | None = None
+    access: list[str] = Field(default_factory=list)
 
     @classmethod
     def load(cls, path: Path) -> tuple["PersonalManifest", list[str]]:
@@ -259,8 +265,11 @@ class PersonalManifest(BaseModel):
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         if not isinstance(raw, dict):
             raise ValueError(f"{path} must contain a YAML mapping")
-        ignored = sorted(str(key) for key in raw if key != "agent_config")
-        return cls.model_validate({"agent_config": raw.get("agent_config")}), ignored
+        ignored = sorted(str(key) for key in raw if key not in ("agent_config", "access"))
+        return (
+            cls.model_validate({"agent_config": raw.get("agent_config"), "access": raw.get("access") or []}),
+            ignored,
+        )
 
 
 @dataclass(frozen=True)

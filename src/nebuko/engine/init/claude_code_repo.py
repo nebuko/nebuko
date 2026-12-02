@@ -73,6 +73,7 @@ jobs:
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{{{ secrets.{TOKEN_SECRET} }}}}
       GH_PAT: ${{{{ github.event.client_payload.gh_token }}}}
+      NEBUKO_CREDENTIALS: ${{{{ toJSON(github.event.client_payload.credentials) }}}}
     permissions:
       contents: write
       pull-requests: write
