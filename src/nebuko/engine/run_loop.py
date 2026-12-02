@@ -870,7 +870,6 @@ class Engine:
     ) -> RunOutcome:
         """Run a script step and post its start + completion comments (#885)."""
         from nebuko.engine.lib.config import ScriptStepReport
-        from nebuko.engine.lib.workflow_state.features.comment.to_git_comment import fit_script_comment
 
         self.notify_script_started(self._script_start_notice(step, trigger))
         checkout, failure = self._evidence_checkout(
@@ -886,21 +885,23 @@ class Engine:
 
         state = self._advance_script_state(step, resolved, result)
         name = step.step_name or state.step
-        body = fit_script_comment(
-            name,
-            state,
-            lambda limit: ScriptStepReport(
-                step=name,
-                ok=result.ok,
-                exit_code=_script_exit_code(result),
-                duration_seconds=result.duration_seconds,
-                output=result.output,
-                branch=result.branch,
-                head_sha=result.head_sha,
-                tested=result.tested,
-            ).render(output_limit=limit),
+        report = ScriptStepReport(
+            step=name,
+            ok=result.ok,
+            exit_code=_script_exit_code(result),
+            duration_seconds=result.duration_seconds,
+            output=result.output,
+            branch=result.branch,
+            head_sha=result.head_sha,
+            tested=result.tested,
         )
-        state = self._post_script_output(state, body, result)
+        state = self._post_script_output(
+            state,
+            lambda limit, note: report.render(output_limit=limit, evidence_note=note),
+            len(result.output),
+            result,
+        )
+        body = self._publish_state.get("body")
         return RunOutcome(
             exit_code=ExitCode.ADVANCE,
             turn_outcome=TurnOutcome(
@@ -954,25 +955,51 @@ class Engine:
         )
 
     def _post_script_output(
-        self, state: WorkflowState, body: str, result: StepResult | None = None
+        self,
+        state: WorkflowState,
+        report_for: Callable[[int, str | None], str],
+        total_chars: int,
+        result: StepResult | None = None,
     ) -> WorkflowState:
         """Post the script output comment and save its backfilled state.
 
-        The comment id is unknown when the state is embedded, so it is
-        backfilled into the persisted locator afterwards — the same seam agent
-        answers use (ADR-0013), which is what makes ``inputs: [...]`` resolve
-        this comment. The commit the command ran on is recorded alongside it
-        (issue #1327), so a later reader can tell which SHA the evidence came
-        from.
+        The output is posted in full and fitted only when GitHub rejects it as
+        too long (``ScriptCommentPoster``). The comment id is unknown when the
+        state is embedded, so it is backfilled into the persisted locator
+        afterwards — the same seam agent answers use (ADR-0013), which is what
+        makes ``inputs: [...]`` resolve this comment. The commit the command ran
+        on is recorded alongside it (issue #1327), so a later reader can tell
+        which SHA the evidence came from.
         """
         from nebuko.adapters.github import PublishError
+        from nebuko.engine.lib.workflow_state.features.comment.post_script_comment import (
+            ScriptCommentPoster,
+            StatePublishError,
+        )
 
-        self._publish_state["body"] = body
+        def post(body: str) -> Any:
+            # Every attempt is the body the publish phase stages if delivery fails.
+            self._publish_state["body"] = body
+            return self.adapter.post(body)
+
         try:
-            posted = self.adapter.post(body)
+            outcome = ScriptCommentPoster(post).post(
+                state.step, state, report_for, total_chars
+            )
+        except StatePublishError:
+            raise
         except PublishError as exc:
-            posted = self._post_script_fallback(state, result, exc)
-        self._publish_state["comment_id"] = posted.comment_id
+            comment_id = self._post_script_fallback(state, result, exc).comment_id
+        else:
+            comment_id = outcome.comment_id
+            if outcome.evidence_truncated:
+                log.warning(
+                    "[phase:action] %s: output truncated to %d of %d characters to post",
+                    state.step,
+                    outcome.kept_chars,
+                    outcome.total_chars,
+                )
+        self._publish_state["comment_id"] = comment_id
         new_state = self._backfill_step_output(state)
         if result is not None:
             new_state = self._record_evidence_commit(new_state, result)

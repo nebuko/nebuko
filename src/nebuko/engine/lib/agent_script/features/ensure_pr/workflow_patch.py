@@ -130,8 +130,8 @@ def render_patch_comment(
 ) -> PatchComment:
     """Render the patch comment body, or an artifact link when it is too big.
 
-    Over ``max_chars`` an inline fence would be rejected by GitHub (65,536
-    hard cap), so the diff stays out of the comment and the staged artifact is
+    Over ``max_chars`` an inline fence may be rejected by GitHub (its maximum
+    is not confirmed; issue #1528), so the diff stays out of the comment and the staged artifact is
     linked instead. A change the base already carries never gets here: its
     diff against the base is empty and the delivery is skipped.
     """

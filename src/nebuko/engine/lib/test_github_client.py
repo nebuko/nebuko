@@ -594,3 +594,33 @@ class TestGitHubTransport:
         kwargs = mock_run.call_args.kwargs
         assert kwargs["cwd"] == "/real/checkout"
         assert kwargs["timeout"] == 30
+
+
+class TestBodyTooLongClassification:
+    """GitHub's 422 for an oversized body is its own kind and is never retried (issue #1528)."""
+
+    @staticmethod
+    def _classify(status, detail):
+        from nebuko.engine.lib.github_client import ApiCallResult
+
+        result = ApiCallResult(
+            ok=False, status=status, payload="", error_kind=None, detail=detail
+        )
+        return GitHubTransport()._classify(result)
+
+    def test_422_too_long_is_body_too_long(self):
+        kind = self._classify(422, "HTTP 422: Body is too long (maximum is 65536 characters)")
+        assert kind is ApiErrorKind.BODY_TOO_LONG
+
+    def test_other_422_is_not_body_too_long(self):
+        kind = self._classify(422, "HTTP 422: Validation Failed")
+        assert kind is not ApiErrorKind.BODY_TOO_LONG
+
+    def test_500_is_still_transient(self):
+        assert self._classify(500, "HTTP 500: server error") is ApiErrorKind.TRANSIENT
+
+    def test_body_too_long_is_not_retried(self):
+        from nebuko.engine.lib.github_client import _RETRYABLE_KINDS
+
+        assert ApiErrorKind.BODY_TOO_LONG not in _RETRYABLE_KINDS
+

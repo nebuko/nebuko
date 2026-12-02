@@ -9,8 +9,8 @@ was silently dropped. Owning both knobs here lets the publish seam split a long
 answer across comments instead of throwing the tail away, which is what lets the
 context agent's ``RELEVANT SNIPPETS`` section carry more data in one pass.
 
-Defaults follow the approved plan: 60,000 chars per comment (a safe margin under
-GitHub's 65,536-character hard limit, which no adapter guards) and a soft
+Defaults follow the approved plan: 60,000 chars per comment (a conservative
+budget; GitHub's maximum is not confirmed, see issue #1528) and a soft
 ceiling of 4 comments per answer (~240k chars total, 4x today's budget). The
 ceiling is a *soft* max: content under it is never padded up to it, and it only
 bounds comment noise when an answer genuinely overflows.
@@ -20,7 +20,9 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
-#: Per-comment budget, under GitHub's 65,536-character hard comment limit.
+#: Last-resort per-comment budget for agent answers and the patch comment. The
+#: GitHub maximum is not confirmed (the 65,536 figure is unverified: issue #1528);
+#: script output never uses this constant, it fits to the size GitHub reports.
 DEFAULT_MAX_COMMENT_CHARS = 60_000
 #: Soft ceiling on posted comments per answer (~4 x the 60k per-comment budget).
 DEFAULT_MAX_PARTS = 4
