@@ -1,7 +1,10 @@
 import re
+from collections.abc import Callable
 
 from ...workflow_state import WorkflowState, STATE_MARKER_START, STATE_MARKER_END
 from ..to_json.to_json import state_to_json
+from ....config.sub_domains.comment_size.comment_size import DEFAULT_MAX_COMMENT_CHARS
+from ....config.sub_domains.script_step_report.script_step_report import MAX_OUTPUT_CHARS
 
 def format_collapsed_section(state: WorkflowState) -> str:
     """
@@ -92,6 +95,34 @@ def wrap_script_comment(step: str, state: WorkflowState, body: str) -> str:
         f"{format_collapsed_section(state)}"
         f"{body}"
     )
+
+def fit_script_comment(
+    step: str,
+    state: WorkflowState,
+    report_for: Callable[[int], str],
+    budget: int = DEFAULT_MAX_COMMENT_CHARS,
+) -> str:
+    """Frame a script step's comment, shrinking its output to fit ``budget``.
+
+    The state block is never cut or dropped: the latest valid state comment is
+    what a restart loads, so a missing block would resume from an older state.
+    Only the command output shrinks (head and tail kept), to the largest cap
+    that keeps the whole comment under ``budget``. ``report_for(limit)`` renders
+    the report with its output capped at ``limit``. If the state block alone is
+    over budget, the comment is returned over budget and the post fails visibly.
+    """
+    full = wrap_script_comment(step, state, report_for(MAX_OUTPUT_CHARS))
+    if len(full) <= budget:
+        return full
+    low, high = 0, MAX_OUTPUT_CHARS
+    while low < high:
+        mid = (low + high + 1) // 2
+        if len(wrap_script_comment(step, state, report_for(mid))) <= budget:
+            low = mid
+        else:
+            high = mid - 1
+    return wrap_script_comment(step, state, report_for(low))
+
 
 def _strip_md_emphasis(line: str) -> str:
     """Strip surrounding * / _ emphasis markers from a line (up to two pairs)."""

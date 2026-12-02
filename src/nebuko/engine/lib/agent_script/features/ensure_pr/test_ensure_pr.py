@@ -5,6 +5,7 @@ or real git mutations in unit tests.
 """
 
 import contextlib
+import json
 import os
 import subprocess
 import tempfile
@@ -587,7 +588,7 @@ class TestEnsurePr(unittest.TestCase):
                 self.payload = payload
 
         class _FakeTransport:
-            def call(self, args, *, mutative=False, cwd=None, timeout=None):
+            def call(self, args, *, mutative=False, input_data=None, cwd=None, timeout=None):
                 recorded.append((list(args), mutative))
                 if args[:2] == ["pr", "create"]:
                     return _Result("https://github.com/acme/repo/pull/102")
@@ -795,8 +796,9 @@ class _GhRecorder:
     def factory(self, *a, **k):
         return self
 
-    def call(self, args, *, mutative=False, cwd=None, timeout=None):
-        self.recorded.append((list(args), mutative))
+    def call(self, args, *, mutative=False, input_data=None, cwd=None, timeout=None):
+        # A stdin body rides along as the last element, so argv checks still see it.
+        self.recorded.append((list(args) + ([input_data] if input_data else []), mutative))
 
         class _Result:
             ok = True
@@ -1205,7 +1207,7 @@ class TestRealGitTokenBoundary(unittest.TestCase):
 
             posted: list[str] = []
             class _Transport:
-                def call(self, args, *, mutative=False, cwd=None, timeout=None):
+                def call(self, args, *, mutative=False, input_data=None, cwd=None, timeout=None):
                     joined = " ".join(args)
 
                     class _R:
@@ -1222,7 +1224,7 @@ class TestRealGitTokenBoundary(unittest.TestCase):
                         _R.payload = "https://github.com/acme/repo/pull/9"
                     elif "/comments" in joined:
                         _R.payload = "https://github.com/acme/repo/issues/1080#c1"
-                        posted.append(joined)
+                        posted.append(f"{joined} {input_data or ''}")
                     return _R()
 
             real_git = mod._run_git
@@ -1321,7 +1323,7 @@ class TestRealGitNewWorkflowFileBecomesCommittedPatch(unittest.TestCase):
                 fh.write("on: [push]\njobs: {}\n")
 
             class _Transport:
-                def call(self, args, *, mutative=False, cwd=None, timeout=None):
+                def call(self, args, *, mutative=False, input_data=None, cwd=None, timeout=None):
                     joined = " ".join(args)
 
                     class _R:
@@ -1443,10 +1445,14 @@ class TestRealGitIgnoredLogsWorkflowPatch(unittest.TestCase):
             os.chmod(hook, 0o755)
 
         calls: list[list[str]] = []
+        stdin_bodies: list[str] = []
+        self.stdin_bodies = stdin_bodies
 
         class _Transport:
-            def call(self, args, *, mutative=False, cwd=None, timeout=None):
+            def call(self, args, *, mutative=False, input_data=None, cwd=None, timeout=None):
                 calls.append(list(args))
+                if input_data:
+                    stdin_bodies.append(input_data)
                 joined = " ".join(args)
 
                 class _R:
@@ -1531,13 +1537,12 @@ class TestRealGitIgnoredLogsWorkflowPatch(unittest.TestCase):
             self.assertIn("NOT committed", pr_body)
 
             # The patch text is what was posted: it applies to a clean checkout.
-            bodies = [
-                arg[len("body="):]
-                for c in calls
-                if "/comments" in " ".join(c)
-                for arg in c
-                if arg.startswith("body=")
-            ]
+            # Comment bodies travel as JSON on stdin, never as argv (E2BIG).
+            self.assertFalse(
+                [a for c in calls for a in c if a.startswith("body=")],
+                "no comment body may be passed in argv",
+            )
+            bodies = [json.loads(s)["body"] for s in self.stdin_bodies]
             notices = [b for b in bodies if "NOT committed" in b]
             self.assertEqual(len(notices), 1)
             start = notices[0].index("```diff\n") + len("```diff\n")
@@ -1663,7 +1668,7 @@ class TestRealGitMissingLocalBase(unittest.TestCase):
 
     def _transport(self, posted):
         class _Transport:
-            def call(self, args, *, mutative=False, cwd=None, timeout=None):
+            def call(self, args, *, mutative=False, input_data=None, cwd=None, timeout=None):
                 class _R:
                     ok = True
                     status = 200

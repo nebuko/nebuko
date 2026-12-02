@@ -333,9 +333,20 @@ class GitHubTransport:
             if mutative:
                 self._last_write_at = self._monotonic()
             self.calls += 1
-            completed = self._exec(
-                args, env=env, input_data=input_data, cwd=cwd, timeout=timeout
-            )
+            try:
+                completed = self._exec(
+                    args, env=env, input_data=input_data, cwd=cwd, timeout=timeout
+                )
+            except OSError as exc:
+                # E2BIG (argv over the kernel limit) or a missing ``gh``: the
+                # same arguments fail every time, so this is never retried.
+                return ApiCallResult(
+                    ok=False,
+                    status=None,
+                    payload="",
+                    error_kind=ApiErrorKind.UNKNOWN,
+                    detail=f"could not run gh: {exc}",
+                )
             result, headers = self._interpret(completed)
             self._observe(headers)
             kind = self._classify(result, headers)
@@ -820,6 +831,38 @@ def get_issue(
     return payload if isinstance(payload, dict) else None
 
 
+def update_issue_body(
+    repo: str,
+    issue_number: int,
+    body: str,
+    token: Optional[str] = None,
+    dry_run: bool = False,
+    *,
+    transport: Optional[GitHubTransport] = None,
+) -> bool:
+    """Replace the body of an issue or PR (the body is sent as JSON on stdin)."""
+    if dry_run:
+        return True
+
+    transport = transport or _default_transport(token)
+    result = transport.call(
+        [
+            "api",
+            "--method",
+            "PATCH",
+            f"/repos/{repo}/issues/{issue_number}",
+            "--input",
+            "-",
+        ],
+        mutative=True,
+        input_data=json.dumps({"body": body}),
+    )
+    if result.ok:
+        return True
+    print(f"Error updating issue body: {result.detail}", file=sys.stderr)
+    return False
+
+
 def get_authenticated_user(
     token: Optional[str] = None,
     dry_run: bool = False,
@@ -958,6 +1001,27 @@ def get_comment_node_id(
     return node_id if node_id else None
 
 
+def post_comment_json(
+    transport: GitHubTransport,
+    repo: str,
+    issue_number: int,
+    body: str,
+    *,
+    jq: Optional[str] = None,
+) -> ApiCallResult:
+    """Create an issue comment, sending the body as JSON on stdin.
+
+    A body in argv is capped per argument by the kernel (E2BIG at 128 KiB on
+    Linux), so no comment body may ever be passed as ``-f body=``.
+    """
+    args = ["api", f"/repos/{repo}/issues/{issue_number}/comments", "--input", "-"]
+    if jq is not None:
+        args += ["--jq", jq]
+    return transport.call(
+        args, mutative=True, input_data=json.dumps({"body": body})
+    )
+
+
 def post_comment(
     repo: str,
     issue_number: int,
@@ -992,10 +1056,7 @@ def post_comment(
         return PostCommentResult(ok=True, detail="dry-run")
 
     transport = transport or _default_transport(token)
-    result = transport.call(
-        ["api", f"/repos/{repo}/issues/{issue_number}/comments", "-f", f"body={body}"],
-        mutative=True,
-    )
+    result = post_comment_json(transport, repo, issue_number, body)
 
     if not result.ok:
         print(f"Error posting comment: {result.detail}", file=sys.stderr)

@@ -41,6 +41,9 @@ RESERVED_ENV_NAMES: Final[frozenset[str]] = frozenset(
         "ACTIONS_ID_TOKEN_REQUEST_URL",
         "PATH",
         "HOME",
+        # Engine-owned transport for the cross-repo credential map (see cross_repo/).
+        "NEBUKO_CREDENTIAL_MAP_FILE",
+        "NEBUKO_CREDENTIALS",
     }
 )
 

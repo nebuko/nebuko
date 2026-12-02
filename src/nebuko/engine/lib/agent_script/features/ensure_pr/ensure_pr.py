@@ -26,6 +26,7 @@ pacing, failure classification and bounded retries as comment publishing — a
 content-creation secondary limit can no longer silently drop the PR (issue #805).
 """
 
+import json
 import os
 import re
 import subprocess
@@ -114,6 +115,7 @@ def _run_gh(
     *,
     mutative: bool = False,
     transport: Optional[GitHubTransport] = None,
+    input_data: Optional[str] = None,
 ) -> str:
     """Run a gh CLI command through the rate-limit-aware transport.
 
@@ -127,6 +129,7 @@ def _run_gh(
     result = transport.call(
         args,
         mutative=mutative,
+        input_data=input_data,
         cwd=cwd if cwd is not None else _repo_root(),
         timeout=timeout,
     )
@@ -1086,13 +1089,14 @@ def _post_patch_comment(
         [
             "api",
             f"/repos/{repo}/issues/{target}/comments",
-            "-f",
-            f"body={ensure_bot_marker(body)}",
+            "--input",
+            "-",
             "--jq",
             ".html_url",
         ],
         mutative=True,
         transport=transport,
+        input_data=json.dumps({"body": ensure_bot_marker(body)}),
     )
     return out.strip().strip('"')
 

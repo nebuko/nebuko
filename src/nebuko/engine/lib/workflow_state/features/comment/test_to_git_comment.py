@@ -5,7 +5,9 @@ from unittest.mock import patch
 
 from nebuko.engine.lib.config import brand
 from nebuko.engine.lib.workflow_state import WorkflowState, HistoryEntry, StateMetrics
+from nebuko.engine.lib.config import ScriptStepReport
 from nebuko.engine.lib.workflow_state.features.comment.to_git_comment import (
+    fit_script_comment,
     format_collapsed_section,
     strip_state_section,
     wrap_comment_with_state,
@@ -184,6 +186,7 @@ class TestWrapScriptComment(unittest.TestCase):
 
         self.assertEqual(wrapped.splitlines()[0], LIVE_HEADER_LINE)
 
+    @patch.dict(os.environ, {"WORKFLOW_NO_CONTINUE": ""})
     def test_carries_marker_continue_token_state_and_body(self):
         state = WorkflowState(workflow="default", step="run_tests", agent="script")
         body = "*run_tests command succeeded*"
@@ -210,3 +213,42 @@ class TestWrapScriptComment(unittest.TestCase):
         wrapped = wrap_script_comment("run_tests", state, body)
 
         self.assertEqual(strip_state_section(wrapped), body)
+
+
+class TestFitScriptComment(unittest.TestCase):
+    BUDGET = 60_000
+
+    def _report_for(self, output: str):
+        def render(limit: int) -> str:
+            return ScriptStepReport(
+                step="git_diff", ok=True, exit_code=0, output=output
+            ).render(output_limit=limit)
+
+        return render
+
+    def test_small_comment_is_returned_unchanged(self):
+        state = WorkflowState(workflow="default", step="git_diff", agent="script")
+        body = fit_script_comment("git_diff", state, self._report_for("tiny"))
+        self.assertEqual(body, wrap_script_comment("git_diff", state, self._report_for("tiny")(30_000)))
+
+    def test_huge_diff_is_capped_under_budget_with_head_tail_and_state(self):
+        state = WorkflowState(workflow="default", step="git_diff", agent="script")
+        diff = "HEAD-LINE\n" + ("+changed line\n" * 25_000) + "TAIL-LINE\n"
+        self.assertGreater(len(diff), 300_000)
+
+        body = fit_script_comment("git_diff", state, self._report_for(diff))
+
+        self.assertLessEqual(len(body), self.BUDGET)
+        self.assertIn("characters omitted to fit the comment size limit", body)
+        self.assertIn("HEAD-LINE", body)
+        self.assertIn("TAIL-LINE", body)
+        self.assertIn("<!-- bot-command-git_diff -->", body)
+        self.assertIn("WORKFLOW_STATE_START", body)
+        self.assertIn("WORKFLOW_STATE_END", body)
+
+    def test_state_block_is_kept_whole_when_output_is_cut(self):
+        state = WorkflowState(workflow="default", step="git_diff", agent="script")
+        expected_state = format_collapsed_section(state)
+        body = fit_script_comment("git_diff", state, self._report_for("x" * 200_000))
+        self.assertIn(expected_state, body)
+

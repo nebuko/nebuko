@@ -35,6 +35,9 @@ _LIVE_RUN_ENV = (
     "TRIGGER_AUTHOR_TYPE",
     "TRIGGER_AUTHOR_ASSOCIATION",
     "TRIGGER_COMMENT_ID",
+    # Set in-process by the single-job driver (step_driver.py) so the posted
+    # comments carry no continue token; inherited, it fails ~26 marker tests.
+    "WORKFLOW_NO_CONTINUE",
 )
 
 

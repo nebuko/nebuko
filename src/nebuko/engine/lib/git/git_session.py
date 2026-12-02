@@ -28,12 +28,14 @@ from __future__ import annotations
 import base64
 import logging
 import os
+import re
 import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from nebuko.engine.lib.cross_repo.credentials import MAP_ENV, CredentialMap
 from nebuko.engine.lib.redaction import (
     is_evidence_path,
     redact_worktree,
@@ -88,6 +90,9 @@ _GIT_TIMEOUT_S = 30
 _PUSH_TIMEOUT_S = 120
 #: Prefixes of the remotes a token extraheader can authenticate.
 _TOKEN_HOSTS: tuple[str, ...] = ("https://github.com/",)
+
+
+_GITHUB_REMOTE = re.compile(r"github\.com[:/]([^/:]+)/([^/]+?)(?:\.git)?/?$")
 
 
 def _dedent(text: str) -> str:
@@ -432,18 +437,25 @@ class GitSessionGuard:
         """Install the token as a repo-local ``http`` extraheader.
 
         Same encoding the workflow uses (basic ``x-access-token:<token>``).
+        With a cross-repo credential map installed the header is scoped to this
+        repo's URL, so the write token never reaches other github.com paths.
         Returns False when no token is available or the write fails. The token
         is never logged.
         """
         token = self._resolve_token()
         if token is None:
             return False
+        scope = "https://github.com/"
+        if self._credential_map_present():
+            scope = self._github_repo_url()
+            if scope is None:
+                return False
         encoded = base64.b64encode(f"x-access-token:{token}".encode()).decode()
         try:
             self._run_git(
                 [
                     "config",
-                    f"http.https://github.com/.extraheader",
+                    f"http.{scope}.extraheader",
                     f"AUTHORIZATION: basic {encoded}",
                 ]
             )
@@ -451,6 +463,20 @@ class GitSessionGuard:
             logger.warning("git session: could not install the push token: %s", exc)
             return False
         return True
+
+    def _credential_map_present(self) -> bool:
+        """True when the engine installed a non-empty cross-repo credential map."""
+        raw = (self.env.get(MAP_ENV) or "").strip()
+        cmap = CredentialMap.load(Path(raw)) if raw else None
+        return cmap is not None and bool(cmap.credentials)
+
+    def _github_repo_url(self) -> Optional[str]:
+        """``https://github.com/<owner>/<repo>`` for the remote, or ``None``."""
+        remote_url = self._remote_url()
+        match = _GITHUB_REMOTE.search(remote_url or "")
+        if match is None:
+            return None
+        return f"https://github.com/{match.group(1)}/{match.group(2)}"
 
     # @stub-protected
     def _verify_remote(self) -> Optional[str]:
