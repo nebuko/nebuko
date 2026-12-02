@@ -523,6 +523,8 @@ class ClaudeCodeHarness:
             hooks={"PreToolUse": [_policy_hook(policy)]},
             model=_model_alias(agent_cfg),
             cwd=os.environ.get("GFA_REPO_ROOT") or os.getcwd(),
+            # The cross-repo gh shim must win on PATH; the SDK merges os.environ underneath.
+            env={"PATH": os.environ.get("PATH", "")},
             permission_mode="acceptEdits",
         )
         return BuiltAgent(

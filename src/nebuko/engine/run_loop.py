@@ -5687,6 +5687,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         return init_main(raw_args[1:])
 
+    from nebuko.engine.lib.cross_repo.installer import install_from_environment
+
+    install_from_environment()
+
     if raw_args and raw_args[0] == "run":
         from nebuko.engine.run_cli import main as run_cli_main
 
