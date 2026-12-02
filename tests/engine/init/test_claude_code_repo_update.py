@@ -82,16 +82,25 @@ def test_repo_following_latest_is_left_alone() -> None:
     assert fake.puts() == []
 
 
-def test_pinned_repo_gets_a_pull_request_that_touches_only_the_workflow() -> None:
-    fake = _Gh(_routes(render_workflow(OLD_SHA)))
+def test_pinned_repo_keeps_its_pin_and_gets_a_pull_request_that_touches_only_the_workflow() -> None:
+    stale = "# stale template\n" + render_workflow(OLD_SHA)
+    fake = _Gh([(f"commits/{OLD_SHA}", 0, OLD_SHA), *_routes(stale)])
     code, _ = ccr.run_update(runner=fake)
     assert code == 0
     [(path, payload)] = fake.puts()
     assert path == f"repos/{SLUG}/contents/{USER_WORKFLOW_PATH}"
     assert payload["branch"] == ccr.UPDATE_BRANCH
     assert payload["sha"] == "blob1"
-    assert base64.b64decode(payload["content"]).decode() == render_workflow(NEW_SHA)
+    assert base64.b64decode(payload["content"]).decode() == render_workflow(OLD_SHA)
     assert any(a[1:3] == ["pr", "create"] for a, _ in fake.calls)
+
+
+def test_explicit_pin_ref_moves_the_pin() -> None:
+    fake = _Gh(_routes(render_workflow(OLD_SHA)))
+    code, _ = ccr.run_update("main", runner=fake)
+    assert code == 0
+    [(_, payload)] = fake.puts()
+    assert base64.b64decode(payload["content"]).decode() == render_workflow(NEW_SHA)
 
 
 def test_pin_release_rewrites_latest_to_the_release_commit_with_a_version_comment() -> None:

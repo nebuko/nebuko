@@ -161,8 +161,9 @@ def _run_claude_code_repo(argv: Sequence[str]) -> int:
     parser.add_argument(
         "--pin-ref",
         dest="pin_ref",
-        default=DEFAULT_PIN_REF,
-        help=f"nebuko ref whose commit SHA the workflow pins (default: {DEFAULT_PIN_REF})",
+        default=None,
+        help=f"nebuko ref whose commit SHA the workflow pins (default: {DEFAULT_PIN_REF}; "
+        "with --update, the repo's current pin)",
     )
     parser.add_argument(
         "--update",
@@ -197,7 +198,7 @@ def _run_claude_code_repo(argv: Sequence[str]) -> int:
     elif args.update:
         code, message = run_update(args.pin_ref, pin_release=args.pin)
     else:
-        code, message = run_claude_code_repo(args.pin_ref)
+        code, message = run_claude_code_repo(args.pin_ref or DEFAULT_PIN_REF)
     print(message, file=sys.stderr if code else sys.stdout)
     return code
 

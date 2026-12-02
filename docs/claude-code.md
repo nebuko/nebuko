@@ -86,14 +86,14 @@ A personal repo is in one of three states:
 | State | Caller `uses:` ref | How it gets there | Update |
 |-------|--------------------|-------------------|--------|
 | Following latest | `latest` (moves to each stable release) | Created from `nebuko/nebuko-personal-template` | `--update` reports nothing to do; `--update --pin` pins it |
-| Pinned | a full commit SHA, with a `# nebuko vX.Y.Z` comment after `--update --pin` | `nebuko init claude-code-repo`, `--update --pin`, or `--update --pin-ref <ref>`, or the setup page | `--update` re-renders at `--pin-ref` (default `main`) |
+| Pinned | a full commit SHA, with a `# nebuko vX.Y.Z` comment after `--update --pin` | `nebuko init claude-code-repo`, `--update --pin`, or `--update --pin-ref <ref>`, or the setup page | `--update` re-renders at its current pin; `--pin-ref <ref>` moves it to another ref |
 | Pinned and old | an older SHA | A pin made before the latest release | Run `--update --pin` (or `--update`) to move it |
 
 Following `latest` runs each new release with your own `CLAUDE_CODE_OAUTH_TOKEN`;
 pin the repo if you want to choose when a release reaches it (ADR-0017 amendment, #1487).
 
 ```bash
-nebuko init claude-code-repo --update            # re-render at --pin-ref (default: main)
+nebuko init claude-code-repo --update            # re-render at the current pin (or --pin-ref <ref>)
 nebuko init claude-code-repo --update --pin      # pin to the current release commit
 ```
 

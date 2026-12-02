@@ -148,7 +148,11 @@ def run_claude_code_repo(
 
 
 def _require_workflow_scope(runner: GhRunner) -> None:
-    """Changing a workflow file needs the ``workflow`` scope. Classic tokens report it in a header."""
+    """Changing a workflow file needs the ``workflow`` scope.
+
+    Only classic tokens report scopes in a header; fine-grained tokens send none, so the
+    check passes and a missing permission surfaces on the write.
+    """
     out = _gh(runner, ["api", "--include", "user"]).stdout
     for line in out.splitlines():
         name, _, value = line.partition(":")
@@ -193,15 +197,16 @@ def _open_update_pr(runner: GhRunner, slug: str, workflow: str, blob_sha: str, p
 
 
 def run_update(
-    pin_ref: str = DEFAULT_PIN_REF,
+    pin_ref: str | None = None,
     *,
     pin_release: bool = False,
     runner: GhRunner = subprocess.run,
 ) -> tuple[int, str]:
     """Re-render the workflow in an existing personal repo and open a PR for it.
 
-    A repo that follows ``latest`` is left alone unless ``pin_release`` rewrites it to
-    the current release commit SHA, with the release tag as a comment.
+    Without ``pin_ref`` a SHA-pinned repo keeps its current pin and only the workflow body
+    is refreshed. A repo that follows ``latest`` is left alone unless ``pin_release``
+    rewrites it to the current release commit SHA, with the release tag as a comment.
     """
     try:
         login = _login(runner)
@@ -227,9 +232,10 @@ def run_update(
                     f"Nothing to update: {slug} follows `{MOVING_REF}`. "
                     "Run with --pin to pin it to the current release."
                 )
-            sha = resolve_reusable_sha(runner, pin_ref)
+            ref = pin_ref or match.group(1)
+            sha = resolve_reusable_sha(runner, ref)
             if not sha:
-                raise SetupError(f"could not resolve {REUSABLE_WORKFLOW_REPO}@{pin_ref}")
+                raise SetupError(f"could not resolve {REUSABLE_WORKFLOW_REPO}@{ref}")
             workflow = render_workflow(sha)
             pin = sha
         if workflow == current:
