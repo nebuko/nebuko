@@ -1,0 +1,85 @@
+diff --git a/.github/workflows/nebuko-workflow.yaml b/.github/workflows/nebuko-workflow.yaml
+index 9367c12..8086227 100644
+--- a/.github/workflows/nebuko-workflow.yaml
++++ b/.github/workflows/nebuko-workflow.yaml
+@@ -146,6 +146,9 @@ on:
+       GH_PAT:
+         description: 'GitHub token for the engine. Set by a repository_dispatch caller (org-repo token, ADR-0017 Lane D) and used before the OIDC broker; otherwise an optional fallback used only when the broker fails or is not configured'
+         required: false
++      NEBUKO_CREDENTIALS:
++        description: 'JSON array of the token broker credentials (`client_payload.credentials`) a personal repository_dispatch caller forwards. Written to the 0600 credential map when GH_PAT is set; null or empty means no map (optional)'
++        required: false
+       EXTRA_SECRET_1_VALUE:
+         description: 'Value for the env var named by the EXTRA_SECRET_1_NAME input (issue #834)'
+         required: false
+@@ -339,12 +342,26 @@ jobs:
+               id: caller_pat
+               env:
+                 CALLER_PAT: ${{ secrets.GH_PAT }}
++                CALLER_CREDENTIALS: ${{ secrets.NEBUKO_CREDENTIALS }}
+               run: |
+                 if [ -n "$CALLER_PAT" ]; then
+                   echo "::add-mask::$CALLER_PAT"
+                   echo "GH_TOKEN=$CALLER_PAT" >> "$GITHUB_ENV"
+                   echo "present=true" >> "$GITHUB_OUTPUT"
+                   echo "::notice::GitHub token resolved via caller-provided GH_PAT"
++                  # A personal caller forwards the broker's credentials list (a JSON array,
++                  # or null when absent). Written here, before the git-config step, which
++                  # skips the global extraheader once the map is set.
++                  if printf '%s' "$CALLER_CREDENTIALS" | jq -e 'type == "array" and length > 0' >/dev/null 2>&1; then
++                    (
++                      umask 077
++                      printf '%s' "$CALLER_CREDENTIALS" | jq -c '{credentials: .}' > "$RUNNER_TEMP/nebuko-credentials.json"
++                    )
++                    printf '%s' "$CALLER_CREDENTIALS" | jq -r '.[].token // empty' | while IFS= read -r CRED_TOKEN; do
++                      echo "::add-mask::$CRED_TOKEN"
++                    done
++                    echo "NEBUKO_CREDENTIAL_MAP_FILE=$RUNNER_TEMP/nebuko-credentials.json" >> "$GITHUB_ENV"
++                  fi
+                 else
+                   echo "present=false" >> "$GITHUB_OUTPUT"
+                 fi
+@@ -356,6 +373,7 @@ jobs:
+                 BROKER_URL: ${{ vars.NEBUKO_BROKER_URL || 'https://token-broker.nebuko.dev/token' }}
+                 FALLBACK_PAT: ${{ secrets.GH_PAT }}
+                 FALLBACK_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
++                CONTENTS_TOKEN: ${{ github.token }}
+               run: |
+                 # Never fail the job: every failure path falls back to a static token.
+                 TOKEN=""
+@@ -366,9 +384,35 @@ jobs:
+                     -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+                     "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=nebuko-broker" | jq -r '.value // empty' 2>/dev/null || true)
+                   if [ -n "$OIDC_JWT" ]; then
++                    # The project's `access:` list (.nebuko/nebuko.yaml at this commit) is read
++                    # before checkout. It is only a request: the broker still checks opt-in.
++                    # Any failure means no body, which is the behaviour without `access:`.
++                    ACCESS_YAML=$(curl -sSf --max-time 15 \
++                      -H "Authorization: Bearer $CONTENTS_TOKEN" \
++                      -H "Accept: application/vnd.github.raw" \
++                      "${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/contents/.nebuko/nebuko.yaml?ref=$GITHUB_SHA" 2>/dev/null || true)
++                    ACCESS_JSON=""
++                    if [ -n "$ACCESS_YAML" ]; then
++                      if command -v yq >/dev/null 2>&1; then
++                        ACCESS_JSON=$(printf '%s' "$ACCESS_YAML" | yq -o=json '.access // []' 2>/dev/null || true)
++                      elif python3 -c 'import yaml' >/dev/null 2>&1; then
++                        ACCESS_JSON=$(printf '%s' "$ACCESS_YAML" | python3 -c 'import json, sys, yaml; print(json.dumps((yaml.safe_load(sys.stdin) or {}).get("access") or []))' 2>/dev/null || true)
++                      else
++                        echo "::notice::Neither yq nor python3 with PyYAML is available: the project's access: list is not read"
++                      fi
++                    fi
++                    EXTRA_BODY=""
++                    if [ -n "$ACCESS_JSON" ]; then
++                      EXTRA_BODY=$(printf '%s' "$ACCESS_JSON" | jq -c 'if type == "array" then [.[] | select(type == "string" and test("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"))] | unique else [] end | select(length > 0) | {extra_repos: .}' 2>/dev/null || true)
++                    fi
++                    BROKER_BODY_ARGS=()
++                    if [ -n "$EXTRA_BODY" ]; then
++                      BROKER_BODY_ARGS=(-H "Content-Type: application/json" --data-binary "$EXTRA_BODY")
++                    fi
+                     BROKER_RESP=$(curl -sS --max-time 15 -X POST \
+                       -H "Authorization: Bearer $OIDC_JWT" \
+                       -H "Accept: application/json" \
++                      "${BROKER_BODY_ARGS[@]}" \
+                       -w '\n%{http_code}' "$BROKER_URL" 2>&1 || true)
+                     BROKER_STATUS=$(printf '%s' "$BROKER_RESP" | tail -n 1)
+                     BROKER_BODY=$(printf '%s' "$BROKER_RESP" | sed '$d')
