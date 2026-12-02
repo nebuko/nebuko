@@ -14,6 +14,7 @@ import yaml
 from nebuko.engine.init import claude_code_repo as ccr
 from nebuko.engine.init.personal_template import (
     PROVIDER_SECRETS,
+    TOKEN_SECRET,
     USER_WORKFLOW_PATH,
     render_template_files,
     render_workflow,
@@ -91,14 +92,10 @@ def test_template_render_pins_latest_and_nothing_else_moves(tmp_path: Path) -> N
 
 
 def test_caller_forwards_every_provider_secret() -> None:
-    declared = {
-        name
-        for name in _reusable_call()["secrets"]
-        if name != "GH_PAT" and not name.startswith("EXTRA_SECRET")
-    }
+    expected = {TOKEN_SECRET, *PROVIDER_SECRETS}
     forwarded = set(_caller()["secrets"]) - {"GH_PAT"}
-    assert forwarded == declared
-    assert set(PROVIDER_SECRETS) <= forwarded
+    assert forwarded == expected
+    assert expected <= set(_reusable_call()["secrets"])
 
 
 def test_caller_keys_exist_in_the_reusable_workflow_call() -> None:
