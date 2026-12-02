@@ -1993,10 +1993,15 @@ class TestRealGitStaleBaseWorkflowPatch(unittest.TestCase):
         bodies: list[str] = []
 
         class _Transport:
-            def call(self, args, *, mutative=False, cwd=None, timeout=None):
+            def call(self, args, *, mutative=False, input_data=None, cwd=None, timeout=None):
                 joined = " ".join(args)
                 if "/comments" in joined:
+                    # Bodies go as JSON on stdin since #1526; argv kept for older paths.
                     bodies.extend(a[len("body="):] for a in args if a.startswith("body="))
+                    if input_data:
+                        body = json.loads(input_data).get("body")
+                        if body is not None:
+                            bodies.append(body)
 
                 class _R:
                     ok = True
