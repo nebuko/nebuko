@@ -45,6 +45,17 @@ secrets already exist. Without `--force`, existing files/secrets are reported
 and (interactively) confirmed; declining aborts. With `--force` (repo scope),
 existing config is overwritten and existing secrets are rewritten.
 
+## Personal repo (`nebuko-personal`)
+
+The personal lane's repo is created from the `nebuko/nebuko-personal-template`
+template, or with `nebuko init claude-code-repo`. Both render the same files from
+one renderer (`personal_template.py`). The caller follows the moving ref `latest`
+by default. To pin it, or to update an existing personal repo, run
+`nebuko init claude-code-repo --update` (add `--pin` to pin to the current release
+commit). The update opens a pull request that changes only the workflow file.
+The three pin states and the `workflow` token scope are described in
+[claude-code.md](claude-code.md#pin-states).
+
 ## Web onboarding usage
 
 The Worker (Cloudflare) offers the same flow without a local CLI:

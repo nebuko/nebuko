@@ -482,3 +482,20 @@ anchor is computed in the engine from values GitHub sets:
   (follow-up to token-broker#53); that permission is not yet identified. Until the
   test passes, the gate stays undecidable from the personal lane (fail closed).
   Result: _pending human test_.
+
+## Amendment: the personal repo template follows `latest` (issue #1487)
+
+- The `nebuko/nebuko-personal-template` repository is published once from
+  `nebuko init claude-code-repo --render-to`. Its caller workflow uses the moving
+  ref `latest` (a tag in `nebuko/nebuko`), so a repo created from it follows each
+  new stable release without republishing the template. The release workflow moves
+  `latest` to the release commit for stable tags only.
+- **Trade-off.** A repo on `latest` runs every new release with its owner's
+  `CLAUDE_CODE_OAUTH_TOKEN`. The owner accepts each release's workflow code when it
+  arrives. Pinning is the control: `nebuko init claude-code-repo --update --pin`
+  pins the repo to the current release commit, and `--update --pin-ref <ref>` or
+  the setup page pins it to a chosen SHA.
+- Creating a repo with `nebuko init claude-code-repo` still pins a full commit SHA.
+  Only the template render accepts a moving ref.
+- Updates reach the repo as a pull request that touches only the workflow file.
+  The command needs the `workflow` token scope to change it.
