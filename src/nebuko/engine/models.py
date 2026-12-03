@@ -964,6 +964,13 @@ _TEST_ENV_PREFIX_GUARDS = (*_TEST_ENV_DENY_PREFIXES, "GITHUB_")
 _ACCESS_REPO_RE = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
 
 
+def _is_access_repo(entry: str) -> bool:
+    """``owner/repo`` with no ``.`` or ``..`` segment (``../..`` would escape the API path)."""
+    return _ACCESS_REPO_RE.fullmatch(entry) is not None and all(
+        segment not in (".", "..") for segment in entry.split("/")
+    )
+
+
 def _keep_access_repos(value: object) -> list[str]:
     """Return the ``owner/repo`` strings in ``value``; warn once naming what was dropped."""
     if value is None:
@@ -974,7 +981,7 @@ def _keep_access_repos(value: object) -> list[str]:
     kept: list[str] = []
     dropped: list[object] = []
     for entry in value:
-        if isinstance(entry, str) and _ACCESS_REPO_RE.fullmatch(entry):
+        if isinstance(entry, str) and _is_access_repo(entry):
             kept.append(entry)
         else:
             dropped.append(entry)

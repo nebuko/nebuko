@@ -11,12 +11,18 @@ from unittest.mock import patch
 
 from nebuko.engine.lib.agent_script.features.ensure_pr.workflow_patch import (
     APPLY_COMMAND,
+    APPLY_THREE_WAY_COMMAND,
     PATCH_ARTIFACT_DIR,
     PATCH_FILENAME,
     WORKFLOW_DIR,
+    PatchAnchor,
+    PatchApplicability,
     build_patch,
+    check_applies,
     is_workflow_path,
+    patch_instruction,
     render_patch_comment,
+    render_unlanded_patch_comment,
     revert_workflow_changes,
     split_paths,
     stage_patch_artifact,
@@ -318,3 +324,168 @@ class TestApplyCommandOnACleanCheckout(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _git_in(cwd):
+    """A real ``run_git`` rooted at ``cwd``, honouring an ``env`` overlay."""
+
+    def run(args, env=None, **_):
+        result = subprocess.run(
+            ["git", *args],
+            cwd=cwd,
+            env={**os.environ, **(env or {})},
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode:
+            raise RuntimeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+        return result.stdout
+
+    return run
+
+
+class TestCheckApplies(unittest.TestCase):
+    """Real git: the check runs on a throwaway index and never touches the tree."""
+
+    workflow = ".github/workflows/ci.yaml"
+    lines = [f"line {i}" for i in range(1, 13)]
+
+    def _scenario(self, root, upstream_line):
+        """Agent edits line 10 from the session base; main then edits ``upstream_line``."""
+        work = os.path.join(root, "work")
+        os.makedirs(os.path.join(work, ".github", "workflows"))
+        git = _git_in(work)
+        git(["init", "-q", "-b", "main"])
+        for key, value in (("user.name", "t"), ("user.email", "t@e.com")):
+            git(["config", key, value])
+        self._write(work, self.lines)
+        git(["add", "-A"])
+        git(["commit", "-qm", "base"])
+        session = git(["rev-parse", "HEAD"]).strip()
+        self._write(work, self._edited(10, "agent"))
+        diff = build_patch(base_ref=session, workflow_paths=[self.workflow], run_git=git)
+        git(["checkout", "--", self.workflow])
+        self._write(work, self._edited(upstream_line, "upstream"))
+        git(["commit", "-qam", "upstream"])
+        return work, git, diff
+
+    def _edited(self, number, tag):
+        lines = list(self.lines)
+        lines[number - 1] = f"{tag} {number}"
+        return lines
+
+    def _write(self, work, lines):
+        with open(os.path.join(work, self.workflow), "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+
+    def _check(self, upstream_line):
+        with tempfile.TemporaryDirectory() as root:
+            work, git, diff = self._scenario(root, upstream_line)
+            status_before = git(["status", "--porcelain"])
+            index_before = git(["ls-files", "-s"])
+            result = check_applies(base_ref="main", diff=diff, run_git=git)
+            self.assertEqual(git(["status", "--porcelain"]), status_before)
+            self.assertEqual(git(["ls-files", "-s"]), index_before)
+            return result
+
+    def test_upstream_change_outside_the_hunk_applies_cleanly(self):
+        self.assertEqual(self._check(upstream_line=1).status, "clean")
+
+    def test_upstream_change_in_the_context_applies_only_with_three_way(self):
+        result = self._check(upstream_line=8)
+        self.assertEqual(result.status, "three_way")
+        self.assertTrue(result.ok)
+
+    def test_upstream_change_to_the_same_line_does_not_apply(self):
+        result = self._check(upstream_line=10)
+        self.assertEqual(result.status, "conflict")
+        self.assertFalse(result.ok)
+
+    def test_failed_read_tree_reports_unchecked_instead_of_raising(self):
+        def run_git(args, **kwargs):
+            if args[0] == "read-tree":
+                raise RuntimeError("git read-tree failed (128): bad object main")
+            raise AssertionError(f"apply must not run after read-tree fails: {args}")
+
+        result = check_applies(base_ref="main", diff="diff --git a/x b/x\n", run_git=run_git)
+        self.assertEqual(result.status, "unchecked")
+        self.assertTrue(result.ok)
+        self.assertIn("could not read the base tree", result.detail)
+
+
+class TestPatchGuidance(unittest.TestCase):
+    """Each outcome names its own instruction; the three must stay distinct."""
+
+    session = PatchAnchor(ref="a" * 40, kind="session")
+    unverified = PatchAnchor(ref="origin/main", kind="origin")
+
+    def _body(self, status, anchor=None):
+        return render_patch_comment(
+            diff="-old\n+new",
+            workflow_paths=[".github/workflows/ci.yaml"],
+            base_name="main",
+            anchor=anchor or self.session,
+            applicability=PatchApplicability(status),
+        ).body
+
+    def test_first_line_names_the_session_anchor(self):
+        body = self._body("clean")
+        self.assertEqual(
+            body.splitlines()[0],
+            "Diff anchor: session base `aaaaaaaaaaaa`. Applies cleanly to `main`.",
+        )
+
+    def test_clean_outcome_gives_the_plain_apply_command(self):
+        body = self._body("clean")
+        self.assertIn(f"```bash\n# save the block above as {PATCH_FILENAME}, then\n{APPLY_COMMAND}\n```", body)
+        self.assertNotIn(APPLY_THREE_WAY_COMMAND, body)
+
+    def test_three_way_outcome_says_plain_apply_fails_and_gives_the_option(self):
+        body = self._body("three_way")
+        self.assertIn("Applies to `main` only with `git apply --3way`", body)
+        self.assertIn("A plain `git apply` fails on `main`", body)
+        self.assertIn(APPLY_THREE_WAY_COMMAND, body)
+        self.assertNotIn(f"\n{APPLY_COMMAND}\n", body)
+
+    def test_conflict_outcome_gives_no_command_and_says_rebase_by_hand(self):
+        body = self._body("conflict")
+        self.assertIn("Does NOT apply to `main`: it has to be rebased or merged by hand first.", body)
+        self.assertIn("does **not** apply to `main`", body)
+        self.assertNotIn("```bash", body)
+        self.assertNotIn(APPLY_COMMAND, body)
+        self.assertNotIn("git apply --3way", body)
+
+    def test_the_three_instructions_differ(self):
+        instructions = {
+            patch_instruction(
+                base_name="main",
+                anchor=self.session,
+                applicability=PatchApplicability(status),
+            )[0]
+            for status in ("clean", "three_way", "conflict")
+        }
+        self.assertEqual(len(instructions), 3)
+
+    def test_unverified_anchor_banner_says_it_may_reverse_upstream(self):
+        body = self._body("clean", anchor=self.unverified)
+        self.assertEqual(
+            body.splitlines()[0],
+            "Diff anchor NOT determined: the diff anchor could not be determined "
+            "(the session base did not resolve and the merge-base failed), so the "
+            "diff was taken against the base: the patch may contain hunks that "
+            "reverse upstream changes. It is not safe to apply unchecked.",
+        )
+        self.assertNotIn("Applies cleanly", body)
+        self.assertNotIn("```bash", body)
+
+    def test_unlanded_comment_carries_the_same_anchor_first_line(self):
+        body = render_unlanded_patch_comment(
+            diff="-old\n+new",
+            workflow_paths=[".github/workflows/ci.yaml"],
+            base_name="main",
+            anchor=self.unverified,
+            applicability=PatchApplicability("clean"),
+        )
+        self.assertTrue(body.startswith("Diff anchor NOT determined"))
+        self.assertIn("may contain hunks that reverse upstream changes", body)
+

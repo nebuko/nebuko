@@ -71,7 +71,7 @@ index 9367c12..8086227 100644
 +                    fi
 +                    EXTRA_BODY=""
 +                    if [ -n "$ACCESS_JSON" ]; then
-+                      EXTRA_BODY=$(printf '%s' "$ACCESS_JSON" | jq -c 'if type == "array" then [.[] | select(type == "string" and test("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$"))] | unique else [] end | select(length > 0) | {extra_repos: .}' 2>/dev/null || true)
++                      EXTRA_BODY=$(printf '%s' "$ACCESS_JSON" | jq -c 'if type == "array" then [.[] | select(type == "string" and test("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$") and (split("/") | all(. != "." and . != "..")))] | unique else [] end | select(length > 0) | {extra_repos: .}' 2>/dev/null || true)
 +                    fi
 +                    BROKER_BODY_ARGS=()
 +                    if [ -n "$EXTRA_BODY" ]; then

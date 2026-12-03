@@ -32,6 +32,8 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
+from nebuko.engine.ledger import LEDGER_FIELD, LEDGER_MISSING_NOTICE, ledger_rows_missing
+
 
 # ``config`` lives on the frozen runtime path (``engine/lib``), which the
 # engine makes importable lazily; bootstrap it before the top-level import.
@@ -245,6 +247,35 @@ class OutputContract(BaseModel):
                     )
                 continue
             _reject_marker_injection(field.name, body)
+            if field.name == LEDGER_FIELD and field.required and ledger_rows_missing(body):
+                raise SectionExtractionError(
+                    f"required section '{LEDGER_FIELD}' has no ledger rows (R/K/NG/Q table)"
+                )
+
+    def requires_ledger(self) -> bool:
+        """True when a required, non-title ``requirements`` ledger field is declared."""
+        return any(f.name == LEDGER_FIELD and f.required and not f.title for f in self.fields)
+
+    def ledger_gap(self, report: str) -> bool:
+        """True when a required ledger section of a raw closing report has no rows."""
+        if not self.requires_ledger():
+            return False
+        try:
+            body = OutputRenderer(self).extract_section(report, LEDGER_FIELD)
+        except SectionExtractionError:
+            body = None
+        return ledger_rows_missing(body)
+
+    def with_ledger_notice(self, report: str) -> str:
+        """The raw closing report with the missing-ledger notice in its ledger section."""
+        opener = SECTION_OPEN.format(name=LEDGER_FIELD)
+        start = report.find(opener)
+        if start == -1:
+            return f"{report.rstrip()}\n\n{opener}\n{LEDGER_MISSING_NOTICE}\n{SECTION_CLOSE}\n"
+        end = report.find(SECTION_CLOSE, start)
+        if end == -1:
+            return f"{report.rstrip()}\n\n{LEDGER_MISSING_NOTICE}"
+        return f"{report[:end].rstrip()}\n\n{LEDGER_MISSING_NOTICE}\n{report[end:]}"
 
 
 class OutputRenderer:
@@ -590,6 +621,13 @@ class RunTerminator:
                 continue
             if body is not None:
                 sections[field.name] = body
+        if self.contract.requires_ledger() and ledger_rows_missing(sections.get(LEDGER_FIELD)):
+            # The fallback names the gap, so the plan and review never read a missing ledger as an empty one.
+            sections[LEDGER_FIELD] = "\n\n".join(
+                part
+                for part in ((sections.get(LEDGER_FIELD) or "").strip(), LEDGER_MISSING_NOTICE)
+                if part
+            )
         return AgentReport(title=self._title(sections), sections=sections)
 
     def default_route(self) -> RouteDecision:

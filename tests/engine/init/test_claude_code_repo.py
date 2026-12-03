@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import subprocess
 from types import SimpleNamespace
@@ -98,12 +99,9 @@ def test_token_travels_on_stdin_only_and_never_in_argv() -> None:
 def test_workflow_upload_carries_the_owner_guard() -> None:
     fake = _Fake()
     ccr.run_claude_code_repo(runner=fake, env={ccr.TOKEN_SECRET: "t"})
-    put = [i for a, i in fake.calls if "--method" in a and "PUT" in a]
-    assert len(put) == 1
-    import base64
-
-    body = json.loads(put[0])
-    workflow = base64.b64decode(body["content"]).decode()
+    put = {a[4]: i for a, i in fake.calls if "--method" in a and "PUT" in a}
+    target = f"repos/{LOGIN}/{ccr.USER_REPO_NAME}/contents/{ccr.USER_WORKFLOW_PATH}"
+    workflow = base64.b64decode(json.loads(put[target])["content"]).decode()
     assert "github.repository_owner" in workflow
     assert "owner-guard" in workflow
 

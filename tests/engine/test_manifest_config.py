@@ -385,6 +385,11 @@ class TestAccessIsLenient:
         assert manifest.access == ["acme/app"]
         assert "acme/ok repo" in caplog.text
 
+    def test_dot_segments_are_dropped(self, model, caplog):
+        with caplog.at_level("WARNING"):
+            manifest = model.model_validate({"access": ["../..", "acme/..", "./x", "acme/app"]})
+        assert manifest.access == ["acme/app"]
+
     def test_a_valid_list_is_kept_without_warning(self, model, caplog):
         with caplog.at_level("WARNING"):
             assert model.model_validate({"access": ["acme/app", "org.x/y_z-1"]}).access == [

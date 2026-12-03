@@ -109,6 +109,13 @@ def _state_of(body: str) -> Any:
     return extract_state_from_body(body)
 
 
+def _script_evidence_step(body: str) -> str | None:
+    """The step a state-less script-output comment belongs to, or None."""
+    from nebuko.engine.lib.workflow_state.features.comment.to_git_comment import script_evidence_step
+
+    return script_evidence_step(body)
+
+
 def _output_identity(body: str) -> tuple[str | None, int | None]:
     """The ``(step, round)`` an agent answer was produced for.
 
@@ -464,10 +471,17 @@ def entries_from_raw_thread(  # @stub-protected
         step: str | None = None
         round_number: int | None = None
         if entry_state is None:
-            # A state-less answer inherits the identity of the previous
-            # state-carrying comment: the engine attributes it to the advancing
-            # step.
-            step, round_number = carried_step, carried_round
+            # A separate script-output comment names its own step (issue #1528);
+            # it must not inherit the previous state comment's identity, and it
+            # never advances the carried identity.
+            evidence_step = _script_evidence_step(body)
+            if evidence_step is not None:
+                step, round_number = evidence_step, None
+            else:
+                # A state-less answer inherits the identity of the previous
+                # state-carrying comment: the engine attributes it to the advancing
+                # step.
+                step, round_number = carried_step, carried_round
         else:
             step, round_number = _output_identity(body)
             if step is not None:

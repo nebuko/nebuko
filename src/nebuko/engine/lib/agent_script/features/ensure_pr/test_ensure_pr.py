@@ -677,14 +677,17 @@ def _patch_git(
     on_push=None,
     after_rebuild=None,
     unmerged="",
+    applies="clean",
+    read_tree_error=False,
 ):
     """Git fake for the path-split publication flow.
 
     ``status`` is ``git status --porcelain``, ``committed`` the paths touched by
     unpushed commits (both endpoints of a name-only diff), ``patch`` what
     ``git diff --binary`` returns, ``after_rebuild`` what ``git status``
-    reports once ``_prepare_publish`` has reset the publish commit. Every argv
-    is recorded in ``calls``.
+    reports once ``_prepare_publish`` has reset the publish commit, and
+    ``applies`` the outcome of the apply check (``clean``, ``three_way`` or
+    ``conflict``). Every argv is recorded in ``calls``.
     """
     calls: list[list[str]] = []
     state = {"base": None, "committed": False}
@@ -738,6 +741,18 @@ def _patch_git(
             return "base000"
         if joined.startswith("diff --binary"):
             return patch
+        if args[0] == "read-tree":
+            if read_tree_error:
+                raise RuntimeError("git read-tree failed (128): bad object")
+            return ""
+        if args[0] == "apply":
+            # ``--cached --check`` answers only for a plain apply; the retry
+            # with ``--3way`` must land on the temporary index, never the tree.
+            if "--3way" in args and applies == "conflict":
+                raise RuntimeError("git apply --3way failed (1): conflicts")
+            if "--check" in args and applies != "clean":
+                raise RuntimeError("git apply --check failed (1): does not apply")
+            return ""
         if joined.startswith("log --format=%H"):
             return "sha1"
         if joined.startswith("add"):
@@ -1846,3 +1861,247 @@ class TestCommittedOnlyPublication(unittest.TestCase):
             result.message,
             "nothing to publish: no plain delta and no PR opened",
         )
+
+
+class TestPatchAnchor(unittest.TestCase):
+    """The diff anchor: session base, then merge-base, then unverified base."""
+
+    def _resolve(self, session_base, *, fail=()):
+        from nebuko.engine.lib.agent_script.features.ensure_pr import ensure_pr as mod
+
+        def run_git(args, **kwargs):
+            if args[0] in fail:
+                raise RuntimeError(f"git {args[0]} failed (128): fatal")
+            if args[0] == "rev-parse":
+                return "" if "deadbeef" in args[-1] else "sess0000"
+            if args[0] == "merge-base":
+                return "mb000000"
+            raise AssertionError(f"unexpected git call: {args}")
+
+        with patch.object(mod, "_run_git", run_git):
+            return mod._resolve_patch_anchor(session_base, "origin/main")
+
+    def test_resolved_session_base_is_the_anchor(self):
+        anchor = self._resolve("sess0000")
+        self.assertEqual((anchor.ref, anchor.kind), ("sess0000", "session"))
+        self.assertTrue(anchor.verified)
+
+    def test_unresolvable_session_base_falls_back_to_the_merge_base(self):
+        anchor = self._resolve("deadbeef")
+        self.assertEqual((anchor.ref, anchor.kind), ("mb000000", "merge-base"))
+
+    def test_empty_session_base_falls_back_to_the_merge_base(self):
+        self.assertEqual(self._resolve("").kind, "merge-base")
+
+    def test_unresolvable_session_and_failed_merge_base_is_unverified(self):
+        anchor = self._resolve("deadbeef", fail=("merge-base",))
+        self.assertEqual((anchor.ref, anchor.kind), ("origin/main", "origin"))
+        self.assertFalse(anchor.verified)
+
+    def test_unverified_anchor_banner_reaches_the_rendered_comment(self):
+        from nebuko.engine.lib.agent_script.features.ensure_pr import ensure_pr as mod
+
+        git = _patch_git(applies="clean")
+
+        def run_git(args, **kwargs):
+            if args[0] == "merge-base":
+                raise RuntimeError("git merge-base failed (1): no merge base")
+            return git(args, **kwargs)
+
+        with patch.object(mod, "_run_git", run_git):
+            rendered = mod._render_patch([_WORKFLOW], "origin/main", "main", "deadbeef")
+        self.assertEqual(rendered.anchor.kind, "origin")
+        self.assertTrue(rendered.comment.body.startswith("Diff anchor NOT determined"))
+        self.assertIn("may contain hunks that reverse upstream changes", rendered.comment.body)
+        self.assertNotIn("Applies cleanly", rendered.comment.body)
+        self.assertNotIn("```bash", rendered.comment.body)
+        self.assertIn("NOT determined", rendered.status)
+
+    def test_failed_base_tree_read_still_delivers_the_patch_with_a_notice(self):
+        from nebuko.engine.lib.agent_script.features.ensure_pr import ensure_pr as mod
+
+        git = _patch_git(applies="clean", read_tree_error=True)
+        with patch.object(mod, "_run_git", git):
+            rendered = mod._render_patch([_WORKFLOW], "origin/main", "main", "sha1")
+        self.assertIsNotNone(rendered)
+        self.assertTrue(rendered.diff.startswith("diff --git"))
+        self.assertIn("was NOT checked", rendered.comment.body)
+        self.assertNotIn("does **not** apply", rendered.comment.body)
+        self.assertNotIn("```bash", rendered.comment.body)
+
+
+class TestRealGitStaleBaseWorkflowPatch(unittest.TestCase):
+    """A stale session base plus later upstream changes to the workflow file.
+
+    The workflow patch must hold only the agent's own hunks, and the status
+    must say whether it still applies to ``main``.
+    """
+
+    workflow = ".github/workflows/ci.yaml"
+
+    def _git(self, *args, cwd):
+        return subprocess.run(
+            ["git", *args], cwd=cwd, capture_output=True, text=True, check=True
+        ).stdout
+
+    def _lines(self, edits=()):
+        lines = [f"line {i}" for i in range(1, 13)]
+        for number, tag in edits:
+            lines[number - 1] = f"{tag} {number}"
+        return "\n".join(lines) + "\n"
+
+    def _write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+
+    def _setup(self, root):
+        """Base on main with the workflow file; work clone on the feature branch."""
+        remote = os.path.join(root, "origin.git")
+        work = os.path.join(root, "work")
+        self._git("init", "-q", "--bare", "-b", "main", remote, cwd=root)
+        self._git("init", "-q", "-b", "main", work, cwd=root)
+        for key, value in (("user.name", "t"), ("user.email", "t@e.com")):
+            self._git("config", key, value, cwd=work)
+        self._git("remote", "add", "origin", remote, cwd=work)
+        self._write(os.path.join(work, self.workflow), self._lines())
+        self._write(os.path.join(work, "src", "a.py"), "a = 1\n")
+        self._git("add", "-A", cwd=work)
+        self._git("commit", "-qm", "base", cwd=work)
+        self._git("push", "-q", "-u", "origin", "main", cwd=work)
+        self._git("checkout", "-q", "-b", "feature/issue-1-x", cwd=work)
+        return work, remote
+
+    def _upstream(self, root, remote, edits):
+        """Push a commit to main from a second clone, then fetch it into the work clone."""
+        clone = os.path.join(root, "upstream")
+        self._git("clone", "-q", remote, clone, cwd=root)
+        for key, value in (("user.name", "u"), ("user.email", "u@e.com")):
+            self._git("config", key, value, cwd=clone)
+        self._write(os.path.join(clone, self.workflow), self._lines(edits))
+        self._git("commit", "-qam", "upstream workflow change", cwd=clone)
+        self._git("push", "-q", "origin", "main", cwd=clone)
+
+    def _publish(self, root, work, remote, session_base):
+        """One ensure_pr round; returns (result, comment bodies, pushed files).
+
+        The patch is posted on the issue first and re-targeted at the PR, so
+        the last body is the PR's copy.
+        """
+        from nebuko.engine.lib.agent_script.features.ensure_pr import ensure_pr as mod
+
+        bodies: list[str] = []
+
+        class _Transport:
+            def call(self, args, *, mutative=False, input_data=None, cwd=None, timeout=None):
+                joined = " ".join(args)
+                if "/comments" in joined:
+                    # Bodies go as JSON on stdin since #1526; argv kept for older paths.
+                    bodies.extend(a[len("body="):] for a in args if a.startswith("body="))
+                    if input_data:
+                        body = json.loads(input_data).get("body")
+                        if body is not None:
+                            bodies.append(body)
+
+                class _R:
+                    ok = True
+                    status = 200
+                    detail = ""
+                    payload = ""
+
+                if "default_branch" in joined:
+                    _R.payload = "main"
+                elif args[:2] == ["pr", "create"]:
+                    _R.payload = "https://github.com/acme/repo/pull/1"
+                elif "/comments" in joined:
+                    _R.payload = "https://github.com/acme/repo/issues/1#c1"
+                return _R()
+
+        real_git = mod._run_git
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(
+                patch.object(mod, "_run_git", lambda args, **kw: real_git(args, **{"cwd": work, **kw}))
+            )
+            stack.enter_context(
+                patch.object(mod, "GitHubTransport", lambda *a, **k: _Transport())
+            )
+            stack.enter_context(
+                patch.dict(
+                    os.environ,
+                    {
+                        "TARGET_NUMBER": "1",
+                        "GITHUB_REPOSITORY": "acme/repo",
+                        "RUNNER_TEMP": root,
+                    },
+                    clear=False,
+                )
+            )
+            result = mod.ensure_pr(session_base=session_base)
+        pushed = self._git("ls-tree", "-r", "--name-only", "feature/issue-1-x", cwd=remote).split()
+        return result, bodies, pushed
+
+    def test_stale_base_patch_contains_only_agent_hunks(self):
+        with tempfile.TemporaryDirectory() as root:
+            work, remote = self._setup(root)
+            session = self._git("rev-parse", "HEAD", cwd=work).strip()
+            self._write(os.path.join(work, self.workflow), self._lines([(10, "agent")]))
+            self._write(os.path.join(work, "src", "b.py"), "b = 2\n")
+            self._upstream(root, remote, [(1, "upstream")])
+            self._git("fetch", "-q", "origin", cwd=work)
+
+            result, bodies, pushed = self._publish(root, work, remote, session)
+
+            self.assertFalse(result.error, result.message)
+            self.assertIn("src/b.py", pushed)
+            # The branch keeps main's copy of the workflow file, never the edit.
+            branch_copy = self._git("show", f"feature/issue-1-x:{self.workflow}", cwd=remote)
+            self.assertNotIn("agent 10", branch_copy)
+            body = bodies[-1]
+            self.assertIn("+agent 10", body)
+            self.assertNotIn("upstream 1", body)
+            self.assertNotIn("line 1\n", body)
+            self.assertIn("Applies cleanly to `main`", body)
+            self.assertIn("Applies cleanly to `main`", result.message)
+
+    def test_conflicting_upstream_change_emits_notice(self):
+        with tempfile.TemporaryDirectory() as root:
+            work, remote = self._setup(root)
+            session = self._git("rev-parse", "HEAD", cwd=work).strip()
+            self._write(os.path.join(work, self.workflow), self._lines([(10, "agent")]))
+            self._write(os.path.join(work, "src", "b.py"), "b = 2\n")
+            self._upstream(root, remote, [(10, "upstream")])
+            self._git("fetch", "-q", "origin", cwd=work)
+
+            result, bodies, _ = self._publish(root, work, remote, session)
+
+            self.assertFalse(result.error, result.message)
+            self.assertIn("Does NOT apply to `main`", result.message)
+            body = bodies[-1]
+            self.assertIn("does **not** apply to `main`", body)
+            self.assertNotIn("```bash", body)
+
+    def test_two_rounds_on_one_branch_patch_holds_only_own_hunks(self):
+        with tempfile.TemporaryDirectory() as root:
+            work, remote = self._setup(root)
+            round_one = self._git("rev-parse", "HEAD", cwd=work).strip()
+            self._write(os.path.join(work, self.workflow), self._lines([(10, "agent")]))
+            self._write(os.path.join(work, "src", "b.py"), "b = 2\n")
+            _, first_bodies, _ = self._publish(root, work, remote, round_one)
+            self.assertIn("+agent 10", first_bodies[-1])
+
+            # The finalizer reverted the workflow edit; round two starts from the
+            # branch head it found and makes its own edit.
+            round_two = self._git("rev-parse", "HEAD", cwd=work).strip()
+            self.assertNotEqual(round_one, round_two)
+            self._write(os.path.join(work, self.workflow), self._lines([(2, "second")]))
+            result, second_bodies, _ = self._publish(root, work, remote, round_two)
+
+            self.assertFalse(result.error, result.message)
+            body = second_bodies[-1]
+            self.assertIn("+second 2", body)
+            self.assertNotIn("agent 10", body)
+            # Skip the transport's bot marker line: the anchor line comes first after it.
+            status = next(line for line in body.splitlines() if line.startswith("Diff anchor"))
+            self.assertIn(round_two[:12], status)
+            self.assertNotIn(round_one[:12], body)
+
