@@ -281,6 +281,65 @@ class TestBuild:
         assert ReportCostResolver.build().table is None
 
 
+class TestResumeCostMatchesTokens:
+    """A resumed run's metrics price the recorded tokens at the table's base rates."""
+
+    def _haiku_table(self) -> PriceTable:
+        return PriceTable(
+            source="openrouter",
+            fetched_at=1.0,
+            entries={
+                "anthropic/claude-haiku-5.5": ModelPrice(
+                    input_price=0.10,
+                    output_price=0.50,
+                    cache_read_price=0.01,
+                    cache_write_price=0.125,
+                )
+            },
+        )
+
+    def test_claude_code_id_with_cache_writes_is_priced_from_tokens(self):
+        m = Metrics(
+            run_id="run-1",
+            model_name="claude-code/haiku",
+            input_tokens=1_000_000,
+            cache_hit_tokens=200_000,
+            cache_write_tokens=100_000,
+            output_tokens=100_000,
+        )
+        # 700k × $0.10/M + 200k × $0.01/M + 100k × $0.125/M + 100k × $0.50/M
+        expected = 0.07 + 0.002 + 0.0125 + 0.05
+        assert _resolver(self._haiku_table()).effective_cost(m) == pytest.approx(expected)
+
+    def test_resumed_run_entries_sum_to_their_token_cost(self):
+        first = Metrics(
+            run_id="run-1",
+            model_name="claude-haiku-5-5",
+            input_tokens=1_000_000,
+            cache_hit_tokens=200_000,
+            cache_write_tokens=100_000,
+            output_tokens=100_000,
+        )
+        resumed = Metrics(
+            run_id="run-1",
+            model_name="claude-haiku-5-5",
+            input_tokens=500_000,
+            output_tokens=50_000,
+        )
+        resolver = _resolver(self._haiku_table())
+        total = resolver.effective_cost(first) + resolver.effective_cost(resumed)
+        # first: 0.1345 (as above); resumed: 500k × $0.10/M + 50k × $0.50/M
+        assert total == pytest.approx(0.1345 + 0.05 + 0.025)
+
+    def test_cache_write_tokens_survive_a_dict_round_trip(self):
+        m = Metrics(run_id="run-1", model_name="x", cache_write_tokens=42)
+        assert Metrics.from_dict(m.to_dict()).cache_write_tokens == 42
+
+    def test_legacy_record_without_cache_write_prices_as_before(self):
+        legacy = {"model_name": "claude-code/haiku", "input_tokens": 1_000_000, "output_tokens": 0}
+        assert _resolver(self._haiku_table()).effective_cost(legacy) == pytest.approx(0.10)
+
+
 def _import_guard_script(lib: Path) -> str:
     """Import the base-deps-safe chain with ``openhands``/``litellm`` blocked.
 
