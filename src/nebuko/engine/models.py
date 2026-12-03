@@ -104,6 +104,12 @@ class NebukoManifest(BaseModel):
     #: Extra env names the ``run_tests`` child may inherit: exact names or ``prefix*``.
     test_env: list[str] | None = None
 
+    @field_validator("access", mode="before")
+    @classmethod
+    def _check_access(cls, value: object) -> list[str]:
+        """Drop invalid ``access`` entries with a warning; the engine never reads them."""
+        return _keep_access_repos(value)
+
     @field_validator("test_env", mode="before")
     @classmethod
     def _check_test_env(cls, value: object) -> list[str] | None:
@@ -251,6 +257,12 @@ class PersonalManifest(BaseModel):
 
     agent_config: str | None = None
     access: list[str] = Field(default_factory=list)
+
+    @field_validator("access", mode="before")
+    @classmethod
+    def _check_access(cls, value: object) -> list[str]:
+        """Drop invalid ``access`` entries with a warning; a typo must not stop the run."""
+        return _keep_access_repos(value)
 
     @classmethod
     def load(cls, path: Path) -> tuple["PersonalManifest", list[str]]:
@@ -938,6 +950,28 @@ _SECRET_NAME_MARKERS = ("TOKEN", "PASSWORD", "SECRET", "CREDENTIAL", "KEY")
 
 #: ``test_env`` entries: an exact env name, or a ``prefix*`` ending in one ``*``.
 _TEST_ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\*?")
+
+# Same shape the workflow's token step checks before it sends ``extra_repos``.
+_ACCESS_REPO_RE = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
+
+
+def _keep_access_repos(value: object) -> list[str]:
+    """Return the ``owner/repo`` strings in ``value``; warn once naming what was dropped."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        log.warning("access must be a list of owner/repo names; ignoring %r", value)
+        return []
+    kept: list[str] = []
+    dropped: list[object] = []
+    for entry in value:
+        if isinstance(entry, str) and _ACCESS_REPO_RE.fullmatch(entry):
+            kept.append(entry)
+        else:
+            dropped.append(entry)
+    if dropped:
+        log.warning("access: ignoring entries that are not owner/repo names: %r", dropped)
+    return kept
 _TEST_ENV_MAX_ENTRIES = 64
 #: Engine credentials no ``test_env`` entry can pass, exact or prefix (issue #1511).
 _TEST_ENV_DENY_NAMES = frozenset({"GH_TOKEN", "GITHUB_TOKEN", "GH_PAT"})
