@@ -156,7 +156,8 @@ The project's `access:` key lists the extra `owner/repo` repositories the run
 asks for, for example `access: [acme/docs]`. The token step reads it from
 `.nebuko/nebuko.yaml` at the run's commit and sends it to the broker as
 `extra_repos`. With no `access:`, no request body is sent. It is a request only:
-each listed repository must still opt in with `.nebuko/access.yaml`, and the
-run's ref must be the default branch. The token step reads the file with
-`yq`, or with `python3` and PyYAML; if neither is available it skips the list
-with a notice.
+the broker grants a listed repository only if it opts in with
+`.nebuko/access.yaml` and the run's ref is the default branch. The personal lane
+uses the same rules for its own `access:` list in `nebuko-personal`. The token
+step reads the file with `yq` (v4) or `python3` with PyYAML; if neither parses
+it, it skips the list with a notice.

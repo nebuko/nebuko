@@ -950,6 +950,15 @@ _SECRET_NAME_MARKERS = ("TOKEN", "PASSWORD", "SECRET", "CREDENTIAL", "KEY")
 
 #: ``test_env`` entries: an exact env name, or a ``prefix*`` ending in one ``*``.
 _TEST_ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\*?")
+_TEST_ENV_MAX_ENTRIES = 64
+#: Engine credentials no ``test_env`` entry can pass, exact or prefix (issue #1511).
+_TEST_ENV_DENY_NAMES = frozenset({"GH_TOKEN", "GITHUB_TOKEN", "GH_PAT"})
+#: Engine credentials and lane values. ``NEBUKO_`` is denied except the step's own
+#: values (``_TEST_STEP_ENV_NAMES``), which the allow-list passes anyway.
+_TEST_ENV_DENY_PREFIXES = ("ACTIONS_", "CLAUDE_CODE_", "ANTHROPIC_", "WORKFLOW_", "NEBUKO_")
+#: A prefix entry that nests with one of these is refused whole. ``GITHUB_`` joins
+#: only here: exact ``GITHUB_*`` names stay opt-in-able, prefixes may not sweep them.
+_TEST_ENV_PREFIX_GUARDS = (*_TEST_ENV_DENY_PREFIXES, "GITHUB_")
 
 # Same shape the workflow's token step checks before it sends ``extra_repos``.
 _ACCESS_REPO_RE = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
@@ -972,15 +981,6 @@ def _keep_access_repos(value: object) -> list[str]:
     if dropped:
         log.warning("access: ignoring entries that are not owner/repo names: %r", dropped)
     return kept
-_TEST_ENV_MAX_ENTRIES = 64
-#: Engine credentials no ``test_env`` entry can pass, exact or prefix (issue #1511).
-_TEST_ENV_DENY_NAMES = frozenset({"GH_TOKEN", "GITHUB_TOKEN", "GH_PAT"})
-#: Engine credentials and lane values. ``NEBUKO_`` is denied except the step's own
-#: values (``_TEST_STEP_ENV_NAMES``), which the allow-list passes anyway.
-_TEST_ENV_DENY_PREFIXES = ("ACTIONS_", "CLAUDE_CODE_", "ANTHROPIC_", "WORKFLOW_", "NEBUKO_")
-#: A prefix entry that nests with one of these is refused whole. ``GITHUB_`` joins
-#: only here: exact ``GITHUB_*`` names stay opt-in-able, prefixes may not sweep them.
-_TEST_ENV_PREFIX_GUARDS = (*_TEST_ENV_DENY_PREFIXES, "GITHUB_")
 
 
 def _test_child_env(

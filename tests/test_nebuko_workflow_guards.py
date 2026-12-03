@@ -134,12 +134,23 @@ def test_guard3_does_not_block_non_human_actors_without_claude_token(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_caller_pat_fast_path_gates_oidc_broker():
+def _caller_pat_step(job):
     doc = yaml.safe_load(WORKFLOW.read_text())
-    for job in ("run-task", "agent-metrics"):
-        steps = {s.get("id"): s for s in doc["jobs"][job]["steps"] if s.get("id")}
-        env = steps["caller_pat"]["env"]
-        assert env["CALLER_PAT"] == "${{ secrets.GH_PAT }}"
-        # run-task also reads the caller's credential map (secret only; agent-metrics has none).
-        assert set(env) <= ({"CALLER_PAT", "CALLER_CREDENTIALS"} if job == "run-task" else {"CALLER_PAT"})
-        assert steps["gh_token"]["if"] == "steps.caller_pat.outputs.present != 'true'"
+    return {s.get("id"): s for s in doc["jobs"][job]["steps"] if s.get("id")}
+
+
+def test_caller_pat_fast_path_gates_oidc_broker():
+    steps = _caller_pat_step("agent-metrics")
+    assert steps["caller_pat"]["env"] == {"CALLER_PAT": "${{ secrets.GH_PAT }}"}
+    assert steps["gh_token"]["if"] == "steps.caller_pat.outputs.present != 'true'"
+
+
+# Waits on the human-applied nebuko-task-logs/workflow-patch.diff (AGENTS.md), so not strict.
+@pytest.mark.xfail(strict=False, reason="run-task caller_pat env gains CALLER_CREDENTIALS once the workflow patch is applied")
+def test_run_task_caller_pat_forwards_credentials_secret_only():
+    steps = _caller_pat_step("run-task")
+    assert steps["caller_pat"]["env"] == {
+        "CALLER_PAT": "${{ secrets.GH_PAT }}",
+        "CALLER_CREDENTIALS": "${{ secrets.NEBUKO_CREDENTIALS }}",
+    }
+    assert steps["gh_token"]["if"] == "steps.caller_pat.outputs.present != 'true'"

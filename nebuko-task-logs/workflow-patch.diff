@@ -47,7 +47,7 @@ index 9367c12..8086227 100644
                run: |
                  # Never fail the job: every failure path falls back to a static token.
                  TOKEN=""
-@@ -366,9 +384,35 @@ jobs:
+@@ -366,9 +384,36 @@ jobs:
                      -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
                      "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=nebuko-broker" | jq -r '.value // empty' 2>/dev/null || true)
                    if [ -n "$OIDC_JWT" ]; then
@@ -67,6 +67,7 @@ index 9367c12..8086227 100644
 +                      else
 +                        echo "::notice::Neither yq nor python3 with PyYAML is available: the project's access: list is not read"
 +                      fi
++                      [ -n "$ACCESS_JSON" ] || echo "::notice::.nebuko/nebuko.yaml could not be parsed (yq v4 or python3 with PyYAML needed): the access: list is not read"
 +                    fi
 +                    EXTRA_BODY=""
 +                    if [ -n "$ACCESS_JSON" ]; then
