@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from nebuko.engine.lib.loop_step import LOOP_STEP_ENV
-from nebuko.engine.lib.workflow_state import lane_from_env
 from nebuko.engine.lib.resolve_config.features.resolve_route.agent_config_resolver import (
     personal_snapshot_scope,
 )
@@ -213,7 +212,9 @@ class StepDriver:
                     StopReason.TOKEN_EXPIRED if _is_auth_error(exc) else StopReason.PROBE_FAILED
                 )
                 self._post_stop_notice(
-                    reason, _NoticeContext(step_index=1, elapsed_s=self._clock() - started)
+                    reason,
+                    _NoticeContext(step_index=1, elapsed_s=self._clock() - started),
+                    lane=_outcome_lane(outcome),
                 )
             return outcome
         index = 1
@@ -226,7 +227,7 @@ class StepDriver:
                 outcome = self._run_step(index, looping=True)
                 continue
             if reason in _DRIVER_NOTICE_REASONS:
-                self._post_stop_notice(reason, notice_ctx)
+                self._post_stop_notice(reason, notice_ctx, lane=_outcome_lane(outcome))
             return outcome
 
     def _boundary(
@@ -276,12 +277,14 @@ class StepDriver:
 
         Path(step_prompt_path()).unlink(missing_ok=True)
 
-    def _post_stop_notice(self, reason: StopReason, ctx: "_NoticeContext") -> None:
+    def _post_stop_notice(
+        self, reason: StopReason, ctx: "_NoticeContext", *, lane: str | None
+    ) -> None:
         from nebuko.engine.lib.prepare_comment import BOT_MARKER
 
         approve_gate = (
             "`/nebuko approve gate --personal`"
-            if lane_from_env(os.environ) == "user-repo"
+            if lane == "user-repo"
             else "`/nebuko approve gate`"
         )
         text = _NOTICE_TEXT[reason].format(
@@ -336,6 +339,11 @@ _NOTICE_TEXT: dict[StopReason, str] = {
 def _continues(outcome: RunOutcome) -> bool:
     """True for a step that completed and may hand over to the next one."""
     return ExitCode(outcome.exit_code) is ExitCode.ADVANCE and outcome.skip_kind is None
+
+
+def _outcome_lane(outcome: RunOutcome) -> str | None:
+    """The run's lane as recorded in its state, not the process environment."""
+    return getattr(outcome.state, "lane", None)
 
 
 def _is_auth_error(exc: BaseException) -> bool:

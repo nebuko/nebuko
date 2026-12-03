@@ -382,24 +382,27 @@ class TestStaleGateFixturesAreSilent:
         assert state.gate is None
         assert self._notice(state) is None
 
-    def test_an_armed_gate_already_decided_at_its_step_owes_nothing(self):
+    def test_a_gate_re_armed_at_its_step_after_a_decision_still_notifies(self):
         from nebuko.engine.lib.workflow_state.sub_domains.gate_decision.gate_decision import (
             GateDecision,
         )
         from nebuko.engine.lib.workflow_state.sub_domains.gate_lock.gate_lock import GateLock
         from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
 
-        decision = GateDecision(
-            status="approved", workflow="default", target_step="plan",
+        rejected = GateDecision(
+            status="rejected", workflow="default", target_step="plan",
             decided_by="olivier-norture", decided_at="2026-11-29T07:50:31Z",
         )
         state = WorkflowState(
             workflow="default", step="plan", lane="user-repo",
-            gate=GateLock(step="plan"), gate_decision=decision,
-            gate_history=[decision],
+            gate=GateLock(step="plan"), gate_decision=rejected,
+            gate_history=[rejected],
         )
 
-        assert self._notice(state) is None
+        notice = self._notice(state)
+        assert notice is not None and notice.gate_pending
+        assert notice.step == "plan"
+        assert "approve gate --personal" in notice.render()
 
     def test_run4_implement_state_with_approved_plan_decision_owes_nothing(self):
         from pathlib import Path

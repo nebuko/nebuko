@@ -653,14 +653,13 @@ class TestStopNoticeLaneFlag:
     def _posted(self, monkeypatch, lane: str | None) -> str:
         from nebuko.engine.step_driver import StepDriver, StopReason, _NoticeContext
 
-        if lane is None:
-            monkeypatch.delenv("WORKFLOW_LANE", raising=False)
-        else:
-            monkeypatch.setenv("WORKFLOW_LANE", lane)
+        monkeypatch.setenv("WORKFLOW_LANE", "user-repo" if lane is None else "shared")
         posted: list[str] = []
         driver = StepDriver.__new__(StepDriver)
         driver._notify = posted.append
-        driver._post_stop_notice(StopReason.STEP_CAP, _NoticeContext(step_index=3, elapsed_s=60))
+        driver._post_stop_notice(
+            StopReason.STEP_CAP, _NoticeContext(step_index=3, elapsed_s=60), lane=lane
+        )
         assert len(posted) == 1
         return posted[0]
 

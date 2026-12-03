@@ -3460,8 +3460,9 @@ class Engine:
 
         Step-scoped like the resolver's check (issue #1301): a lock armed on a
         step the workflow has since moved past is stale and owes no approval.
-        A lock whose step already has an approved or rejected decision in the
-        state (issue #1493, item 3) is likewise not waiting for a human.
+        The notice names a gate only while the workflow is held at its step
+        (issue #1493, item 3). Past decisions are not consulted: a gate re-armed
+        at the same step after a rejection is a real hold.
         """
         from nebuko.engine.lib.resolve_config.features.resolve_route.resolve_route import (  # noqa: PLC0415
             _gate_pending as step_gate_pending,
@@ -3469,11 +3470,8 @@ class Engine:
 
         if not step_gate_pending(state):
             return False
-        decided = [state.gate_decision, *state.gate_history]
-        return not any(
-            decision is not None and decision.target_step == state.gate.step
-            for decision in decided
-        )
+        gate = state.gate
+        return gate is not None and state.step == gate.step
 
     def _step_skip_kind(
         self, resolved: Any, route_key: str | None = None
