@@ -355,6 +355,20 @@ class TestUnsubscribeOnSeed:
 
         assert "the author olivier-norture is not muted" in caplog.text
 
+    def test_unknown_login_does_not_claim_the_author_is_unmuted(
+        self, tmp_path, workspace, monkeypatch, caplog
+    ):
+        engine = self._engine_with_adapter(tmp_path, workspace, monkeypatch, login="")
+        engine.env["GH_PAT"] = "ghs_installation"
+
+        with caplog.at_level("WARNING"):
+            engine._unsubscribe_thread()
+
+        assert (
+            "token login unknown, cannot confirm the author olivier-norture is muted"
+        ) in caplog.text
+        assert "is not muted" not in caplog.text
+
     def test_the_authors_own_token_does_not_warn(self, tmp_path, workspace, monkeypatch, caplog):
         engine = self._engine_with_adapter(tmp_path, workspace, monkeypatch)
         engine.env["GH_PAT"] = "ghp_author"

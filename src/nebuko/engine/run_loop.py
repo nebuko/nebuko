@@ -3350,10 +3350,17 @@ class Engine:
         login = self.adapter.token_login().strip()
         if login and login.lower() == author.lower():
             return
+        if not login:
+            log.warning(
+                "[phase:resolve_config] mute applied; token login unknown, "
+                "cannot confirm the author %s is muted",
+                author,
+            )
+            return
         log.warning(
             "[phase:resolve_config] muted %s; the author %s is not muted "
             "(the token is not the author's own)",
-            login or "unknown account",
+            login,
             author,
         )
 

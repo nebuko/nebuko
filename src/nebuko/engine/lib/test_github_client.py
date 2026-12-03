@@ -427,15 +427,14 @@ class TestUnsubscribeIssue:
 
     @patch("nebuko.engine.lib.github_client.subprocess.run")
     def test_names_the_bot_login_when_rest_user_is_refused(self, mock_run, capsys):
+        calls = []
+
         def answer(cmd, **_kwargs):
+            calls.append(cmd)
             if any("viewer { login }" in arg for arg in cmd):
                 return MagicMock(returncode=0, stdout="nebuko-app[bot]\n", stderr="")
             if "graphql" in cmd:
                 return MagicMock(returncode=0, stdout=_response("SUBSCRIBED"), stderr="")
-            if "/user" in cmd:
-                return MagicMock(
-                    returncode=1, stdout="", stderr="Resource not accessible by integration"
-                )
             return MagicMock(returncode=0, stdout="I_node1", stderr="")
 
         mock_run.side_effect = answer
@@ -443,6 +442,7 @@ class TestUnsubscribeIssue:
         assert unsubscribe_issue("owner/repo", 42, transport=_transport()) is False
 
         assert "nebuko-app[bot]" in capsys.readouterr().err
+        assert not any("/user" in arg for cmd in calls for arg in cmd)
 
     @patch("nebuko.engine.lib.github_client.subprocess.run")
     def test_token_login_reads_graphql_viewer(self, mock_run):
