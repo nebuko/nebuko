@@ -345,3 +345,55 @@ class TestStaleGateNoticeIsSilent:
         )
 
         assert self._notice(state) is None
+
+
+class TestStaleGateFixturesAreSilent:
+    """The two persisted states from the #1493 personal run, replayed offline.
+
+    Run 4 (end of ``implement``) still carries the armed ``plan`` lock, and run 7
+    (``review``) has none. Neither may owe an approval notice; the lock that
+    owes one is the one armed on the step the workflow is held at.
+    """
+
+    def _load(self, name):
+        from pathlib import Path
+
+        from nebuko.engine.lib import replay
+
+        path = Path(replay.__file__).parent / "fixtures" / name
+        return replay.load_state_from_text(path.read_text())
+
+    def _notice(self, state):
+        return TestStaleGateNoticeIsSilent()._notice(state)
+
+    def test_run4_armed_plan_lock_at_implement_owes_nothing(self):
+        from nebuko.engine.lib.resolve_config.features.resolve_route.resolve_route import (
+            _gate_pending,
+        )
+
+        state = self._load("workflow_state_issue1493_stale_gate_run4.json")
+
+        assert state.step == "implement"
+        assert state.gate is not None and state.gate.armed()
+        assert _gate_pending(state) is False
+        assert self._notice(state) is None
+
+    def test_run7_without_a_lock_owes_nothing(self):
+        state = self._load("workflow_state_issue1493_stale_gate_run7.json")
+
+        assert state.gate is None
+        assert self._notice(state) is None
+
+    def test_armed_plan_lock_held_at_plan_still_names_plan(self):
+        from nebuko.engine.lib.workflow_state.sub_domains.gate_lock.gate_lock import GateLock
+        from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
+
+        state = WorkflowState(
+            workflow="default", step="plan", lane="user-repo",
+            gate=GateLock(step="plan"),
+        )
+        notice = self._notice(state)
+
+        assert notice is not None
+        assert notice.step == "plan"
+        assert "approve gate --personal" in notice.render()
