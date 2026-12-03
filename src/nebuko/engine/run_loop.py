@@ -1263,7 +1263,7 @@ class Engine:
             history: Sequence[CommentEntry] = list(
                 self.adapter.load_history(limit=self.history_limit)
             )
-            self._unsubscribe_on_seed(history)
+            self._unsubscribe_thread()
 
             self._enter(phases, "guards")
             # A bot comment on a user-repo thread belongs to the personal job (issue
@@ -3315,14 +3315,17 @@ class Engine:
         except Exception as exc:  # noqa: BLE001 - a notice must not abort a run
             log.warning("[phase:publish] human-action notice failed: %s", exc)
 
-    def _unsubscribe_on_seed(self, history: Sequence[CommentEntry]) -> None:
-        """Mute the engine's notifications on a thread's first run (opt-out: ``unsubscribe_on_start``).
+    def _unsubscribe_thread(self) -> None:
+        """Mute the token's notifications on this thread (opt-out: ``unsubscribe_on_start``).
 
-        Only the seed run (empty thread) unsubscribes; the thread stays ignored
-        afterwards. Best-effort: a failure is logged and never aborts the run.
+        Runs on every run, not only the seed: the mute is idempotent, so a seed
+        run whose mute failed gets another try. Best-effort: a failure is logged
+        and never aborts the run.
         """
-        if history or not self._manifest().unsubscribe_on_start:
+        if not self._manifest().unsubscribe_on_start:
             return
+        if not os.environ.get("GH_PAT"):
+            log.warning("[phase:resolve_config] GH_PAT is not set: the author will not be muted")
         try:
             if not self.adapter.unsubscribe_thread():
                 log.warning("[phase:resolve_config] issue unsubscribe did not apply")

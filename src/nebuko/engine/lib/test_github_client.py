@@ -382,6 +382,15 @@ class TestLabels:
         assert "/repos/owner/repo/issues/42/labels" in args
 
 
+def _response(state: str) -> str:
+    return json.dumps(
+        {"data": {"updateSubscription": {"subscribable": {"viewerSubscription": state}}}}
+    )
+
+
+_IGNORED_RESPONSE = _response("IGNORED")
+
+
 class TestUnsubscribeIssue:
     """Test unsubscribe_issue: mutes the token's own thread, never raises."""
 
@@ -389,7 +398,7 @@ class TestUnsubscribeIssue:
     def test_reads_node_id_then_sets_ignored_state(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="I_node1"),
-            MagicMock(returncode=0, stdout="{}"),
+            MagicMock(returncode=0, stdout=_IGNORED_RESPONSE),
         ]
 
         assert unsubscribe_issue("owner/repo", 42, transport=_transport()) is True
@@ -400,6 +409,20 @@ class TestUnsubscribeIssue:
         assert "graphql" in second
         assert "state: IGNORED" in " ".join(second)
         assert "id=I_node1" in second
+
+    @patch("nebuko.engine.lib.github_client.subprocess.run")
+    def test_ok_but_not_ignored_returns_false_and_reports_state_and_login(self, mock_run, capsys):
+        mock_run.side_effect = [
+            MagicMock(returncode=0, stdout="I_node1"),
+            MagicMock(returncode=0, stdout=_response("SUBSCRIBED")),
+            MagicMock(returncode=0, stdout="nebuko-bot\n"),
+        ]
+
+        assert unsubscribe_issue("owner/repo", 42, transport=_transport()) is False
+
+        err = capsys.readouterr().err
+        assert "SUBSCRIBED" in err
+        assert "nebuko-bot" in err
 
     @patch("nebuko.engine.lib.github_client.subprocess.run")
     def test_failure_returns_false_without_raising(self, mock_run):

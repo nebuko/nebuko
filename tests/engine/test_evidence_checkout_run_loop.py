@@ -307,31 +307,42 @@ class TestUnsubscribeOnSeed:
     def test_seed_run_unsubscribes_by_default(self, tmp_path, workspace, monkeypatch):
         engine = self._engine_with_adapter(tmp_path, workspace, monkeypatch)
 
-        engine._unsubscribe_on_seed([])
+        engine._unsubscribe_thread()
 
         engine.adapter.unsubscribe_thread.assert_called_once_with()
 
-    def test_later_runs_do_not_unsubscribe(self, tmp_path, workspace, monkeypatch):
+    def test_later_runs_retry_the_unsubscribe(self, tmp_path, workspace, monkeypatch):
         engine = self._engine_with_adapter(tmp_path, workspace, monkeypatch)
 
-        engine._unsubscribe_on_seed([MagicMock()])
+        engine._unsubscribe_thread()
+        engine._unsubscribe_thread()
 
-        engine.adapter.unsubscribe_thread.assert_not_called()
+        assert engine.adapter.unsubscribe_thread.call_count == 2
 
     def test_the_manifest_can_turn_it_off(self, tmp_path, workspace, monkeypatch):
         (workspace / ".nebuko").mkdir(exist_ok=True)
         (workspace / ".nebuko" / "nebuko.yaml").write_text("unsubscribe_on_start: false\n")
         engine = self._engine_with_adapter(tmp_path, workspace, monkeypatch)
 
-        engine._unsubscribe_on_seed([])
+        engine._unsubscribe_thread()
 
         engine.adapter.unsubscribe_thread.assert_not_called()
+
+    def test_missing_gh_pat_warns_without_failing(self, tmp_path, workspace, monkeypatch, caplog):
+        monkeypatch.delenv("GH_PAT", raising=False)
+        engine = self._engine_with_adapter(tmp_path, workspace, monkeypatch)
+
+        with caplog.at_level("WARNING"):
+            engine._unsubscribe_thread()
+
+        assert "the author will not be muted" in caplog.text
+        engine.adapter.unsubscribe_thread.assert_called_once_with()
 
     def test_a_failure_never_aborts_the_run(self, tmp_path, workspace, monkeypatch):
         engine = self._engine_with_adapter(tmp_path, workspace, monkeypatch)
         engine.adapter.unsubscribe_thread.side_effect = RuntimeError("boom")
 
-        engine._unsubscribe_on_seed([])  # must not raise
+        engine._unsubscribe_thread()  # must not raise
 
 
 class TestMergeBaseBeforeTests:
