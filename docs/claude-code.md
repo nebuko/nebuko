@@ -102,13 +102,13 @@ nebuko init claude-code-repo --update --pin      # pin to the current release co
 token (`gh auth refresh -s workflow`). A repo that follows `latest` is reported as
 having nothing to update unless you pass `--pin`.
 
-The template repository `nebuko/nebuko-personal-template` is refreshed by the
-`internal-publish-personal-template` release job on each stable release. The job renders
-the template with that release's commit SHA as the workflow pin and pushes it. Maintainers
-can run the same render by hand:
+The template repository `nebuko/nebuko-personal-template` is static: its caller
+workflow follows the moving `latest` tag, so it is not republished on each release. A
+maintainer publishes it once by rendering it with the engine and pushing the result.
+The default render ref is `latest`:
 
 ```bash
-nebuko init claude-code-repo --render-to ./nebuko-personal-template --render-ref <full-sha>
+nebuko init claude-code-repo --render-to ./nebuko-personal-template
 ```
 
 ### Dispatch payload fields
