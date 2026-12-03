@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 from nebuko.engine.finalize import OutputContract
+from nebuko.engine.ledger import LEDGER_RETRY_PROMPT
 
 from .base import (
     BuiltAgent,
@@ -283,21 +284,35 @@ class ClaudeCodeClosingChannel:
         self, session: Any, contract: OutputContract | None
     ) -> ClosingResult:
         sink: FinalizeSink = session.sink
-        sink.reset()
-        sink.require_report = True
         prompt = CLOSING_PROMPT.format(
             sections=contract.prompt_block() if contract is not None else ""
         )
-        session.set_tool_policy(frozenset({FINALIZE_TOOL}))
-        try:
-            drive_turn(session, prompt)
-        except Exception as error:  # noqa: BLE001 - degrade, never abort
-            log.warning("[phase:agent] claude finalize turn failed: %s", error)
-            return ClosingResult()
-        finally:
-            session.set_tool_policy(None)
-            sink.require_report = False
-        return sink.result() or ClosingResult()
+        result = ClosingResult()
+        # One retry for a ledger-less report, then a visible notice (ADR-0016, #1313).
+        for attempt in (1, 2):
+            sink.reset()
+            sink.require_report = True
+            session.set_tool_policy(frozenset({FINALIZE_TOOL}))
+            try:
+                drive_turn(session, prompt)
+            except Exception as error:  # noqa: BLE001 - degrade, never abort
+                log.warning("[phase:agent] claude finalize turn failed: %s", error)
+                return ClosingResult()
+            finally:
+                session.set_tool_policy(None)
+                sink.require_report = False
+            recorded = sink.result()
+            if recorded is None or contract is None or not contract.ledger_gap(recorded.report):
+                return recorded or ClosingResult()
+            result = recorded
+            if attempt == 1:
+                log.warning("[phase:agent] claude finalize report has no ledger rows; retrying once")
+                prompt = f"{prompt}\n\n{LEDGER_RETRY_PROMPT}"
+        log.error("[phase:agent] claude finalize report has no ledger rows after retry; noting it")
+        return ClosingResult(
+            report=contract.with_ledger_notice(result.report),
+            outcome=result.outcome,
+        )
 
 
 class ClaudeCodeStats:

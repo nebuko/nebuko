@@ -37,6 +37,7 @@ steps:
           },
         )
         Without turn_outcome.agent_call the hand-off is lost: the engine routes typed calls only.
+      - Write the `requirements` field as the ledger table (header `ID | Kind | Statement | Source | Origin`, one R/K/NG/Q row per requirement); a report without ledger rows is refused.
       - Do not plan yet. The engine's closing turn asks only for this step's report (the context request): the delegate has not run yet, so there is nothing to plan from.
       - A rejected tool call is a call-shape error, not the delegate's answer — fix the call and retry it.
     # The full Planning skill is injected on the role prompt's agent config; on
@@ -60,7 +61,7 @@ steps:
         - name: requirements
           collapsed: true
           required: true
-          description: The requirements ledger (R/K/NG/Q table with source and origin). Every later step references these IDs.
+          description: The requirements ledger, a markdown table with the header `ID | Kind | Statement | Source | Origin` (Kind is requirement, constraint, non-goal or quality goal; IDs R, K, NG, Q). Every later step references these IDs.
 
   - name: context
     agent: context
@@ -68,6 +69,10 @@ steps:
 
   - name: plan
     agent: architect
+    inputs:
+      requirements:
+        ref: analyze.requirements
+        required: false
     prompt: |
       Planning turn: @@context has returned. Follow the Planning skill: emit the single planning artifact (or revise it if your context has a `## Human Gate Decision`), then end with `finalize(turn_outcome={appreciation:'approved', complexity:…})` on the same turn. Never `hold` on this gated step.
     next: implement
