@@ -22,6 +22,8 @@ No step between `analyze` and `plan` records *what the plan must satisfy*. Const
 
 **Deferral syntax (per-ID).** A coverage row defers exactly its own ledger ID with an in-cell `deferred: <reason>` marker in the `Covered by` cell, e.g. `| R3 | deferred: lives in a future lint rule | — |`. Deferral never exempts IDs absent from the table: each enforced ID must be either covered or explicitly deferred. A future lint rule over workflow configs is deferred (out of scope here); no new dependencies.
 
+**Amendment (#1472).** The canonical table is the five-column `ID | Kind | Statement | Source | Origin`. The parser also accepts the four-column `ID | Statement | Source | Origin` form models emit, taking the kind from the ID prefix. A required `requirements` section with no ledger row is refused once through the closing-channel retry, then posted with a missing-ledger notice.
+
 ## Consequences
 
 - Every R/K in an issue has at least one named plan decision and one named test or check, or an explicit `deferred` reason.
