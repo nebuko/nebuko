@@ -302,10 +302,8 @@ class TestStaleGateNoticeIsSilent:
 
     def _notice(self, state):
         from nebuko.engine.lib.config import HumanActionNotice
-        from nebuko.engine.lib.resolve_config.features.resolve_route.resolve_route import (
-            _gate_pending,
-        )
         from nebuko.engine.lib.workflow_state import Appreciation, TurnOutcome
+        from nebuko.engine.run_loop import Engine
 
         outcome = TurnOutcome(
             status="completed", appreciation=Appreciation.APPROVED, note="",
@@ -317,7 +315,7 @@ class TestStaleGateNoticeIsSilent:
             target="olivier-norture",
             step=state.step,
             workflow=state.workflow,
-            gate_pending=_gate_pending(state),
+            gate_pending=Engine._gate_pending(state),
             personal=state.lane == "user-repo",
         )
 
@@ -382,6 +380,43 @@ class TestStaleGateFixturesAreSilent:
         state = self._load("workflow_state_issue1493_stale_gate_run7.json")
 
         assert state.gate is None
+        assert self._notice(state) is None
+
+    def test_an_armed_gate_already_decided_at_its_step_owes_nothing(self):
+        from nebuko.engine.lib.workflow_state.sub_domains.gate_decision.gate_decision import (
+            GateDecision,
+        )
+        from nebuko.engine.lib.workflow_state.sub_domains.gate_lock.gate_lock import GateLock
+        from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
+
+        decision = GateDecision(
+            status="approved", workflow="default", target_step="plan",
+            decided_by="olivier-norture", decided_at="2026-11-29T07:50:31Z",
+        )
+        state = WorkflowState(
+            workflow="default", step="plan", lane="user-repo",
+            gate=GateLock(step="plan"), gate_decision=decision,
+            gate_history=[decision],
+        )
+
+        assert self._notice(state) is None
+
+    def test_run4_implement_state_with_approved_plan_decision_owes_nothing(self):
+        from pathlib import Path
+
+        from nebuko.engine.lib import replay
+        from nebuko.engine.lib.workflow_state.sub_domains.gate_decision.gate_decision import (
+            GateDecision,
+        )
+
+        path = Path(replay.__file__).parent / "fixtures" / "workflow_state_issue1493_stale_gate_run4.json"
+        state = replay.load_state_from_text(path.read_text())
+        decision = GateDecision(
+            status="approved", workflow="default", target_step="plan",
+            decided_by="olivier-norture", decided_at="2026-11-29T07:50:31Z",
+        )
+        state = state.model_copy(update={"gate_decision": decision, "gate_history": [decision]})
+
         assert self._notice(state) is None
 
     def test_armed_plan_lock_held_at_plan_still_names_plan(self):
