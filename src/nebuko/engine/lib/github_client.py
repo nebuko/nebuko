@@ -634,10 +634,25 @@ def _viewer_subscription(payload: str) -> Optional[str]:
     return ((update.get("subscribable") or {}).get("viewerSubscription")) or None
 
 
-def _token_login(transport: GitHubTransport) -> str:
-    """The login the token acts as, for log lines that name the muted account."""
-    result = transport.call(["api", "user", "--jq", ".login"], mutative=False)
-    return result.payload.strip() or "unknown account"
+def token_login(token: Optional[str] = None, *, transport: Optional[GitHubTransport] = None) -> str:
+    """The login the token acts as, or ``""`` when GitHub does not say.
+
+    Uses GraphQL ``viewer``: REST ``/user`` refuses installation tokens, which
+    would leave the bot's own login unnamed.
+    """
+    transport = transport or _default_transport(token)
+    result = transport.call(
+        [
+            "api",
+            "graphql",
+            "-f",
+            "query=query { viewer { login } }",
+            "--jq",
+            ".data.viewer.login // empty",
+        ],
+        mutative=False,
+    )
+    return result.payload.strip() if result.ok else ""
 
 
 def unsubscribe_issue(
@@ -676,7 +691,8 @@ def unsubscribe_issue(
         return True
     reason = f"viewerSubscription={state}" if result.ok else result.detail
     print(
-        f"Issue {issue_number} not unsubscribed as {_token_login(transport)}: {reason}",
+        f"Issue {issue_number} not unsubscribed as "
+        f"{token_login(transport=transport) or 'unknown account'}: {reason}",
         file=sys.stderr,
     )
     return False

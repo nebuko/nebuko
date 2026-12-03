@@ -3324,13 +3324,38 @@ class Engine:
         """
         if not self._manifest().unsubscribe_on_start:
             return
-        if not os.environ.get("GH_PAT"):
-            log.warning("[phase:resolve_config] GH_PAT is not set: the author will not be muted")
         try:
             if not self.adapter.unsubscribe_thread():
                 log.warning("[phase:resolve_config] issue unsubscribe did not apply")
+            else:
+                self._warn_if_author_not_muted()
         except Exception as exc:  # noqa: BLE001 - a mute must not abort a run
             log.warning("[phase:resolve_config] issue unsubscribe failed: %s", exc)
+
+    def _warn_if_author_not_muted(self) -> None:
+        """Log once per run when the muted token is not the thread's author.
+
+        The mute acts on the token's account; only the author's own token mutes
+        the author, so any other token leaves the author notified.
+        """
+        state = self._previous_state()
+        issue_author = getattr(getattr(state, "issue", None), "author", None)
+        author = (
+            (self.env.get("TRIGGER_AUTHOR_LOGIN") or "").strip()
+            or str(issue_author or "").strip()
+            or self._trigger_author(state)
+        )
+        if not author:
+            return
+        login = self.adapter.token_login().strip()
+        if login and login.lower() == author.lower():
+            return
+        log.warning(
+            "[phase:resolve_config] muted %s; the author %s is not muted "
+            "(the token is not the author's own)",
+            login or "unknown account",
+            author,
+        )
 
     def _set_status(self, status: "RunStatus | None") -> None:
         """Publish this run's status through the adapter (issue #1336).

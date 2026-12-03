@@ -299,9 +299,10 @@ class TestExecInputs:
 class TestUnsubscribeOnSeed:
     """The engine mutes its own notifications on a thread's seed run (opt-out: manifest)."""
 
-    def _engine_with_adapter(self, tmp_path, workspace, monkeypatch):
+    def _engine_with_adapter(self, tmp_path, workspace, monkeypatch, login="olivier-norture"):
         engine = _engine(tmp_path, workspace, monkeypatch)
         monkeypatch.setattr(engine.adapter, "unsubscribe_thread", MagicMock(return_value=True))
+        monkeypatch.setattr(engine.adapter, "token_login", MagicMock(return_value=login))
         return engine
 
     def test_seed_run_unsubscribes_by_default(self, tmp_path, workspace, monkeypatch):
@@ -328,15 +329,60 @@ class TestUnsubscribeOnSeed:
 
         engine.adapter.unsubscribe_thread.assert_not_called()
 
-    def test_missing_gh_pat_warns_without_failing(self, tmp_path, workspace, monkeypatch, caplog):
-        monkeypatch.delenv("GH_PAT", raising=False)
-        engine = self._engine_with_adapter(tmp_path, workspace, monkeypatch)
+    def test_bot_token_with_a_human_author_warns(self, tmp_path, workspace, monkeypatch, caplog):
+        engine = self._engine_with_adapter(
+            tmp_path, workspace, monkeypatch, login="nebuko-app[bot]"
+        )
+        engine.env["GH_PAT"] = "ghs_installation"
 
         with caplog.at_level("WARNING"):
             engine._unsubscribe_thread()
 
-        assert "the author will not be muted" in caplog.text
+        assert (
+            "muted nebuko-app[bot]; the author olivier-norture is not muted "
+            "(the token is not the author's own)"
+        ) in caplog.text
         engine.adapter.unsubscribe_thread.assert_called_once_with()
+
+    def test_app_token_warns_even_without_gh_pat(self, tmp_path, workspace, monkeypatch, caplog):
+        engine = self._engine_with_adapter(
+            tmp_path, workspace, monkeypatch, login="nebuko-app[bot]"
+        )
+        engine.env.pop("GH_PAT", None)
+
+        with caplog.at_level("WARNING"):
+            engine._unsubscribe_thread()
+
+        assert "the author olivier-norture is not muted" in caplog.text
+
+    def test_the_authors_own_token_does_not_warn(self, tmp_path, workspace, monkeypatch, caplog):
+        engine = self._engine_with_adapter(tmp_path, workspace, monkeypatch)
+        engine.env["GH_PAT"] = "ghp_author"
+
+        with caplog.at_level("WARNING"):
+            engine._unsubscribe_thread()
+
+        assert "is not muted" not in caplog.text
+        engine.adapter.token_login.assert_called_once_with()
+
+    def test_trigger_author_login_overrides_the_thread_author(
+        self, tmp_path, workspace, monkeypatch, caplog
+    ):
+        engine = self._engine_with_adapter(tmp_path, workspace, monkeypatch)
+        engine.env["TRIGGER_AUTHOR_LOGIN"] = "alice"
+
+        with caplog.at_level("WARNING"):
+            engine._unsubscribe_thread()
+
+        assert "the author alice is not muted" in caplog.text
+
+    def test_a_failed_mute_skips_the_author_check(self, tmp_path, workspace, monkeypatch):
+        engine = self._engine_with_adapter(tmp_path, workspace, monkeypatch)
+        engine.adapter.unsubscribe_thread.return_value = False
+
+        engine._unsubscribe_thread()
+
+        engine.adapter.token_login.assert_not_called()
 
     def test_a_failure_never_aborts_the_run(self, tmp_path, workspace, monkeypatch):
         engine = self._engine_with_adapter(tmp_path, workspace, monkeypatch)
