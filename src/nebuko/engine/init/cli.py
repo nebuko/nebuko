@@ -19,8 +19,11 @@ from typing import Callable, Sequence
 from nebuko.engine.init.claude_code_repo import (
     DEFAULT_PIN_REF,
     USER_REPO_NAME,
+    render_to,
     run_claude_code_repo,
+    run_update,
 )
+from nebuko.engine.init.personal_template import MOVING_REF
 from nebuko.engine.init.core import SecretTarget
 from nebuko.engine.init.ports import (
     InitAnswers,
@@ -158,12 +161,44 @@ def _run_claude_code_repo(argv: Sequence[str]) -> int:
     parser.add_argument(
         "--pin-ref",
         dest="pin_ref",
-        default=DEFAULT_PIN_REF,
-        help=f"nebuko ref whose commit SHA the workflow pins (default: {DEFAULT_PIN_REF})",
+        default=None,
+        help=f"nebuko ref whose commit SHA the workflow pins (default: {DEFAULT_PIN_REF}; "
+        "with --update, the repo's current pin)",
+    )
+    parser.add_argument(
+        "--update",
+        action="store_true",
+        help="re-render the workflow in your existing repo and open a pull request for it",
+    )
+    parser.add_argument(
+        "--pin",
+        action="store_true",
+        help="with --update: pin the workflow to the current release commit (rewrites latest)",
+    )
+    parser.add_argument(
+        "--render-to",
+        dest="render_to",
+        metavar="DIR",
+        help="write the template files to DIR, with no GitHub calls (publishes the template)",
+    )
+    parser.add_argument(
+        "--render-ref",
+        dest="render_ref",
+        default=MOVING_REF,
+        help=f"with --render-to: a full commit SHA or {MOVING_REF} (default: {MOVING_REF})",
     )
     args = parser.parse_args(list(argv))
+    if args.render_to and (args.update or args.pin):
+        parser.error("--render-to cannot be combined with --update or --pin")
+    if args.pin and not args.update:
+        parser.error("--pin requires --update")
     print(WORDMARK)
-    code, message = run_claude_code_repo(args.pin_ref)
+    if args.render_to:
+        code, message = render_to(args.render_to, args.render_ref)
+    elif args.update:
+        code, message = run_update(args.pin_ref, pin_release=args.pin)
+    else:
+        code, message = run_claude_code_repo(args.pin_ref or DEFAULT_PIN_REF)
     print(message, file=sys.stderr if code else sys.stdout)
     return code
 

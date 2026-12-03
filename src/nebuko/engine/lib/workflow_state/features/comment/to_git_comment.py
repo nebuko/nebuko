@@ -93,6 +93,20 @@ def wrap_script_comment(step: str, state: WorkflowState, body: str) -> str:
         f"{body}"
     )
 
+def script_evidence_marker(step: str) -> str:
+    """Marker of a script step's separate output comment (state-less, never a step completion)."""
+    return f"<!-- bot-command-{step}-evidence -->"
+
+
+_EVIDENCE_MARKER_RE = re.compile(r"<!--\s*bot-command-([A-Za-z0-9_\-]+)-evidence\s*-->")
+
+
+def script_evidence_step(body: str) -> str | None:
+    """The step a separate script-evidence comment belongs to, or None."""
+    match = _EVIDENCE_MARKER_RE.search(body or "")
+    return match.group(1) if match else None
+
+
 def _strip_md_emphasis(line: str) -> str:
     """Strip surrounding * / _ emphasis markers from a line (up to two pairs)."""
     stripped = line.strip()

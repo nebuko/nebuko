@@ -121,6 +121,29 @@ class GitIdempotency:
             return [line for line in lines[1:] if line]
         return []
 
+    def branch_has_own_commits(self, branch: str, base: str) -> bool:
+        """Whether ``branch`` holds commits that ``origin/<base>`` lacks.
+
+        Both the local and the remote-tracking tip are checked: a stale local
+        ref must not hide commits the remote branch carries. A probe that
+        cannot answer counts as "has commits", so nothing is reset on doubt.
+        """
+        tips = []
+        for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
+            try:
+                self._run_git(["rev-parse", "--verify", "-q", ref])
+            except RuntimeError:
+                continue
+            tips.append(ref)
+        if not tips:
+            return True
+        for ref in tips:
+            try:
+                self._run_git(["merge-base", "--is-ancestor", ref, f"origin/{base}"])
+            except RuntimeError:
+                return True
+        return False
+
     def base_already_merged(self, branch: str, base: str) -> bool:  # @stub-protected
         """Whether ``branch`` already contains ``origin/<base>``.
 

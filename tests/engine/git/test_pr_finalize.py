@@ -27,8 +27,10 @@ def ensure_pr_result(monkeypatch):
         issue_number: int | None = None,
         repo: str = "",
         issue_repo: str = "",
+        session_base: str = "",
     ) -> EnsurePrResult:
         calls.append(dry_run)
+        holder["session_base"] = session_base
         holder["issue_title"] = issue_title
         holder["interrupted"] = interrupted
         holder["issue_number"] = issue_number

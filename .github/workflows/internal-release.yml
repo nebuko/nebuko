@@ -21,7 +21,7 @@ jobs:
             asset: nebuko-linux-amd64
           - os: macos-latest
             asset: nebuko-macos-arm64
-          - os: macos-13
+          - os: macos-15-intel
             asset: nebuko-macos-amd64
           - os: windows-latest
             asset: nebuko-windows-amd64.exe
@@ -53,3 +53,21 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/${{ matrix.asset }}
+
+  # Moves the `latest` tag, which the personal template's caller follows. Stable tags
+  # only: a pre-release such as v1.2.0-rc1 must not move it. This job touches that one tag.
+  move-latest-tag:
+    needs: build
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+      - name: Move the latest tag to this release commit
+        run: |
+          git tag -f latest "$GITHUB_SHA"
+          git push --force origin "refs/tags/latest:refs/tags/latest"
