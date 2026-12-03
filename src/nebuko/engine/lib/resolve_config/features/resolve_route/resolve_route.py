@@ -487,7 +487,14 @@ def _gate_pending(prev_state: Optional["WorkflowState"]) -> bool:
     return not gate.step or not current or gate.step == current
 
 
-def _human_gate_hold_result(step: str, note: str = "") -> dict:
+def _lane_is_personal(prev_state: Optional["WorkflowState"]) -> bool:
+    """True when the recorded run is on the personal (``user-repo``) lane (#1493)."""
+    return getattr(prev_state, "lane", None) == "user-repo"
+
+
+def _human_gate_hold_result(
+    step: str, note: str = "", personal: bool = False
+) -> dict:
     """The SKIP_AGENT result that keeps a gated step parked (issues #887, #1003).
 
     A persisted ``human_gate`` hold must block auto-advance on every routing
@@ -498,11 +505,13 @@ def _human_gate_hold_result(step: str, note: str = "") -> dict:
     The verdict carries ``SKIP_KIND: human_gate_hold`` (issue #1003): without
     it the guard phase classified the skip as ``CONFIG_ERROR`` and exited 20
     instead of the deliberate hold exit 10. ``note`` appends an optional
-    human-facing hint (e.g. a spent consult budget).
+    human-facing hint (e.g. a spent consult budget). ``personal`` flags both
+    commands on a personal-lane run, where the flagless form is refused.
     """
+    flag = " --personal" if personal else ""
     reason = (
-        f"human_gate:{step} held — use /nebuko approve gate or "
-        "/nebuko reject gate"
+        f"human_gate:{step} held — use /nebuko approve gate{flag} or "
+        f"/nebuko reject gate{flag}"
     )
     if note:
         reason = f"{reason} ({note})"
@@ -1459,7 +1468,9 @@ def _resolve_outcome_path(
         if reject_route is not None:
             return reject_route
         return _human_gate_hold_result(
-            armed.step or prev_state.step or "", _consult_exhausted_note(prev_state)
+            armed.step or prev_state.step or "",
+            _consult_exhausted_note(prev_state),
+            personal=_lane_is_personal(prev_state),
         )
 
     config = _route_config_from_prefs(prev_state, prefs)
@@ -1540,7 +1551,9 @@ def _resolve_outcome_path(
         if outcome is not None and outcome.status == TurnStatus.COMPLETED:
             # A completed gate step with no verdict leaves the gate armed.
             if _step_declares_human_gate(prev_state, workflows_dir, local_workflows_dir):
-                return _human_gate_hold_result(prev_state.step or "")
+                return _human_gate_hold_result(
+                    prev_state.step or "", personal=_lane_is_personal(prev_state)
+                )
         return _awaiting_input_result(prev_state, outcome)
     config["task"] = prev_state.agent or ""
     return config
@@ -2672,6 +2685,7 @@ def _resolve_bot_fallback_path(
         return _human_gate_hold_result(
             armed.step or getattr(prev_state, "step", "") or "",
             _consult_exhausted_note(prev_state),
+            personal=_lane_is_personal(prev_state),
         )
 
     if prev_state is None:

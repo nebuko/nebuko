@@ -1,0 +1,56 @@
+{
+  "run_id": 4,
+  "schema_version": 6,
+  "workflow": "default",
+  "step": "implement",
+  "agent": "dev",
+  "phase": "action",
+  "lane": "user-repo",
+  "history": [
+    {
+      "step": "plan",
+      "agent": "architect",
+      "position": [
+        {
+          "workflow": "default",
+          "step": "plan"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved"
+      }
+    }
+  ],
+  "gate_decision": {
+    "status": "approved",
+    "workflow": "default",
+    "target_step": "plan",
+    "decided_by": "olivier-norture",
+    "decided_at": "2026-11-27T09:42:20Z",
+    "position": [
+      {
+        "workflow": "default",
+        "step": "plan"
+      }
+    ]
+  },
+  "gate_history": [
+    {
+      "status": "approved",
+      "workflow": "default",
+      "target_step": "plan",
+      "decided_by": "olivier-norture",
+      "decided_at": "2026-11-27T09:42:20Z",
+      "position": [
+        {
+          "workflow": "default",
+          "step": "plan"
+        }
+      ]
+    }
+  ],
+  "gate": {
+    "step": "plan"
+  }
+}

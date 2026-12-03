@@ -103,6 +103,7 @@ from nebuko.engine.lib.workflow_state import (
     PullRequestInfo,
     TurnOutcome,
     TurnStatus,
+    is_fresh_run,
 )
 from nebuko.engine.lib.resolve_config.features.resolve_route.agent_config_resolver import (
     personal_snapshot_child_env,
@@ -2532,12 +2533,18 @@ class Engine:
         and is posted for human-started runs only, so loop continuations stay
         quiet. Marker-led and trigger-safe; best-effort.
         """
+        announced = self._announced_config_line()
+        carry = announced
         lines = [str(self._get(resolved, "LANE_NOTICE") or "").strip()]
         if not _is_bot_trigger(trigger):
-            lines.append(str(self._get(resolved, "AGENT_CONFIG_NOTICE") or "").strip())
+            config_line = str(self._get(resolved, "AGENT_CONFIG_NOTICE") or "").strip()
+            if config_line and config_line != announced:
+                lines.append(config_line)
+                carry = config_line
             lines.append(str(self._get(resolved, "CHECKOUT_NOTICE") or "").strip())
         lines = [line for line in lines if line]
         if not lines:
+            self._carry_config_announced(resolved, carry)
             return None
         marker = _load_bridge_module("prepare_comment").BOT_MARKER
         notice = _neutralize_agent_triggers(
@@ -2547,8 +2554,32 @@ class Engine:
             self.adapter.post(notice)
         except Exception as exc:  # noqa: BLE001 - the notice is best-effort
             log.warning("[phase:prompt] run notice failed: %s", exc)
+            self._carry_config_announced(resolved, announced)
             return None
+        self._carry_config_announced(resolved, carry)
         return notice
+
+    @staticmethod
+    def _carry_config_announced(resolved: Any, announced: str) -> None:
+        """Hand the config line this run has put on the thread to the agent child (#1493).
+
+        Carried only when it was posted (or was already on the thread): a step
+        whose line was skipped on a bot trigger must not mark it announced.
+        """
+        if isinstance(resolved, dict):
+            resolved["AGENT_CONFIG_ANNOUNCED"] = announced
+
+    def _announced_config_line(self) -> str:
+        """The config line this run already announced (issue #1493).
+
+        A fresh ``run workflow`` command starts a new run, so it announces again.
+        Otherwise the persisted copy holds the line while the run continues; a
+        run that stopped has cleared it. Legacy states load with "".
+        """
+        if is_fresh_run(self.env):
+            return ""
+        state = self._previous_state()
+        return str(getattr(state, "agent_config_announced", "") or "")
 
     # @stub-protected
     def _post_refusal_notice(self, reason: str) -> str | None:
@@ -3395,6 +3426,7 @@ class Engine:
             workflow=workflow,
             unresolved=unresolved,
             gate_pending=gate_pending,
+            personal=state is not None and state.lane == "user-repo",
         )
 
     def _notice_identity(
@@ -3426,12 +3458,18 @@ class Engine:
 
         Step-scoped like the resolver's check (issue #1301): a lock armed on a
         step the workflow has since moved past is stale and owes no approval.
+        The notice names a gate only while the workflow is held at its step
+        (issue #1493, item 3). Past decisions are not consulted: a gate re-armed
+        at the same step after a rejection is a real hold.
         """
         from nebuko.engine.lib.resolve_config.features.resolve_route.resolve_route import (  # noqa: PLC0415
             _gate_pending as step_gate_pending,
         )
 
-        return step_gate_pending(state)
+        if not step_gate_pending(state):
+            return False
+        gate = state.gate
+        return gate is not None and state.step == gate.step
 
     def _step_skip_kind(
         self, resolved: Any, route_key: str | None = None

@@ -184,6 +184,12 @@ class AnswerFooter:
             IN_PROGRESS:          ``""`` (hint segment omitted entirely)
         """
         if status is FooterStatus.GATE_ARMED:
+            # The personal lane refuses the flagless form (issue #1493).
+            if state.lane == "user-repo":
+                return (
+                    "approve or reject: /nebuko approve gate --personal"
+                    "|/nebuko reject gate --personal"
+                )
             return "approve or reject: /nebuko approve|reject gate"
         if status is FooterStatus.AWAITING_INPUT:
             return "reply then /nebuko resume"

@@ -271,5 +271,21 @@ class TestHints(unittest.TestCase):
         self.assertFalse(footer.endswith("|"))
 
 
+class TestPersonalLaneGateHint(unittest.TestCase):
+    """A personal-lane footer flags each gate command it names (issue #1493)."""
+
+    def test_project_lane_hint_is_byte_identical(self):
+        hint = AnswerFooter().render_hint(FooterStatus.GATE_ARMED, _state(lane=None))
+        self.assertEqual(hint, "approve or reject: /nebuko approve|reject gate")
+
+    def test_personal_lane_hint_flags_approve_and_reject(self):
+        hint = AnswerFooter().render_hint(FooterStatus.GATE_ARMED, _state(lane="user-repo"))
+        self.assertEqual(
+            hint,
+            "approve or reject: /nebuko approve gate --personal"
+            "|/nebuko reject gate --personal",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
