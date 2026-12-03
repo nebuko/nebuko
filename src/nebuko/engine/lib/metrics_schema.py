@@ -32,6 +32,9 @@ class Metrics:
             prompt cache. A subset of ``input_tokens`` in the inclusive
             (OpenAI/litellm) shape; see ADR 0014 for the inclusive/exclusive
             guard.
+        cache_write_tokens: Cumulative input tokens written to the provider's
+            prompt cache. Persisted so report-time pricing matches the run's
+            cost; 0 for comments recorded before it existed.
         reasoning_tokens: Cumulative reasoning tokens generated during the run.
             A subset of ``output_tokens``.
         cost: Total LLM cost for the run in USD, as reported by the SDK
@@ -88,6 +91,7 @@ class Metrics:
     max_context_window: int = 0
     cache_hit_rate: float = 0.0
     cache_hit_tokens: int = 0
+    cache_write_tokens: int = 0
     reasoning_tokens: int = 0
     cost: float = 0.0
     complexity: str = "N/A"

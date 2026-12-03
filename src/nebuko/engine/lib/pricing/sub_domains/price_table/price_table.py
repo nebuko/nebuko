@@ -9,6 +9,7 @@ Prices are normalized to **USD per 1M tokens**, matching ``LLMConfig`` units, so
 a config price and a table price can be merged per field without unit surgery.
 """
 
+import re
 import time
 from typing import Optional
 
@@ -16,6 +17,14 @@ from pydantic import BaseModel
 
 #: OpenRouter quotes prices in USD per token; config/table prices are per 1M.
 TOKENS_PER_PRICE_UNIT: int = 1_000_000
+
+#: A dash-separated Anthropic id (``claude-haiku-5-5``) and the table's dotted key
+#: (``anthropic/claude-haiku-5.5``). Claude Code and harness ids use the former.
+_ANTHROPIC_DASHED_ID = re.compile(r"^claude-(haiku|sonnet|opus)-(\d+)-(\d+)$")
+
+#: A bare Claude Code tier (``claude-code/haiku``) with no version; it resolves to
+#: the newest table entry of that family (see ``PriceTable._latest_anthropic_tier``).
+_CLAUDE_CODE_TIER = re.compile(r"^claude-code/(haiku|sonnet|opus)$")
 
 #: OpenRouter pricing key → our canonical field name.
 _OPENROUTER_PRICE_KEYS: dict[str, str] = {
@@ -137,7 +146,20 @@ class PriceTable(BaseModel):
         for candidate in normalize_model_id(model_path):
             if candidate in self.entries:
                 return self.entries[candidate]
+        tier = _CLAUDE_CODE_TIER.match(model_path)
+        if tier:
+            return self._latest_anthropic_tier(tier.group(1))
         return self._match_by_basename(model_path)
+
+    def _latest_anthropic_tier(self, family: str) -> Optional[ModelPrice]:
+        """The newest ``anthropic/claude-<family>-<maj>.<min>`` entry, or ``None``."""
+        pattern = re.compile(rf"^anthropic/claude-{family}-(\d+)\.(\d+)$")
+        versions = {}
+        for model_id, price in self.entries.items():
+            found = pattern.match(model_id)
+            if found:
+                versions[(int(found.group(1)), int(found.group(2)))] = price
+        return versions[max(versions)] if versions else None
 
     def _match_by_basename(self, model_path: str) -> Optional[ModelPrice]:
         """Fall back to an unambiguous basename match.
@@ -172,7 +194,16 @@ def normalize_model_id(model_path: str) -> list[str]:
     candidates.extend(
         alias
         for candidate in candidates
-        for alias in _vendor_aliases(candidate)
+        for alias in _vendor_aliases(candidate) + _anthropic_aliases(candidate)
         if alias not in candidates
     )
     return candidates
+
+
+def _anthropic_aliases(model_id: str) -> list[str]:
+    """The table's dotted ``anthropic/`` key for a dash-separated Claude id."""
+    found = _ANTHROPIC_DASHED_ID.match(_basename(model_id))
+    if not found:
+        return []
+    family, major, minor = found.groups()
+    return [f"anthropic/claude-{family}-{major}.{minor}"]
