@@ -21,6 +21,7 @@ from nebuko.engine.lib.github_client import (
     minimize_comment,
     ensure_bot_marker,
     remove_label_from_issue,
+    token_login,
     unsubscribe_issue,
 )
 
@@ -382,6 +383,15 @@ class TestLabels:
         assert "/repos/owner/repo/issues/42/labels" in args
 
 
+def _response(state: str) -> str:
+    return json.dumps(
+        {"data": {"updateSubscription": {"subscribable": {"viewerSubscription": state}}}}
+    )
+
+
+_IGNORED_RESPONSE = _response("IGNORED")
+
+
 class TestUnsubscribeIssue:
     """Test unsubscribe_issue: mutes the token's own thread, never raises."""
 
@@ -389,7 +399,7 @@ class TestUnsubscribeIssue:
     def test_reads_node_id_then_sets_ignored_state(self, mock_run):
         mock_run.side_effect = [
             MagicMock(returncode=0, stdout="I_node1"),
-            MagicMock(returncode=0, stdout="{}"),
+            MagicMock(returncode=0, stdout=_IGNORED_RESPONSE),
         ]
 
         assert unsubscribe_issue("owner/repo", 42, transport=_transport()) is True
@@ -400,6 +410,52 @@ class TestUnsubscribeIssue:
         assert "graphql" in second
         assert "state: IGNORED" in " ".join(second)
         assert "id=I_node1" in second
+
+    @patch("nebuko.engine.lib.github_client.subprocess.run")
+    def test_ok_but_not_ignored_returns_false_and_reports_state_and_login(self, mock_run, capsys):
+        mock_run.side_effect = [
+            MagicMock(returncode=0, stdout="I_node1"),
+            MagicMock(returncode=0, stdout=_response("SUBSCRIBED")),
+            MagicMock(returncode=0, stdout="nebuko-bot\n"),
+        ]
+
+        assert unsubscribe_issue("owner/repo", 42, transport=_transport()) is False
+
+        err = capsys.readouterr().err
+        assert "SUBSCRIBED" in err
+        assert "nebuko-bot" in err
+
+    @patch("nebuko.engine.lib.github_client.subprocess.run")
+    def test_names_the_bot_login_when_rest_user_is_refused(self, mock_run, capsys):
+        calls = []
+
+        def answer(cmd, **_kwargs):
+            calls.append(cmd)
+            if any("viewer { login }" in arg for arg in cmd):
+                return MagicMock(returncode=0, stdout="nebuko-app[bot]\n", stderr="")
+            if "graphql" in cmd:
+                return MagicMock(returncode=0, stdout=_response("SUBSCRIBED"), stderr="")
+            return MagicMock(returncode=0, stdout="I_node1", stderr="")
+
+        mock_run.side_effect = answer
+
+        assert unsubscribe_issue("owner/repo", 42, transport=_transport()) is False
+
+        assert "nebuko-app[bot]" in capsys.readouterr().err
+        assert not any("/user" in arg for cmd in calls for arg in cmd)
+
+    @patch("nebuko.engine.lib.github_client.subprocess.run")
+    def test_token_login_reads_graphql_viewer(self, mock_run):
+        mock_run.return_value = MagicMock(returncode=0, stdout="octocat\n", stderr="")
+
+        assert token_login(transport=_transport()) == "octocat"
+        assert "viewer" in " ".join(mock_run.call_args[0][0])
+
+    @patch("nebuko.engine.lib.github_client.subprocess.run")
+    def test_token_login_is_empty_when_viewer_fails(self, mock_run):
+        mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="HTTP 401")
+
+        assert token_login(transport=_transport()) == ""
 
     @patch("nebuko.engine.lib.github_client.subprocess.run")
     def test_failure_returns_false_without_raising(self, mock_run):

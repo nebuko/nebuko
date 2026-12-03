@@ -383,6 +383,11 @@ class GitHubAdapter:  # structurally satisfies adapters.base.PlatformAdapter
         return bool(client.unsubscribe_issue(repo, self._issue_number()))
 
     # @stub-protected
+    def token_login(self) -> str:
+        """The login the token acts as, or ``""`` when it cannot be read."""
+        return str(self._client_handle().token_login() or "")
+
+    # @stub-protected
     def set_status(self, status: RunStatus) -> None:
         """Apply the run-status label, creating it when the repo lacks it (#1336).
 

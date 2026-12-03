@@ -1264,7 +1264,7 @@ class Engine:
             history: Sequence[CommentEntry] = list(
                 self.adapter.load_history(limit=self.history_limit)
             )
-            self._unsubscribe_on_seed(history)
+            self._unsubscribe_thread()
 
             self._enter(phases, "guards")
             # A bot comment on a user-repo thread belongs to the personal job (issue
@@ -3344,19 +3344,54 @@ class Engine:
         except Exception as exc:  # noqa: BLE001 - a notice must not abort a run
             log.warning("[phase:publish] human-action notice failed: %s", exc)
 
-    def _unsubscribe_on_seed(self, history: Sequence[CommentEntry]) -> None:
-        """Mute the engine's notifications on a thread's first run (opt-out: ``unsubscribe_on_start``).
+    def _unsubscribe_thread(self) -> None:
+        """Mute the token's notifications on this thread (opt-out: ``unsubscribe_on_start``).
 
-        Only the seed run (empty thread) unsubscribes; the thread stays ignored
-        afterwards. Best-effort: a failure is logged and never aborts the run.
+        Runs on every run, not only the seed: the mute is idempotent, so a seed
+        run whose mute failed gets another try. Best-effort: a failure is logged
+        and never aborts the run.
         """
-        if history or not self._manifest().unsubscribe_on_start:
+        if not self._manifest().unsubscribe_on_start:
             return
         try:
             if not self.adapter.unsubscribe_thread():
                 log.warning("[phase:resolve_config] issue unsubscribe did not apply")
+            else:
+                self._warn_if_author_not_muted()
         except Exception as exc:  # noqa: BLE001 - a mute must not abort a run
             log.warning("[phase:resolve_config] issue unsubscribe failed: %s", exc)
+
+    def _warn_if_author_not_muted(self) -> None:
+        """Log once per run when the muted token is not the thread's author.
+
+        The mute acts on the token's account; only the author's own token mutes
+        the author, so any other token leaves the author notified.
+        """
+        state = self._previous_state()
+        issue_author = getattr(getattr(state, "issue", None), "author", None)
+        author = (
+            (self.env.get("TRIGGER_AUTHOR_LOGIN") or "").strip()
+            or str(issue_author or "").strip()
+            or self._trigger_author(state)
+        )
+        if not author:
+            return
+        login = self.adapter.token_login().strip()
+        if login and login.lower() == author.lower():
+            return
+        if not login:
+            log.warning(
+                "[phase:resolve_config] mute applied; token login unknown, "
+                "cannot confirm the author %s is muted",
+                author,
+            )
+            return
+        log.warning(
+            "[phase:resolve_config] muted %s; the author %s is not muted "
+            "(the token is not the author's own)",
+            login,
+            author,
+        )
 
     def _set_status(self, status: "RunStatus | None") -> None:
         """Publish this run's status through the adapter (issue #1336).

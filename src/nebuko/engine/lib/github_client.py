@@ -622,6 +622,39 @@ _IGNORE_THREAD_MUTATION = (
 )
 
 
+def _viewer_subscription(payload: str) -> Optional[str]:
+    """The ``viewerSubscription`` state in an ``updateSubscription`` response, if any."""
+    try:
+        data = json.loads(payload)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    update = (data.get("data") or {}).get("updateSubscription") or {}
+    return ((update.get("subscribable") or {}).get("viewerSubscription")) or None
+
+
+def token_login(token: Optional[str] = None, *, transport: Optional[GitHubTransport] = None) -> str:
+    """The login the token acts as, or ``""`` when GitHub does not say.
+
+    Uses GraphQL ``viewer``: REST ``/user`` refuses installation tokens, which
+    would leave the bot's own login unnamed.
+    """
+    transport = transport or _default_transport(token)
+    result = transport.call(
+        [
+            "api",
+            "graphql",
+            "-f",
+            "query=query { viewer { login } }",
+            "--jq",
+            ".data.viewer.login // empty",
+        ],
+        mutative=False,
+    )
+    return result.payload.strip() if result.ok else ""
+
+
 def unsubscribe_issue(
     repo: str,
     issue_number: int,
@@ -632,8 +665,10 @@ def unsubscribe_issue(
 ) -> bool:
     """Mute the token's own notifications on an issue thread.
 
-    Acts on the account the token posts as, not on the issue author. Idempotent,
-    and a failure is logged and returned as ``False``, never raised.
+    Acts on the account the token posts as, not on the issue author. Returns
+    ``True`` only when GitHub reports the thread as ``IGNORED``; otherwise the
+    observed state and the token's login are logged to stderr and ``False`` is
+    returned. Never raises.
     """
     if dry_run:
         return True
@@ -651,9 +686,15 @@ def unsubscribe_issue(
         ["api", "graphql", "-f", f"query={_IGNORE_THREAD_MUTATION}", "-f", f"id={node_id}"],
         mutative=True,
     )
-    if result.ok:
+    state = _viewer_subscription(result.payload) if result.ok else None
+    if state == "IGNORED":
         return True
-    print(f"Error unsubscribing from issue {issue_number}: {result.detail}", file=sys.stderr)
+    reason = f"viewerSubscription={state}" if result.ok else result.detail
+    print(
+        f"Issue {issue_number} not unsubscribed as "
+        f"{token_login(transport=transport) or 'unknown account'}: {reason}",
+        file=sys.stderr,
+    )
     return False
 
 
