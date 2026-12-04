@@ -6289,3 +6289,28 @@ class TestGateReleasedWhenTheWorkflowMovesOn:
         )
 
         assert notice is not None and notice.kind == "awaiting_approval"
+
+
+class TestRealHoldNoticeNamesHeldStep:
+    """A real hold names the step it holds, with the lane's flag (issue #1493, item 3)."""
+
+    def test_a_real_hold_names_the_held_step(self, tmp_path):
+        from nebuko.engine.lib.workflow_state.sub_domains.gate_lock.gate_lock import GateLock
+        from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
+
+        engine = _engine(tmp_path)
+        state = WorkflowState(
+            workflow="default", step="plan", agent="architect",
+            lane="user-repo", gate=GateLock(step="plan"),
+        )
+
+        notice = engine.human_action_notice(
+            turn_outcome=_outcome("approved"),
+            agent_ran=True,
+            state=state,
+            resolved={"WORKFLOW_NAME": "default", "WORKFLOW_STEP": "plan"},
+        )
+
+        assert notice is not None and notice.gate_pending and notice.step == "plan"
+        assert notice.personal is True
+        assert "approve gate --personal" in notice.render()

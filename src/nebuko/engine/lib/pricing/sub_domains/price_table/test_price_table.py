@@ -225,3 +225,38 @@ class TestModelPriceEffectiveCacheRead:
 
 def test_tokens_per_price_unit_matches_config_convention():
     assert TOKENS_PER_PRICE_UNIT == 1_000_000
+
+
+class TestAnthropicAliases:
+    """Claude Code and harness ids resolve to the table's dotted ``anthropic/`` keys."""
+
+    def _table(self) -> PriceTable:
+        return PriceTable(
+            source="openrouter",
+            fetched_at=1.0,
+            entries={
+                "anthropic/claude-haiku-5.5": ModelPrice(input_price=0.10, output_price=0.50),
+                "anthropic/claude-sonnet-5.5": ModelPrice(input_price=3.0, output_price=15.0),
+                "anthropic/claude-sonnet-4.5": ModelPrice(input_price=2.0, output_price=10.0),
+            },
+        )
+
+    def test_dashed_claude_id_gains_the_dotted_anthropic_alias(self):
+        assert "anthropic/claude-haiku-5.5" in normalize_model_id("claude-haiku-5-5")
+
+    def test_dashed_id_under_a_route_prefix_gains_the_alias(self):
+        assert "anthropic/claude-sonnet-5.5" in normalize_model_id(
+            "claude-code/claude-sonnet-5-5"
+        )
+
+    def test_non_claude_id_gets_no_anthropic_alias(self):
+        assert not any(c.startswith("anthropic/") for c in normalize_model_id("gpt-5.5"))
+
+    def test_dashed_claude_id_matches_the_table(self):
+        assert self._table().match("claude-haiku-5-5").input_price == pytest.approx(0.10)
+
+    def test_bare_claude_code_tier_resolves_to_the_newest_family_entry(self):
+        assert self._table().match("claude-code/sonnet").input_price == pytest.approx(3.0)
+
+    def test_bare_claude_code_tier_without_table_entry_is_unknown(self):
+        assert self._table().match("claude-code/opus") is None

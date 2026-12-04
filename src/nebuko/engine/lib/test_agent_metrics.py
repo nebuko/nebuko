@@ -355,7 +355,7 @@ class TestMetricsSchema(unittest.TestCase):
         expected_keys = {
             "run_id", "model_name", "agent_role", "input_tokens", "output_tokens",
             "max_context_window", "cache_hit_rate", "cache_hit_tokens",
-            "reasoning_tokens", "cost",
+            "cache_write_tokens", "reasoning_tokens", "cost",
             "complexity", "tool_call_latency_ms", "agent_runtime_ms",
             "agent_runtimes_per_call_ms", "nb_tool_calls", "tool_call_error_rate",
             "start_time", "end_time", "tool_calls_per_tool", "errors_per_tool",

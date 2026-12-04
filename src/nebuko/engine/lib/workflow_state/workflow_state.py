@@ -309,6 +309,10 @@ class WorkflowState(BaseModel):
     # Carried forward by every transition; None on legacy blobs.
     lane: Optional[str] = None  # @stub-protected
     credential_owner: Optional[str] = None  # @stub-protected
+    # The agent-config line this run already announced (issue #1493). Kept while
+    # the run continues and cleared when it stops, so its later steps stay quiet
+    # and the next run announces again. Legacy blobs load with "".
+    agent_config_announced: str = ""
     # Set when the starter re-baselines a user-repo lane (ADR 0017): the lane and
     # owner it moved off, and the human who did it. Rendered in the footer.
     lane_changed_from: Optional[str] = None

@@ -620,5 +620,32 @@ class TestGateArmingFromTheWorkflowDefinition(unittest.TestCase):
         self.assertEqual(gated, ["plan"])
 
 
+class TestGateHoldReasonLaneFlag(unittest.TestCase):
+    """The gate-hold reason names the flagged commands on a personal lane (#1493)."""
+
+    def test_project_lane_reason_is_unchanged(self):
+        from nebuko.engine.lib.resolve_config.features.resolve_route.resolve_route import (
+            _human_gate_hold_result,
+        )
+
+        reason = _human_gate_hold_result("plan")["REASON"]
+        self.assertEqual(
+            reason, "human_gate:plan held — use /nebuko approve gate or /nebuko reject gate"
+        )
+
+    def test_personal_lane_reason_flags_both_commands(self):
+        from nebuko.engine.lib.resolve_config.features.resolve_route.resolve_route import (
+            _human_gate_hold_result,
+        )
+
+        reason = _human_gate_hold_result("plan", personal=True)["REASON"]
+        self.assertEqual(
+            reason,
+            "human_gate:plan held — use /nebuko approve gate --personal or "
+            "/nebuko reject gate --personal",
+        )
+        self.assertNotIn("<!--", reason)
+
+
 if __name__ == "__main__":
     unittest.main()

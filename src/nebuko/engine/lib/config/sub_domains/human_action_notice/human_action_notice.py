@@ -47,7 +47,7 @@ _LINES = {
     ),
     AWAITING_INPUT: (
         "{ping}{subject} is paused{where} and needs your input. Run "
-        '`/nebuko resume --feedback "<your feedback>"` to continue.'
+        '`/nebuko resume{personal} --feedback "<your feedback>"` to continue.'
     ),
     WORKFLOW_COMPLETE: (
         "{ping}{subject} has finished{where}. Please review the result."
@@ -58,6 +58,23 @@ _RESUME_ACTION = "run `/nebuko resume` to continue"
 _GATE_ACTION = (
     "run `/nebuko approve gate` to approve or `/nebuko reject gate` to reject"
 )
+# The personal-lane flag rides on every command a notice names (issue #1493):
+# the flagless form is refused on a ``user-repo`` run (lane stickiness, #1479).
+_PERSONAL_FLAG = " --personal"
+_FLAGGED_COMMANDS = (
+    "`/nebuko resume`",
+    "`/nebuko approve gate`",
+    "`/nebuko reject gate`",
+)
+
+
+def _flag(text: str, personal: bool) -> str:
+    """``text`` with the personal flag after each named command, or unchanged."""
+    if not personal:
+        return text
+    for command in _FLAGGED_COMMANDS:
+        text = text.replace(command, command[:-1] + _PERSONAL_FLAG + "`")
+    return text
 
 
 def _identity_phrase(workflow: str, step: str) -> tuple[str, str]:
@@ -89,6 +106,8 @@ class HumanActionNotice(BaseModel):
             but rendered inert by :meth:`render` (see there for why).
         gate_pending: True when an engine gate blocks the advance; the approval
             notice then names the gate commands instead of ``/nebuko resume``.
+        personal: True on a ``user-repo`` lane run; every command the notice
+            names then carries ``--personal``.
     """
 
     kind: str
@@ -97,6 +116,7 @@ class HumanActionNotice(BaseModel):
     workflow: str = ""
     reason: Optional[str] = None
     gate_pending: bool = False
+    personal: bool = False
 
     # Frozen: a notice describes one already-finished run (functional-first
     # value object); nothing downstream may rewrite its classification.
@@ -115,6 +135,7 @@ class HumanActionNotice(BaseModel):
         workflow: str,
         unresolved: bool = False,
         gate_pending: bool = False,
+        personal: bool = False,
     ) -> Optional["HumanActionNotice"]:
         """Return the notice the finished run demands, or ``None`` (no ping).
 
@@ -160,6 +181,7 @@ class HumanActionNotice(BaseModel):
             workflow=workflow or "",
             reason=getattr(turn_outcome, "note", "") or None,
             gate_pending=gate_pending,
+            personal=personal,
         )
 
     # @stub-protected
@@ -184,7 +206,8 @@ class HumanActionNotice(BaseModel):
                     ping=_ping(self.target),
                     subject=subject,
                     where=where,
-                    action=action,
+                    action=_flag(action, self.personal),
+                    personal=_PERSONAL_FLAG if self.personal else "",
                 ),
             ]
         )

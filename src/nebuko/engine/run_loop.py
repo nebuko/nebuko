@@ -103,6 +103,7 @@ from nebuko.engine.lib.workflow_state import (
     PullRequestInfo,
     TurnOutcome,
     TurnStatus,
+    is_fresh_run,
 )
 from nebuko.engine.lib.resolve_config.features.resolve_route.agent_config_resolver import (
     personal_snapshot_child_env,
@@ -1263,7 +1264,7 @@ class Engine:
             history: Sequence[CommentEntry] = list(
                 self.adapter.load_history(limit=self.history_limit)
             )
-            self._unsubscribe_on_seed(history)
+            self._unsubscribe_thread()
 
             self._enter(phases, "guards")
             # A bot comment on a user-repo thread belongs to the personal job (issue
@@ -2532,12 +2533,18 @@ class Engine:
         and is posted for human-started runs only, so loop continuations stay
         quiet. Marker-led and trigger-safe; best-effort.
         """
+        announced = self._announced_config_line()
+        carry = announced
         lines = [str(self._get(resolved, "LANE_NOTICE") or "").strip()]
         if not _is_bot_trigger(trigger):
-            lines.append(str(self._get(resolved, "AGENT_CONFIG_NOTICE") or "").strip())
+            config_line = str(self._get(resolved, "AGENT_CONFIG_NOTICE") or "").strip()
+            if config_line and config_line != announced:
+                lines.append(config_line)
+                carry = config_line
             lines.append(str(self._get(resolved, "CHECKOUT_NOTICE") or "").strip())
         lines = [line for line in lines if line]
         if not lines:
+            self._carry_config_announced(resolved, carry)
             return None
         marker = _load_bridge_module("prepare_comment").BOT_MARKER
         notice = _neutralize_agent_triggers(
@@ -2547,8 +2554,32 @@ class Engine:
             self.adapter.post(notice)
         except Exception as exc:  # noqa: BLE001 - the notice is best-effort
             log.warning("[phase:prompt] run notice failed: %s", exc)
+            self._carry_config_announced(resolved, announced)
             return None
+        self._carry_config_announced(resolved, carry)
         return notice
+
+    @staticmethod
+    def _carry_config_announced(resolved: Any, announced: str) -> None:
+        """Hand the config line this run has put on the thread to the agent child (#1493).
+
+        Carried only when it was posted (or was already on the thread): a step
+        whose line was skipped on a bot trigger must not mark it announced.
+        """
+        if isinstance(resolved, dict):
+            resolved["AGENT_CONFIG_ANNOUNCED"] = announced
+
+    def _announced_config_line(self) -> str:
+        """The config line this run already announced (issue #1493).
+
+        A fresh ``run workflow`` command starts a new run, so it announces again.
+        Otherwise the persisted copy holds the line while the run continues; a
+        run that stopped has cleared it. Legacy states load with "".
+        """
+        if is_fresh_run(self.env):
+            return ""
+        state = self._previous_state()
+        return str(getattr(state, "agent_config_announced", "") or "")
 
     # @stub-protected
     def _post_refusal_notice(self, reason: str) -> str | None:
@@ -3313,19 +3344,54 @@ class Engine:
         except Exception as exc:  # noqa: BLE001 - a notice must not abort a run
             log.warning("[phase:publish] human-action notice failed: %s", exc)
 
-    def _unsubscribe_on_seed(self, history: Sequence[CommentEntry]) -> None:
-        """Mute the engine's notifications on a thread's first run (opt-out: ``unsubscribe_on_start``).
+    def _unsubscribe_thread(self) -> None:
+        """Mute the token's notifications on this thread (opt-out: ``unsubscribe_on_start``).
 
-        Only the seed run (empty thread) unsubscribes; the thread stays ignored
-        afterwards. Best-effort: a failure is logged and never aborts the run.
+        Runs on every run, not only the seed: the mute is idempotent, so a seed
+        run whose mute failed gets another try. Best-effort: a failure is logged
+        and never aborts the run.
         """
-        if history or not self._manifest().unsubscribe_on_start:
+        if not self._manifest().unsubscribe_on_start:
             return
         try:
             if not self.adapter.unsubscribe_thread():
                 log.warning("[phase:resolve_config] issue unsubscribe did not apply")
+            else:
+                self._warn_if_author_not_muted()
         except Exception as exc:  # noqa: BLE001 - a mute must not abort a run
             log.warning("[phase:resolve_config] issue unsubscribe failed: %s", exc)
+
+    def _warn_if_author_not_muted(self) -> None:
+        """Log once per run when the muted token is not the thread's author.
+
+        The mute acts on the token's account; only the author's own token mutes
+        the author, so any other token leaves the author notified.
+        """
+        state = self._previous_state()
+        issue_author = getattr(getattr(state, "issue", None), "author", None)
+        author = (
+            (self.env.get("TRIGGER_AUTHOR_LOGIN") or "").strip()
+            or str(issue_author or "").strip()
+            or self._trigger_author(state)
+        )
+        if not author:
+            return
+        login = self.adapter.token_login().strip()
+        if login and login.lower() == author.lower():
+            return
+        if not login:
+            log.warning(
+                "[phase:resolve_config] mute applied; token login unknown, "
+                "cannot confirm the author %s is muted",
+                author,
+            )
+            return
+        log.warning(
+            "[phase:resolve_config] muted %s; the author %s is not muted "
+            "(the token is not the author's own)",
+            login,
+            author,
+        )
 
     def _set_status(self, status: "RunStatus | None") -> None:
         """Publish this run's status through the adapter (issue #1336).
@@ -3395,6 +3461,7 @@ class Engine:
             workflow=workflow,
             unresolved=unresolved,
             gate_pending=gate_pending,
+            personal=state is not None and state.lane == "user-repo",
         )
 
     def _notice_identity(
@@ -3426,12 +3493,18 @@ class Engine:
 
         Step-scoped like the resolver's check (issue #1301): a lock armed on a
         step the workflow has since moved past is stale and owes no approval.
+        The notice names a gate only while the workflow is held at its step
+        (issue #1493, item 3). Past decisions are not consulted: a gate re-armed
+        at the same step after a rejection is a real hold.
         """
         from nebuko.engine.lib.resolve_config.features.resolve_route.resolve_route import (  # noqa: PLC0415
             _gate_pending as step_gate_pending,
         )
 
-        return step_gate_pending(state)
+        if not step_gate_pending(state):
+            return False
+        gate = state.gate
+        return gate is not None and state.step == gate.step
 
     def _step_skip_kind(
         self, resolved: Any, route_key: str | None = None

@@ -205,6 +205,7 @@ class ReportCostResolver:  # @stub-protected
             input_tokens=int(_field(metric, "input_tokens", 0) or 0),
             output_tokens=int(_field(metric, "output_tokens", 0) or 0),
             cache_read_tokens=int(_field(metric, "cache_hit_tokens", 0) or 0),
+            cache_write_tokens=int(_field(metric, "cache_write_tokens", 0) or 0),
             rates=self._rates(price),
         ).total()
 

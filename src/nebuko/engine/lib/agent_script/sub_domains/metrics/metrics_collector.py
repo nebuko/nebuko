@@ -461,6 +461,7 @@ def collect_llm_metrics(conversation, agent_cfg=None, price_table=None):
             max_context_window=max_context_window,
             cache_hit_rate=cache_hit_rate,
             cache_hit_tokens=cache_read_tokens,
+            cache_write_tokens=cache_write_tokens,
             reasoning_tokens=reasoning_tokens,
             cost=cost,
             complexity=os.environ.get("COMPLEXITY", "N/A"),

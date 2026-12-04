@@ -249,6 +249,13 @@ def _bucket_cache_and_reasoning(agg):
     return format_rate(rate), cache_hit, reasoning
 
 
+def _cache_write_tokens(m) -> int:
+    """Cache-write input tokens of a stored metric; 0 for records that predate the field."""
+    if isinstance(m, Metrics):
+        return m.cache_write_tokens
+    return m.get("cache_write_tokens", 0)
+
+
 def aggregate_by_model(all_metrics, resolver=None):  # @stub-protected
     """Aggregate metrics by model name.
 
@@ -327,7 +334,9 @@ def aggregate_by_model(all_metrics, resolver=None):  # @stub-protected
         agg["runs"] += 1
         agg["total_input_tokens"] += input_tokens
         agg["total_uncached_input_tokens"] += InputTokenSplit(
-            input_tokens=input_tokens, cache_read_tokens=cache_hit_tokens
+            input_tokens=input_tokens,
+            cache_read_tokens=cache_hit_tokens,
+            cache_write_tokens=_cache_write_tokens(m),
         ).uncached_input_tokens
         agg["total_output_tokens"] += output_tokens
         agg["total_cost"] += cost
@@ -468,7 +477,9 @@ def aggregate_by_agent(all_metrics, resolver=None):  # @stub-protected
         agg["runs"] += 1
         agg["total_input_tokens"] += input_tokens
         agg["total_uncached_input_tokens"] += InputTokenSplit(
-            input_tokens=input_tokens, cache_read_tokens=cache_hit_tokens
+            input_tokens=input_tokens,
+            cache_read_tokens=cache_hit_tokens,
+            cache_write_tokens=_cache_write_tokens(m),
         ).uncached_input_tokens
         agg["total_output_tokens"] += output_tokens
         agg["total_cost"] += cost
@@ -588,7 +599,7 @@ class InputTokenSplit:
 
     input_tokens: int = 0
     cache_read_tokens: int = 0
-    # Cache-write tokens are not persisted past collection and are 0 at report time.
+    # Cache-write tokens written to the provider's prompt cache.
     cache_write_tokens: int = 0
 
     # @stub-protected

@@ -13,6 +13,7 @@ import yaml
 
 from nebuko.engine.init import claude_code_repo as ccr
 from nebuko.engine.init.personal_template import (
+    MOVING_REF,
     PROVIDER_SECRETS,
     TOKEN_SECRET,
     USER_WORKFLOW_PATH,
@@ -100,8 +101,11 @@ def test_caller_forwards_every_provider_secret() -> None:
 
 
 def test_caller_keys_exist_in_the_reusable_workflow_call() -> None:
-    caller = _caller()
+    # Rendered from the shared renderer at the moving ref, so the caller's keys
+    # are checked against the reusable workflow this checkout ships.
+    caller = yaml.safe_load(render_workflow(MOVING_REF, allow_moving=True))["jobs"]["agent"]
     call = _reusable_call()
+    assert caller["with"], "the caller forwards no inputs"
     assert set(caller["with"]) <= set(call.get("inputs", {}))
     # NEBUKO_CREDENTIALS is declared on the reusable call by the workflow patch (#1506).
     assert set(caller["secrets"]) - {"NEBUKO_CREDENTIALS"} <= set(call.get("secrets", {}))

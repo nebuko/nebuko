@@ -175,6 +175,11 @@ class LocalAdapter:  # structurally satisfies adapters.base.PlatformAdapter
         return False
 
     # @stub-protected
+    def token_login(self) -> str:
+        """No token locally: no login to name."""
+        return ""
+
+    # @stub-protected
     def set_status(self, status: RunStatus) -> None:
         """Record the run status in the run directory (#1336).
 

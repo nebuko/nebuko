@@ -139,6 +139,11 @@ class PlatformAdapter(Protocol):
         ...
 
     # @stub-protected
+    def token_login(self) -> str:
+        """The login the host's token acts as; ``""`` when unknown."""
+        ...
+
+    # @stub-protected
     def set_status(self, status: RunStatus) -> None:
         """Publish ``status`` as the run's single current state.
 

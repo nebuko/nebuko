@@ -647,6 +647,33 @@ class TestRealStepPath:
         assert all(CONTINUE_TOKEN not in body for body in real_loop.thread.posted)
 
 
+class TestStopNoticeLaneFlag:
+    """The single-job stop notice names the gate command with the lane's flag (#1493)."""
+
+    def _posted(self, monkeypatch, lane: str | None) -> str:
+        from nebuko.engine.step_driver import StepDriver, StopReason, _NoticeContext
+
+        monkeypatch.setenv("WORKFLOW_LANE", "user-repo" if lane is None else "shared")
+        posted: list[str] = []
+        driver = StepDriver.__new__(StepDriver)
+        driver._notify = posted.append
+        driver._post_stop_notice(
+            StopReason.STEP_CAP, _NoticeContext(step_index=3, elapsed_s=60), lane=lane
+        )
+        assert len(posted) == 1
+        return posted[0]
+
+    def test_project_lane_notice_is_unchanged(self, monkeypatch):
+        text = self._posted(monkeypatch, None)
+        assert "first dispatch `/nebuko approve gate` to the personal repo" in text
+        assert "--personal" not in text
+        assert "{approve_gate}" not in text
+
+    def test_personal_lane_notice_flags_the_gate_command(self, monkeypatch):
+        text = self._posted(monkeypatch, "user-repo")
+        assert "first dispatch `/nebuko approve gate --personal` to the personal repo" in text
+        assert "{approve_gate}" not in text
+
 
 class TestBotContinuationOnUserRepoThread:
     """A project-side bot comment on a personal thread is skipped; a human one is refused (issue #1501)."""
