@@ -43,6 +43,7 @@ from nebuko.engine.lib.config.sub_domains.workflow_step.output_field import (  #
     OutputField,
     StepOutput,
 )
+from nebuko.engine.lib.plan_artifact import FIELD_VALIDATORS  # noqa: E402
 from nebuko.engine.verify import VerificationClaim  # noqa: E402
 from nebuko.engine.lib.workflow_state import (  # noqa: E402 - runtime-path module
     Appreciation,
@@ -247,6 +248,11 @@ class OutputContract(BaseModel):
                     )
                 continue
             _reject_marker_injection(field.name, body)
+            if field.validator:
+                try:
+                    FIELD_VALIDATORS[field.validator](body)
+                except ValueError as exc:
+                    raise SectionExtractionError(f"section '{field.name}': {exc}") from exc
             if field.name == LEDGER_FIELD and field.required and ledger_rows_missing(body):
                 raise SectionExtractionError(
                     f"required section '{LEDGER_FIELD}' has no ledger rows (R/K/NG/Q table)"

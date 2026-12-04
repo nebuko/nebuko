@@ -23,7 +23,7 @@ from nebuko.engine.context_selection import (
     InjectionMode,
 )
 from nebuko.adapters.local import LocalAdapter
-from nebuko.engine.lib.config import AgentStartNotice, HumanActionNotice, brand
+from nebuko.engine.lib.config import AgentStartNotice, HumanActionNotice, brand, load_workflow
 from nebuko.engine.models import CommentEntry, ExitCode, RunOutcome, Trigger
 from nebuko.engine.paths import repo_root
 from nebuko.engine.lib.workflow_state import (
@@ -6314,3 +6314,53 @@ class TestRealHoldNoticeNamesHeldStep:
         assert notice is not None and notice.gate_pending and notice.step == "plan"
         assert notice.personal is True
         assert "approve gate --personal" in notice.render()
+
+
+class TestPlanOrchestrationPromptWiring:
+    """The gated plan prompt carries its skill, and the approved block reaches scaffold once (issue #1544)."""
+
+    WORKFLOW = Path(__file__).resolve().parents[2] / "defaults" / "workflows" / "plan-orchestration.yaml"
+    SKILLS = Path(__file__).resolve().parents[2] / "defaults" / "skills"
+    BLOCK = (
+        '<planWorkflow>\n{"issue": 7, "steps": [{"title": "UNIQUE-STEP-TITLE", '
+        '"instructions": "do it", "complexity": "medium", "model": null}]}\n</planWorkflow>'
+    )
+
+    def _step_prompt(self, name: str) -> str:
+        steps = {step.name: step for step in load_workflow(str(self.WORKFLOW)).steps}
+        return steps[name].prompt
+
+    def _resolved(self, tmp_path, step_prompt: str, step_specs: str = "") -> dict:
+        base = tmp_path / "dev.md"
+        base.write_text("ROLE DEV FLOW", encoding="utf-8")
+        step = tmp_path / "step.md"
+        step.write_text(step_prompt, encoding="utf-8")
+        return {
+            "PROMPT_LOCATION": str(base),
+            "STEP_PROMPT_FILE": str(step),
+            "STEP_SKILL_SPECS": step_specs,
+            "SKILLS_DIR": str(self.SKILLS),
+        }
+
+    def test_plan_step_prompt_contains_the_injected_skill_body(self, tmp_path):
+        engine = _engine(tmp_path)
+        resolved = self._resolved(
+            tmp_path,
+            self._step_prompt("plan"),
+            '[{"mode":"inject","names":["plan-orchestration"]}]',
+        )
+
+        prompt = engine.build_prompt(resolved, [])
+
+        assert "## Injected skills" in prompt
+        assert "Plan Orchestration Mode (dynamic plan workflow)" in prompt
+        assert "description: \"Emit the <planWorkflow>" not in prompt
+
+    def test_approved_block_appears_once_in_the_scaffold_prompt(self, tmp_path):
+        engine = _engine(tmp_path)
+        resolved = self._resolved(tmp_path, self._step_prompt("scaffold"))
+        inputs = [Materialization(name="plan_workflow", ok=True, body=self.BLOCK)]
+
+        prompt = engine.build_prompt(resolved, [], input_results=inputs)
+
+        assert prompt.count("UNIQUE-STEP-TITLE") == 1

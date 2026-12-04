@@ -1,6 +1,6 @@
 # Plan Orchestration Workflow
 # Full lifecycle for a multi-step plan sharing a single PR:
-# architect (architect) → context → architect (plan, human approval gate) → script (plan_check) → dev (scaffold)
+# architect (architect) → context → architect (plan, human approval gate; finalize checks the plan_workflow block) → dev (scaffold)
 # → dynamically mounted per-step sub-workflow (tmp_impl/workflow.yaml)
 # → dev (cleanup) → review (final PR review, loops on rejection).
 
@@ -43,26 +43,16 @@ steps:
       - inject: ["plan-orchestration"]
     prompt: |
       Planning turn: @@context has returned. Follow the Planning skill: emit the single planning artifact (or revise it if your context has a `## Human Gate Decision`), then end with `finalize(turn_outcome={appreciation:'approved', complexity:…})` on the same turn. Never `hold` on this gated step.
-      The `plan_workflow` section is part of that artifact: write the `<planWorkflow>` block there, as the plan-orchestration skill defines. A plan without a valid block is rejected by the `plan_check` step after your approval and sent back to you with the reason.
+      The `plan_workflow` section is part of that artifact: write the `<planWorkflow>` block there, as the plan-orchestration skill defines. `finalize` is refused until the `plan_workflow` section holds a valid block; the error names the problem, so fix it and call `finalize` again on the same turn.
     output:
       fields:
         - name: plan
           heading: Planning artifact
           description: "The single planning artifact, with the Planning skill's sections (Context, Decision, Approaches considered, Object Design Contract, Implementation Plan, Coverage, Questions)."
         - name: plan_workflow
+          validator: plan_workflow
           description: "The `<planWorkflow>` JSON block for the approved steps, verbatim (plan-orchestration skill). @@dev scaffolds from this section only."
     human_gate: true
-    conditions:
-      - on_result: approved
-        next: plan_check
-      - on_result: rejected
-        next: plan
-
-  # Fails closed: a plan without a parseable <planWorkflow> block never reaches scaffold.
-  - name: plan_check
-    script:
-      command: python
-      args: ["-m", "nebuko.engine.lib.plan_orchestration.check_plan"]
     conditions:
       - on_result: approved
         next: scaffold

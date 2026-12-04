@@ -14,6 +14,7 @@ from nebuko.engine.finalize import (
     RunTerminator,
     SectionExtractionError,
 )
+from nebuko.engine.finalize import RouteDecision, RunTerminator, SectionExtractionError
 from nebuko.engine.lib.config import OutputField
 
 
@@ -321,3 +322,56 @@ class TestRunTerminator:
 
     def test_default_route_is_hold(self):
         assert self._terminator([], []).default_route().appreciation == "hold"
+
+
+GOOD_PLAN_BLOCK = (
+    '<planWorkflow>\n{"issue": 7, "steps": [{"title": "A", "instructions": "do a", '
+    '"complexity": "medium", "model": null}]}\n</planWorkflow>'
+)
+
+
+class TestPlanWorkflowFinalizeGate:
+    """The plan's ``plan_workflow`` validator refuses the turn before the gate (issue #1544)."""
+
+    def _terminator(self) -> RunTerminator:
+        contract = OutputContract(
+            fields=[
+                OutputField(name="plan"),
+                OutputField(name="plan_workflow", validator="plan_workflow"),
+            ]
+        )
+        return RunTerminator(contract)
+
+    def _finalize(self, plan_workflow: str | None):
+        bodies = {"plan": "The plan."}
+        if plan_workflow is not None:
+            bodies["plan_workflow"] = plan_workflow
+        return self._terminator().finalize(
+            RouteDecision(appreciation="approved"), _wire(**bodies)
+        )
+
+    def test_missing_block_is_refused_naming_the_section(self):
+        with pytest.raises(SectionExtractionError, match="section 'plan_workflow'"):
+            self._finalize(None)
+
+    @pytest.mark.parametrize(
+        "body, reason",
+        [
+            ("No block here.", "no <planWorkflow> block"),
+            ("<planWorkflow>{not json}</planWorkflow>", "not valid JSON"),
+            ('<planWorkflow>{"issue": 7, "steps": []}</planWorkflow>', "steps"),
+            (
+                '<planWorkflow>{"issue": 7, "steps": [{"title": "A", "instructions": "x", '
+                '"complexity": "huge"}]}</planWorkflow>',
+                "complexity",
+            ),
+        ],
+    )
+    def test_bad_block_is_refused_naming_the_problem(self, body, reason):
+        with pytest.raises(SectionExtractionError, match=f"section 'plan_workflow': .*{reason}"):
+            self._finalize(body)
+
+    def test_corrected_block_passes_the_gate(self):
+        report = self._finalize(GOOD_PLAN_BLOCK)
+
+        assert "<planWorkflow>" in report.sections["plan_workflow"]
