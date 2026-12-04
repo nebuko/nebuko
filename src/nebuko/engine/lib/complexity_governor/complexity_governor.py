@@ -157,13 +157,23 @@ class ComplexityGovernor:
     """Stateless adjudicator of complexity adjustments."""
 
     def evaluate_boundary(
-        self, history, live_evidence: EvidenceBundle, policy: ComplexityPolicy
+        self,
+        history,
+        live_evidence: EvidenceBundle,
+        policy: ComplexityPolicy,
+        *,
+        human_rerun: bool = False,
     ) -> Optional[ComplexityAdjustment]:  # @stub-protected
         """Automatic drift check over all evidence families at a boundary.
 
         Returns ``None`` when auto-adjust is disabled, no evidence fires, no
         prior tier is recorded, or the evidence does not move the tier. Otherwise
         the delta is clamped to ``policy.max_auto_delta``.
+
+        ``human_rerun`` marks a re-run of the step that just ran, triggered by a
+        human (a gate rejection or a ``/nebuko resume``). The human's verdict
+        that the output was not good enough outranks the turn's evidence, so the
+        delta is floored at 0: the tier may rise, never drop.
         """
         if not policy.auto_adjust:
             return None
@@ -181,6 +191,8 @@ class ComplexityGovernor:
             -policy.max_auto_delta,
             policy.max_auto_delta,
         )
+        if human_rerun:
+            delta = max(delta, 0)
         if delta == 0:
             return None
         return ComplexityAdjustment(

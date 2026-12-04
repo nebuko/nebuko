@@ -225,6 +225,7 @@ def _gate_before(
     position: list,
     workflows_dir: str,
     local_workflows_dir: Optional[str],
+    consumed: Sequence[GateDecision] = (),
 ) -> _GateState:
     """The root gate lock as it stood before the invocation that followed ``entry``.
 
@@ -263,6 +264,7 @@ def _gate_before(
         decision
         for decision in (state.gate_history or [])
         if decision.is_for(workflow, step, position)
+        and not any(decision is done for done in consumed)
     ]
     pending = _pending_decision(
         decisions,
@@ -295,6 +297,23 @@ def rebuild_prev_state(
     return None if rebuilt is None else rebuilt[0]
 
 
+def _decisions_before_trigger(
+    gate_history: Sequence[GateDecision], trigger: Optional[GateDecision]
+) -> list[GateDecision]:
+    """The decisions recorded before invocation's own gate trigger.
+
+    ``gate_history`` is append-only, so every decision after the trigger was
+    recorded later. Keeping those would show the resolver a hold that the live
+    run never saw: the single-shot guard then skips a re-run that the live run
+    applied (the entry-3 mismatch on #1543). With no gate trigger there is no
+    cut point, so the whole history is kept.
+    """
+    for index, decision in enumerate(gate_history):
+        if decision is trigger:
+            return list(gate_history[:index])
+    return list(gate_history)
+
+
 def _rebuild(
     state: WorkflowState,
     index: int,
@@ -302,6 +321,45 @@ def _rebuild(
     local_workflows_dir: Optional[str],
 ) -> Optional[tuple[WorkflowState, _GateState]]:
     """``(prev_state, gate)`` for invocation ``index``; ``None`` for the seed."""
+    return _rebuild_after(
+        state,
+        index,
+        workflows_dir,
+        local_workflows_dir,
+        _consumed_decisions(state, index, workflows_dir, local_workflows_dir),
+    )
+
+
+def _consumed_decisions(
+    state: WorkflowState,
+    index: int,
+    workflows_dir: str,
+    local_workflows_dir: Optional[str],
+) -> list[GateDecision]:
+    """Decisions that triggered invocations before ``index``.
+
+    A decision triggers exactly one invocation. Legacy decisions carry no
+    comment id, so the replay pairs each invocation with the first decision no
+    earlier invocation consumed, in the order the history recorded them.
+    """
+    consumed: list[GateDecision] = []
+    for earlier in range(1, index):
+        rebuilt = _rebuild_after(
+            state, earlier, workflows_dir, local_workflows_dir, consumed
+        )
+        if rebuilt is not None and rebuilt[1].decision is not None:
+            consumed.append(rebuilt[1].decision)
+    return consumed
+
+
+def _rebuild_after(
+    state: WorkflowState,
+    index: int,
+    workflows_dir: str,
+    local_workflows_dir: Optional[str],
+    consumed: Sequence[GateDecision],
+) -> Optional[tuple[WorkflowState, _GateState]]:
+    """The body of :func:`_rebuild`, given the decisions earlier invocations used."""
     if index <= 0:
         return None
     history = list(state.history)
@@ -335,6 +393,7 @@ def _rebuild(
         position,
         workflows_dir,
         local_workflows_dir,
+        consumed=consumed,
     )
     prev_state = WorkflowState(
         run_id=index,
@@ -354,11 +413,8 @@ def _rebuild(
         # when the live run resolved it (build_state appends it afterwards), so
         # it must not appear in the state the resolver sees — the gate path
         # refuses a hold that already carries a decision (single-shot).
-        gate_history=[
-            decision
-            for decision in (state.gate_history or [])
-            if decision is not gate.decision
-        ],        scaffold_branch=state.scaffold_branch,
+        gate_history=_decisions_before_trigger(state.gate_history or [], gate.decision),
+        scaffold_branch=state.scaffold_branch,
         issue=state.issue,
         pull_request=state.pull_request,
         started_by=state.started_by,
@@ -457,6 +513,26 @@ def invocation_trigger(
         kind="bot",
         note=gate.note,
     )
+
+
+@contextmanager
+def _no_secret_preflight() -> Iterator[None]:
+    """Skip the personal-lane secret preflight for the duration of a replay.
+
+    The preflight refuses a config whose secret the replaying machine lacks,
+    but a replay calls no LLM and needs no secret. Without this, a replay of a
+    personal run is skipped on any machine that lacks the run's secret.
+    """
+    import importlib
+    from unittest import mock
+
+    # ``resolve_config`` is re-exported as a function, shadowing the submodule
+    # on the package, so the module is looked up through ``sys.modules``.
+    module = importlib.import_module(
+        "nebuko.engine.lib.resolve_config.resolve_config"
+    )
+    with mock.patch.object(module, "check_personal_secrets", return_value=None):
+        yield
 
 
 @contextmanager
@@ -642,7 +718,7 @@ def replay_entry(
     assert prev_state is not None  # index > 0
     trigger = invocation_trigger(state, index, workflows_dir, local_workflows_dir)
     assert trigger is not None  # index > 0
-    with _gate_author_env(trigger.decision):
+    with _gate_author_env(trigger.decision), _no_secret_preflight():
         result = resolve_config(
             trigger.body,
             prompt_base,
