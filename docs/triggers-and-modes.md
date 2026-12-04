@@ -31,9 +31,12 @@ Each layer is optional. No layer requires the one below it to exist.
    and no secret), and a setup page. The broker and the webhook bridge are
    reported as implemented in `nebuko/token-broker`. That code is not in this
    repository, so its status is not verified here. The setup page
-   (setup.nebuko.dev) is reported as deployed, with the same caveat; its
-   create-from-template step stays gated until nebuko issue 1487 publishes the
-   template repository. Self-hosters never need them.
+   (setup.nebuko.dev) is reported as deployed, with the same caveat. Its
+   create-from-template link points at `nebuko/nebuko-personal-template`, a
+   public template repository whose caller workflow follows the moving `latest`
+   tag (the release workflow moves `latest` for stable releases). A repo created
+   from it runs each stable release with its owner's credential; pinning is the
+   control (see ADR-0017). Self-hosters never need them.
 3. **One normalized trigger.** Every entry point builds the same `Trigger`
    (`src/nebuko/engine/models.py`). The engine does not care which one fired.
 
@@ -73,9 +76,10 @@ any dispatch whose `client_payload.actor` is not the repo owner (guard 4).
   in the secrets, and the comment trigger works. Nothing else is needed.
 - **GitHub with the setup page.** Use this for the personal lane (`--personal`).
   The setup page is reported as deployed at setup.nebuko.dev (not verified in this
-  repository). Its create-from-template step stays gated until nebuko issue 1487
-  publishes the template repository. The code is in `nebuko/token-broker`, not in
-  this repository. Your credential is sealed in
+  repository). Its create-from-template link uses the public template
+  `nebuko/nebuko-personal-template` (`latest` tracks stable releases; see
+  ADR-0017 for the trade-off and pinning). The code is in `nebuko/token-broker`,
+  not in this repository. Your credential is sealed in
   the browser and sent straight to your repo's secrets. Nebuko never stores it.
 - **CLI only.** Use this to run the engine on your own machine with your own
   environment. `nebuko run agent` is not implemented yet (#1451), so today the
