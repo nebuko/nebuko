@@ -67,3 +67,25 @@ class TestScaffoldScopeContract:
         review = _steps("plan-orchestration.yaml")["scaffold_review"]
         routes = {condition.on_result: condition.next for condition in review.conditions}
         assert routes == {"approved": "sub_impl", "rejected": "scaffold"}
+
+
+class TestPlanCheckGate:
+    def test_approved_plan_is_checked_before_scaffold(self):
+        plan = _steps("plan-orchestration.yaml")["plan"]
+        routes = {condition.on_result: condition.next for condition in plan.conditions}
+        assert routes == {"approved": "plan_check", "rejected": "plan"}
+
+    def test_plan_check_is_a_fail_closed_script_gate(self):
+        check = _steps("plan-orchestration.yaml")["plan_check"]
+        assert check.script is not None
+        assert "nebuko.engine.lib.plan_orchestration.check_plan" in check.script.args
+        routes = {condition.on_result: condition.next for condition in check.conditions}
+        assert routes == {"approved": "scaffold", "rejected": "plan"}
+
+    def test_plan_never_routes_straight_to_scaffold(self):
+        plan = _steps("plan-orchestration.yaml")["plan"]
+        assert all(condition.next != "scaffold" for condition in plan.conditions)
+
+    def test_scaffold_prompt_does_not_inline_the_plan_twice(self):
+        prompt = _steps("plan-orchestration.yaml")["scaffold"].prompt
+        assert "{{ plan.plan_workflow }}" not in prompt
