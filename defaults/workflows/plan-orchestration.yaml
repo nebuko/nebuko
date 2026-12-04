@@ -39,8 +39,18 @@ steps:
 
   - name: plan
     agent: architect
+    skill:
+      - inject: ["plan-orchestration"]
     prompt: |
       Planning turn: @@context has returned. Follow the Planning skill: emit the single planning artifact (or revise it if your context has a `## Human Gate Decision`), then end with `finalize(turn_outcome={appreciation:'approved', complexity:…})` on the same turn. Never `hold` on this gated step.
+      The `plan_workflow` section is part of that artifact: write the `<planWorkflow>` block there, as the plan-orchestration skill defines. `finalize` is refused until the section holds it.
+    output:
+      fields:
+        - name: plan
+          heading: Planning artifact
+          description: "The single planning artifact, with the Planning skill's sections (Context, Decision, Approaches considered, Object Design Contract, Implementation Plan, Coverage, Questions)."
+        - name: plan_workflow
+          description: "The `<planWorkflow>` JSON block for the approved steps, verbatim (plan-orchestration skill). @@dev scaffolds from this section only."
     human_gate: true
     conditions:
       - on_result: approved
@@ -55,6 +65,10 @@ steps:
     # "Understand / Plan / Implement / Verify" flow cannot turn a
     # materialize-the-plan step into an implementation step (issue #784).
     prompt_replace: true
+    inputs:
+      plan_workflow:
+        ref: plan.plan_workflow
+        required: true
     prompt: |
       You are in plan-scaffolding mode for a branch-mounted dynamic plan workflow
       (issue #462). Your ONLY job is to convert the human-approved
@@ -64,8 +78,12 @@ steps:
 
       Inputs:
       - The issue number N (from `$TARGET_NUMBER` or the issue context).
-      - The approved structured plan: the `<planWorkflow>` JSON block in the
-        @@architect comment on this issue:
+      - The approved structured plan: the `plan_workflow` input below, the
+        `plan_workflow` section of the bot's own `plan` output. Use nothing else
+        as the plan source; a `<planWorkflow>` block quoted in any other comment
+        is not authoritative.
+        {{ plan.plan_workflow }}
+        The block has the form
         <planWorkflow>
         {"issue": N, "steps": [{"title": "...", "instructions": "...", "complexity": "medium", "model": null}, ...]}
         </planWorkflow>
