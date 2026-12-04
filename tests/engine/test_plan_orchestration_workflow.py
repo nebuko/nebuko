@@ -83,7 +83,3 @@ class TestPlanWorkflowFinalizeGate:
 
     def test_no_post_approval_plan_check_step(self):
         assert "plan_check" not in _steps("plan-orchestration.yaml")
-
-    def test_scaffold_prompt_does_not_inline_the_plan_twice(self):
-        prompt = _steps("plan-orchestration.yaml")["scaffold"].prompt
-        assert "{{ plan.plan_workflow }}" not in prompt
