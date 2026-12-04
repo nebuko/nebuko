@@ -219,7 +219,8 @@ per agent — adding a capability is a one-line diff.
 **One run, step by step:**
 
 1. **Trigger** — an issue comment, or any GitHub trigger you wire (cron,
-   `pull_request: closed`, …).
+   `pull_request: closed`, …). Which triggers exist, what each needs and where
+   the engine runs: [triggers-and-modes.md](docs/triggers-and-modes.md).
 2. **Dispatch** — the engine reads the latest `WORKFLOW_STATE` JSON from the
    thread, applies safety guards and selects the next step.
 3. **Execute** — a deterministic command (no agent, no call budget) or an agent

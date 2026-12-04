@@ -12,6 +12,9 @@ tools — no sidecar, no out-of-process bridge. See
 [architecture.md § Harness Port](./architecture.md#harness-port-issue-1368) for
 the seam itself.
 
+For how this run is triggered and where the engine runs (repo secrets, a PAT or
+the CLI), see [triggers-and-modes.md](./triggers-and-modes.md).
+
 ## Quick start (hosted runner)
 
 1. Mint a long-lived subscription token with `claude setup-token` and copy it.
