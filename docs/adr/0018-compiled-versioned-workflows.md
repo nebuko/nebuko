@@ -1,6 +1,6 @@
 # ADR-0018: Compiled, Versioned Workflows and the Nebuko Store
 
-**Status:** Accepted — 2026-12-04 (design for #1547, approved at the human gate)
+**Status:** Proposed — 2026-12-04 (design for #1547; awaiting human approval at the gate. The availability narrowing below is the author's proposal and is not yet approved.)
 **Decider:** Olivier Norture
 **Related:** #1547 (this design), #1543 (epic; its phase 2 `spawn` builds on this), #820, #862, #869, #1389 (pins this unifies), #116 (layered config), #1482 (owner-verified actor), #1522 and #1528 (state comment size), #1407 and #1506 (review loops), ADR-0005 (per-step complexity), ADR-0008 (secret-slot invariant), ADR-0017 (lane), `defaults/workflows/plan-orchestration.yaml`
 
@@ -100,13 +100,14 @@ The orchestrator's turn is triggered only by: a step rejected twice, an agent re
 
 **Where and who.**
 - `<owner>/nebuko-store`, one per owner, under the same owner as the project. Org data never lands in a personal repo. The store is at least as private as the most private repo it records.
-- Only the **token broker** writes it, through a typed append endpoint (e.g. `POST /store/append`, one endpoint per record kind). No token for the store repo reaches the runner. The broker is a companion issue (NG2).
+- Only the **token broker** writes it, through a typed append endpoint (e.g. `POST /store/append`, one endpoint per record kind). No GitHub token with access to the store repo reaches the runner; only the broker holds one. The runner's engine process holds a short-lived, broker-scoped append credential, requested from the run's OIDC identity, which lets it ask the broker to append and nothing more. The broker is a companion issue (NG2).
+> **Change from issue (broker auth):** the issue's OIDC-based auth is kept, but only as this request credential. The store repo token never leaves the broker.
 - **The broker verifies gate approvals itself.** It does not trust a runner-supplied `gate.json`. It reads the approving comment and the owner-verified actor (#1482) through the GitHub API. This is why gate decisions are the anchor of the design: they are the only records whose authenticity does not depend on the runner.
 
 **Trust model (Ruling 3).**
 - **Gate decisions are authentic.** The broker verifies them from GitHub.
 - **Runner-attested records are tamper-evident, not authentic against a malicious in-run agent.** This covers compiled plans, definitions as posted, state and logs. Tamper evidence holds after the fact: a rewrite breaks the chain.
-- **Mitigation, not a guarantee:** the engine holds the append credential in memory only and strips `ACTIONS_ID_TOKEN_REQUEST_TOKEN` and `ACTIONS_ID_TOKEN_REQUEST_URL` from the agent's environment. A same-user process can still read `/proc/<engine pid>/environ` and, depending on `ptrace_scope`, the engine's memory. This raises the bar; it is not a boundary.
+- **Mitigation, not a guarantee:** the engine process holds the broker append credential in memory only (it is not a store repo token) and strips `ACTIONS_ID_TOKEN_REQUEST_TOKEN` and `ACTIONS_ID_TOKEN_REQUEST_URL` from the agent's environment. A same-user process can still read `/proc/<engine pid>/environ` and, depending on `ptrace_scope`, the engine's memory. This raises the bar; it is not a boundary.
 - **Open items for the broker issue:** (a) append only from a separate job, after the agent job has ended; (b) run the agent as a different OS user, in a sandbox.
 
 **Append-only and tamper-evident.**
@@ -220,6 +221,8 @@ Each step ships on its own.
 | 7 | **Out of scope for this issue.** State and logs in the store, comments as pointers, releasing the gate, and `spawn` (#1543 phase 2). | 3 | — |
 
 ## Follow-up issues (text only, not filed)
+
+None of the implementation issues or the broker issue below has been filed yet. They must be filed, and linked here, before this ADR is accepted.
 
 - Step 1: compile, hash and record; `nebuko compile --dry-run`. Acceptance: golden-hash and recompile-equals-hash tests.
 - Step 2: run from compiled plan; fold #862, #1389, #869 and the lane. Acceptance: no scattered resolution left in `build_state`.
