@@ -8,6 +8,7 @@ and no review. These tests assert the shipped YAML keeps both structural.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from nebuko.engine.lib.config import load_workflow
@@ -30,6 +31,27 @@ class TestPlanOrchestrationGate:
         assert _steps("spec-driven-impl.yaml")["stub_approval"].human_gate is True
 
 
+class TestPlanWorkflowBlockContract:
+    def test_plan_step_injects_plan_orchestration_skill(self):
+        skill = _steps("plan-orchestration.yaml")["plan"].skill
+        assert [(spec.mode, spec.names) for spec in skill] == [
+            ("inject", ["plan-orchestration"])
+        ]
+
+    def test_architect_analysis_step_does_not_inject_the_plan_skill(self):
+        skill = _steps("plan-orchestration.yaml")["architect"].skill
+        assert all("plan-orchestration" not in spec.names for spec in skill)
+
+    def test_plan_output_declares_plan_workflow_section(self):
+        fields = {f.name for f in _steps("plan-orchestration.yaml")["plan"].output.fields}
+        assert {"plan", "plan_workflow"} <= fields
+
+    def test_plan_orchestration_skill_has_a_description(self):
+        skill_text = (REPO_ROOT / "defaults" / "skills" / "plan-orchestration.md").read_text()
+        front_matter = skill_text.split("---", 2)[1]
+        assert re.search(r'^description:\s*"[^"]+\S', front_matter, re.MULTILINE)
+
+
 class TestScaffoldScopeContract:
     def test_scaffold_replaces_the_role_prompt(self):
         scaffold = _steps("plan-orchestration.yaml")["scaffold"]
@@ -45,3 +67,19 @@ class TestScaffoldScopeContract:
         review = _steps("plan-orchestration.yaml")["scaffold_review"]
         routes = {condition.on_result: condition.next for condition in review.conditions}
         assert routes == {"approved": "sub_impl", "rejected": "scaffold"}
+
+
+class TestPlanWorkflowFinalizeGate:
+    """The block is checked by ``finalize`` on the ``plan`` step, not by a later script (issue #1544)."""
+
+    def test_approved_plan_goes_straight_to_scaffold(self):
+        plan = _steps("plan-orchestration.yaml")["plan"]
+        routes = {condition.on_result: condition.next for condition in plan.conditions}
+        assert routes == {"approved": "scaffold", "rejected": "plan"}
+
+    def test_plan_workflow_section_names_the_plan_validator(self):
+        fields = {f.name: f for f in _steps("plan-orchestration.yaml")["plan"].output.fields}
+        assert fields["plan_workflow"].validator == "plan_workflow"
+
+    def test_no_post_approval_plan_check_step(self):
+        assert "plan_check" not in _steps("plan-orchestration.yaml")
