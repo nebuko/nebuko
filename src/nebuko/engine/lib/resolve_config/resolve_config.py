@@ -811,9 +811,9 @@ def resolve_config(
         policy = resolve_run_policy()
         config["config_complexity_policy"] = policy.model_dump_json()
         if prev_state is not None:
-            # A human gate rejection or resume re-runs the step that just ran;
-            # the human's verdict floors the drift check (issue #1545).
-            human_rerun = wf_cmd is not None and wf_cmd.action in ("reject", "resume")
+            # A human gate rejection re-runs the step that just ran; the human's
+            # verdict floors the drift check (issue #1545).
+            human_rerun = wf_cmd is not None and wf_cmd.action == "reject"
             adjustment = compute_boundary_adjustment(
                 prev_state, policy, human_rerun=human_rerun
             )

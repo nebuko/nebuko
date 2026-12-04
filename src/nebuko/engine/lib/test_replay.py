@@ -503,12 +503,10 @@ class TestRun19Regression:
             ("analyze", "N/A"),
             ("context", "medium"),
             ("plan", "high"),
-            # Issue #1545: a human resume of the same step is floored at its
-            # base tier, so the re-plans no longer drop to "low".
-            ("plan", "medium"),
+            ("plan", "low"),
             ("spec", "high"),
             ("plan", "high"),
-            ("plan", "medium"),
+            ("plan", "low"),
             ("spec", "medium"),
         ]
         # The two re-planned entries were resumed by a human command, not by

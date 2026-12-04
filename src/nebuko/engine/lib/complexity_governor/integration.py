@@ -130,11 +130,16 @@ def compute_boundary_adjustment(
     request = _latest_review_request(state, history)
     if request is not None:
         try:
-            return governor.adjudicate(request, evidence, policy)
+            adjustment = governor.adjudicate(request, evidence, policy)
         except ValueError:
             # An invalid recorded request must never break routing; fall back
             # to the automatic drift check.
             pass
+        else:
+            # Same floor as the drift check: a human re-run never drops a tier.
+            if human_rerun and adjustment.delta < 0:
+                return None
+            return adjustment
     return governor.evaluate_boundary(
         history, evidence, policy, human_rerun=human_rerun
     )
