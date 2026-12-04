@@ -385,6 +385,49 @@ unchanged; the warning only makes a parked finished step visible.
     characters, as on OpenHands. Neither backend has a separate summary field, so
     the engine does not fill a default. A bare summary means the agent gave none.
 
+## Structured closing output (opt-in)
+
+Set `structured_output: true` on a `claude-code` agent and its closing turn also
+fills the step's `output:` fields through the SDK's `output_format`. It is off by
+default. `finalize` still carries `report` and `turn_outcome`; the schema covers
+the output fields only (`OutputContract.json_schema()`):
+
+- text fields are strings; optional fields may read `not applicable`;
+- table fields are arrays of rows keyed by their columns (or `not applicable`);
+- the `requirements` ledger must carry at least one R/K/NG/Q row, so a ledger-less
+  report takes the same single retry, then the missing-ledger notice.
+
+Any structured failure (`is_error`, `error_max_structured_output_retries`, a missing
+`structured_output`, a payload the contract rejects, or a session that cannot be
+resumed) falls back to the prose-marker closing.
+
+**How it runs.** `output_format` is a client-level option, so enabling it on the
+session would constrain every work turn. The work turns run on the normal client;
+the closing turn resumes the same Claude Code session in a fresh client with
+`output_format` set. `StructuredOutput` is denied on work turns and is allowed in
+the closing turn only after `finalize` has recorded a result.
+
+**Measured** (`claude-agent-sdk` 0.2.179, the SDK default model, throwaway scripts
+outside the repo; the findings are the basis for the design above):
+
+| Probe | Result |
+|---|---|
+| `output_format` on a whole session, `StructuredOutput` denied on the work turn | 4 turns, about $0.017-0.019, against 1 turn and about $0.004 without (n=2, toy prompt) |
+| `StructuredOutput` called before `finalize` | the turn ends; `finalize` never runs (n=1) |
+| `finalize` first, then `StructuredOutput`, gated on the recorded result | both run; `structured_output` is populated (n=5 across runs) |
+| Resumed closing client keeps the work turn's context | yes (recalled a word from the work turn) |
+| Closing turn, prose vs structured, same harness path (n=2 each) | prose: 2.8-3.4 s, 319-453 output tokens, about 15k cache-read tokens. Structured: 4.5-4.6 s, 535-559 output tokens, about 2.1k cache-read tokens. Work + closing cost about $0.042-0.043 structured, against $0.011-0.034 prose (prose totals are session-cumulative) |
+
+Not measured: a real nebuko step with and without the option (the figures above are
+a two-turn toy session); the SDK's own validation of the ledger pattern; permission
+modes other than `acceptEdits`; models other than the default.
+
+**SDK floor.** `claude-agent-sdk>=0.2.179`, the version the runs above were made on.
+`output_format`, `resume` and `ResultMessage.structured_output` are present in the
+SDK from 0.1.7, but 0.1.7 has no `tools` option and a plain query fails on 0.1.18
+in this environment, so the floor is pinned to the verified version rather than the
+introduction version.
+
 ## Self-hosted runners
 
 Running on your own machine, with the token kept in the runner's private `.env`

@@ -2479,7 +2479,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "claude-agent-sdk", marker = "extra == 'runtime'", specifier = ">=0.1" },
+    { name = "claude-agent-sdk", marker = "extra == 'runtime'", specifier = ">=0.2.179" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "litellm", marker = "extra == 'runtime'" },
     { name = "openhands-sdk", marker = "extra == 'runtime'", git = "https://github.com/OpenHands/software-agent-sdk.git?subdirectory=openhands-sdk&rev=8ba966d1d3af49f08e04349c055009e1614b48d6" },

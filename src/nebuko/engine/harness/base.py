@@ -133,6 +133,8 @@ class HarnessCapabilities(BaseModel):
     publication_guard: bool = False
     #: How the closing result is elicited: a native tool or parsed text.
     closing_channel: Literal["tool", "text"] = "tool"
+    #: Can the closing turn also be constrained by the output contract's JSON schema.
+    structured_output: bool = False
 
 
 class HarnessEvent(BaseModel):
