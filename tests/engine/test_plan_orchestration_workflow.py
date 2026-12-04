@@ -8,6 +8,7 @@ and no review. These tests assert the shipped YAML keeps both structural.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from nebuko.engine.lib.config import load_workflow
@@ -28,6 +29,27 @@ class TestPlanOrchestrationGate:
     def test_spec_driven_gates_remain_intact(self):
         assert _steps("spec-driven.yaml")["spec"].human_gate is True
         assert _steps("spec-driven-impl.yaml")["stub_approval"].human_gate is True
+
+
+class TestPlanWorkflowBlockContract:
+    def test_plan_step_injects_plan_orchestration_skill(self):
+        skill = _steps("plan-orchestration.yaml")["plan"].skill
+        assert [(spec.mode, spec.names) for spec in skill] == [
+            ("inject", ["plan-orchestration"])
+        ]
+
+    def test_architect_analysis_step_does_not_inject_the_plan_skill(self):
+        skill = _steps("plan-orchestration.yaml")["architect"].skill
+        assert all("plan-orchestration" not in spec.names for spec in skill)
+
+    def test_plan_output_declares_plan_workflow_section(self):
+        fields = {f.name for f in _steps("plan-orchestration.yaml")["plan"].output.fields}
+        assert {"plan", "plan_workflow"} <= fields
+
+    def test_plan_orchestration_skill_has_a_description(self):
+        skill_text = (REPO_ROOT / "defaults" / "skills" / "plan-orchestration.md").read_text()
+        front_matter = skill_text.split("---", 2)[1]
+        assert re.search(r'^description:\s*"[^"]+\S', front_matter, re.MULTILINE)
 
 
 class TestScaffoldScopeContract:
