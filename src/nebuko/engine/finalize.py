@@ -277,6 +277,112 @@ class OutputContract(BaseModel):
             return f"{report.rstrip()}\n\n{LEDGER_MISSING_NOTICE}"
         return f"{report[:end].rstrip()}\n\n{LEDGER_MISSING_NOTICE}\n{report[end:]}"
 
+    def json_schema(self) -> dict[str, Any]:
+        """The draft-07 schema of the output fields, for the SDK's ``output_format``.
+
+        ``report`` and ``turn_outcome`` belong to the finalize tool and are not in it.
+        """
+        properties = {field.name: _field_schema(field) for field in self.fields}
+        schema: dict[str, Any] = {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "type": "object",
+            "properties": properties,
+            "additionalProperties": False,
+        }
+        required = [field.name for field in self.fields if field.required]
+        if required:
+            schema["required"] = required
+        return schema
+
+    def sections_from_structured(self, data: dict[str, Any]) -> dict[str, str]:
+        """Section bodies from a structured output; absent fields are left out."""
+        sections: dict[str, str] = {}
+        for field in self.fields:
+            value = data.get(field.name)
+            if value is None:
+                continue
+            if field.type == "table" and isinstance(value, list):
+                sections[field.name] = _table_body(field.columns, value)
+            else:
+                sections[field.name] = str(value).strip()
+        return sections
+
+    def report_from_sections(self, sections: Mapping[str, str]) -> str:
+        """The raw closing report, with section markers, built from ``sections``."""
+        parts = []
+        for field in self.fields:
+            body = sections.get(field.name)
+            if body is None:
+                continue
+            if field.title:
+                parts.append(f"# {body}")
+            else:
+                parts.append(f"{SECTION_OPEN.format(name=field.name)}\n{body}\n{SECTION_CLOSE}")
+        return "\n\n".join(parts) + "\n"
+
+
+NOT_APPLICABLE = "not applicable"
+
+
+#: One ledger row (``| R1 |``, ``| NG2 |``) inside a markdown text body.
+LEDGER_ROW_PATTERN = r"\|\s*(R|K|NG|Q)\d+\s*\|"
+
+
+def _field_schema(field: OutputField) -> dict[str, Any]:
+    """One field's schema. Only the ledger must carry rows; others may read 'not applicable'."""
+    if field.name == LEDGER_FIELD:
+        # A row-less ledger is invalid: the schema demands at least one R/K/NG/Q row.
+        if field.type == "table":
+            return {
+                "type": "array",
+                "items": _row_schema(field),
+                "minItems": 1,
+                "description": _describe(field, ""),
+            }
+        return {
+            "type": "string",
+            "pattern": LEDGER_ROW_PATTERN,
+            "description": _describe(field, "It must contain at least one R/K/NG/Q ledger row."),
+        }
+    if field.type != "table":
+        return {
+            "type": "string",
+            "description": _describe(field, f"Write '{NOT_APPLICABLE}' if it does not apply."),
+        }
+    return {
+        "anyOf": [
+            {"type": "array", "items": _row_schema(field)},
+            {"type": "string", "enum": [NOT_APPLICABLE]},
+        ],
+        "description": _describe(field, f"Use '{NOT_APPLICABLE}' if it does not apply."),
+    }
+
+
+def _row_schema(field: OutputField) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {column: {"type": "string"} for column in field.columns},
+        "required": list(field.columns),
+        "additionalProperties": False,
+    }
+
+
+def _describe(field: OutputField, default: str) -> str:
+    return " ".join(part for part in (field.description, default) if part)
+
+
+def _table_body(columns: list[str], rows: list[Any]) -> str:
+    """A markdown table body with one line per row, in column order."""
+    lines = ["| " + " | ".join(columns) + " |", "|" + "---|" * len(columns)]
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise SectionExtractionError("table row is not an object")
+        cells = [
+            " ".join(str(row.get(column, "")).split()).replace("|", "\\|") for column in columns
+        ]
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
 
 class OutputRenderer:
     """Renders the posted comment and reads section bodies back out."""

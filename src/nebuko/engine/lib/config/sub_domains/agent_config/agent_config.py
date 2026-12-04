@@ -21,6 +21,9 @@ class AgentConfig(BaseModel):
     # by ``nebuko.engine.harness.resolve_harness`` — a plain ``str``, not a
     # ``Literal``, so a new harness is one adapter module and no schema change.
     backend: str = "openhands"
+    # claude-code only: the closing turn also fills the output contract as the SDK's
+    # structured output (off by default; the prose-marker closing is the fallback).
+    structured_output: bool = False
     # One-line role description, injected into every agent's system prompt as
     # part of the generated "Your Team" section (issue #476).
     role: Optional[str] = None

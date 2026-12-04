@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import contextlib
+import dataclasses
 import logging
 import os
 import threading
@@ -47,6 +48,13 @@ log = logging.getLogger(__name__)
 
 #: The only tool the closing turn may call.
 FINALIZE_TOOL = f"{TOOL_PREFIX}finalize"
+#: The SDK's structured-output tool; advertised only on a client that sets ``output_format``.
+STRUCTURED_OUTPUT_TOOL = "StructuredOutput"
+#: Appended to the closing prompt when the closing turn also fills the output schema.
+STRUCTURED_CLOSING_NOTE = (
+    "Also fill the StructuredOutput tool with the same sections. Call finalize first: "
+    "StructuredOutput ends the turn, so it must come last."
+)
 
 #: Engine tool name -> the Claude Code built-in that serves the same role.
 #: A name missing here (``think``, ``finish``) has no Claude Code equivalent and
@@ -77,9 +85,12 @@ CLOSING_PROMPT = build_closing_prompt(finalize_tool=FINALIZE_TOOL)
 class _ToolPolicy:
     """The session's current tool allow-list, shared with the SDK hook."""
 
-    def __init__(self) -> None:
+    def __init__(self, structured_ready: Callable[[], bool] | None = None) -> None:
         self._allow: frozenset[str] | None = None
         self._lock = threading.Lock()
+        # StructuredOutput ends the turn, so it is allowed only after the closing
+        # turn has called finalize, and never on a work turn (``allow is None``).
+        self._structured_ready = structured_ready or (lambda: False)
 
     def set(self, allow: frozenset[str] | None) -> None:
         with self._lock:
@@ -88,6 +99,8 @@ class _ToolPolicy:
     def permits(self, tool_name: str) -> bool:
         with self._lock:
             allow = self._allow
+        if tool_name == STRUCTURED_OUTPUT_TOOL:
+            return allow is not None and tool_name in allow and self._structured_ready()
         return allow is None or tool_name in allow
 
 
@@ -107,6 +120,26 @@ class ClaudeCodeSession:
         # Wall-clock window of the run's SDK queries (ISO-8601, UTC).
         self.started_at: str | None = None
         self.finished_at: str | None = None
+        # Set by each turn's ResultMessage: the resume target and the closing output.
+        self.session_id: str | None = None
+        self.structured_output: Any = None
+        self.structured_failure: str | None = None
+
+    def open_structured_closing(self, output_format: dict[str, Any]) -> None:
+        """Resume this session in a fresh client whose turns carry ``output_format``.
+
+        ``output_format`` is a client-level option, so a live client cannot turn it on
+        for the closing turn alone: it would also constrain every work turn before it.
+        """
+        if not self.session_id:
+            raise RuntimeError("no Claude Code session id to resume")
+        if self._client is not None:
+            with contextlib.suppress(Exception):
+                self._submit(self._client.disconnect(), timeout=30.0)
+        self._client = None
+        self.options = dataclasses.replace(
+            self.options, resume=self.session_id, output_format=output_format
+        )
 
     # ── HarnessSession ───────────────────────────────────────────
     def send_message(self, text: str) -> None:
@@ -183,9 +216,15 @@ class ClaudeCodeSession:
 
     async def _receive(self) -> None:
         """Consume one turn's messages, emitting normalised events."""
+        from claude_agent_sdk import ResultMessage  # noqa: PLC0415
+
         auth_refused = False
         async for message in self._client.receive_response():
             auth_refused = auth_refused or _is_auth_error(message)
+            if isinstance(message, ResultMessage):
+                self.session_id = getattr(message, "session_id", None) or self.session_id
+                self.structured_output = getattr(message, "structured_output", None)
+                self.structured_failure = _structured_failure(message)
             for event in _events_of(message):
                 self._emit(event)
         if auth_refused:
@@ -217,6 +256,17 @@ def _is_auth_error(message: Any) -> bool:
         return False
     text = str(getattr(message, "result", "") or "").lower()
     return any(marker in text for marker in _AUTH_REFUSAL_MARKERS)
+
+
+def _structured_failure(message: Any) -> str | None:
+    """Why a turn's structured output cannot be used, or ``None`` when it can."""
+    if getattr(message, "is_error", False):
+        return "is_error"
+    if getattr(message, "subtype", None) == "error_max_structured_output_retries":
+        return "error_max_structured_output_retries"
+    if getattr(message, "structured_output", None) is None:
+        return "missing structured_output"
+    return None
 
 
 def _events_of(message: Any) -> list[HarnessEvent]:
@@ -271,6 +321,8 @@ def _events_of(message: Any) -> list[HarnessEvent]:
                     "usage": message.usage or {},
                     "total_cost_usd": message.total_cost_usd or 0.0,
                     "model_usage": message.model_usage or {},
+                    "subtype": getattr(message, "subtype", ""),
+                    "structured_output": getattr(message, "structured_output", None),
                 },
             )
         )
@@ -278,7 +330,15 @@ def _events_of(message: Any) -> list[HarnessEvent]:
 
 
 class ClaudeCodeClosingChannel:
-    """Elicit the closing result from the in-process ``finalize`` tool."""
+    """Elicit the closing result from the in-process ``finalize`` tool.
+
+    With ``structured_output`` the closing turn also fills the contract's JSON schema
+    through the SDK's ``output_format``; ``finalize`` still routes the turn, and any
+    structured failure falls back to the prose markers.
+    """
+
+    def __init__(self, *, structured_output: bool = False) -> None:
+        self.structured_output = structured_output
 
     def elicit(
         self, session: Any, contract: OutputContract | None
@@ -287,12 +347,28 @@ class ClaudeCodeClosingChannel:
         prompt = CLOSING_PROMPT.format(
             sections=contract.prompt_block() if contract is not None else ""
         )
+        schema = self._schema(contract)
+        if schema is not None:
+            prompt = f"{prompt}\n\n{STRUCTURED_CLOSING_NOTE}"
+            try:
+                session.open_structured_closing({"type": "json_schema", "schema": schema})
+            except Exception as error:  # noqa: BLE001 - the prose markers still answer
+                log.warning(
+                    "[phase:agent] claude structured closing unavailable (%s); using prose markers",
+                    error,
+                )
+                schema = None
+        allow = (
+            frozenset({FINALIZE_TOOL, STRUCTURED_OUTPUT_TOOL})
+            if schema is not None
+            else frozenset({FINALIZE_TOOL})
+        )
         result = ClosingResult()
         # One retry for a ledger-less report, then a visible notice (ADR-0016, #1313).
         for attempt in (1, 2):
             sink.reset()
             sink.require_report = True
-            session.set_tool_policy(frozenset({FINALIZE_TOOL}))
+            session.set_tool_policy(allow)
             try:
                 drive_turn(session, prompt)
             except Exception as error:  # noqa: BLE001 - degrade, never abort
@@ -302,9 +378,16 @@ class ClaudeCodeClosingChannel:
                 session.set_tool_policy(None)
                 sink.require_report = False
             recorded = sink.result()
-            if recorded is None or contract is None or not contract.ledger_gap(recorded.report):
-                return recorded or ClosingResult()
-            result = recorded
+            structured = (
+                self._structured_report(session, contract) if schema is not None else None
+            )
+            if recorded is None and structured is None:
+                return ClosingResult()
+            report = structured if structured is not None else recorded.report
+            outcome = recorded.outcome if recorded is not None else None
+            if contract is None or not contract.ledger_gap(report):
+                return ClosingResult(report=report, outcome=outcome)
+            result = ClosingResult(report=report, outcome=outcome)
             if attempt == 1:
                 log.warning("[phase:agent] claude finalize report has no ledger rows; retrying once")
                 prompt = f"{prompt}\n\n{LEDGER_RETRY_PROMPT}"
@@ -313,6 +396,34 @@ class ClaudeCodeClosingChannel:
             report=contract.with_ledger_notice(result.report),
             outcome=result.outcome,
         )
+
+    def _schema(self, contract: OutputContract | None) -> dict[str, Any] | None:
+        """The output schema for this closing turn, or ``None`` when it stays prose."""
+        if not self.structured_output or contract is None or not contract.fields:
+            return None
+        return contract.json_schema()
+
+    @staticmethod
+    def _structured_report(session: Any, contract: OutputContract) -> str | None:
+        """The report rendered from the turn's structured output, or ``None`` to fall back."""
+        failure = getattr(session, "structured_failure", "no structured output")
+        data = getattr(session, "structured_output", None)
+        if failure is not None or not isinstance(data, dict):
+            log.warning(
+                "[phase:agent] claude structured output unusable (%s); using prose markers",
+                failure or "not an object",
+            )
+            return None
+        try:
+            sections = contract.sections_from_structured(data)
+            contract.validate_sections(sections)
+        except ValueError as error:
+            log.warning(
+                "[phase:agent] claude structured output rejected (%s); using prose markers",
+                error,
+            )
+            return None
+        return contract.report_from_sections(sections)
 
 
 class ClaudeCodeStats:
@@ -506,6 +617,7 @@ class ClaudeCodeHarness:
             dispatch_recall=True,
             publication_guard=False,
             closing_channel="tool",
+            structured_output=True,
         )
 
     def build_agent(
@@ -525,7 +637,7 @@ class ClaudeCodeHarness:
             agent_context=agent_context,
             sink=sink,
         )
-        policy = _ToolPolicy()
+        policy = _ToolPolicy(structured_ready=lambda: sink.result() is not None)
         builtins, engine_tools = _declared_tools(agent_cfg)
         mcp_servers = {MCP_SERVER_NAME: server.as_sdk_server()}
         mcp_servers.update(_stdio_servers(agent_cfg))
@@ -558,13 +670,15 @@ class ClaudeCodeHarness:
         )
         return ClaudeCodeConversation(
             session=built.session,
-            closing_channel=self.make_closing_channel(),
+            closing_channel=self.make_closing_channel(
+                structured_output=bool(getattr(agent_cfg, "structured_output", False)),
+            ),
             workspace=str(getattr(agent_context, "workspace", "") or os.getcwd()),
             run_id=getattr(agent_context, "id", None),
         )
 
-    def make_closing_channel(self) -> ClaudeCodeClosingChannel:
-        return ClaudeCodeClosingChannel()
+    def make_closing_channel(self, *, structured_output: bool = False) -> ClaudeCodeClosingChannel:
+        return ClaudeCodeClosingChannel(structured_output=structured_output)
 
 
 def _utc_now() -> str:
