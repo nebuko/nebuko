@@ -155,9 +155,12 @@ repositories and cross-owner access are out of scope.
 The project's `access:` key lists the extra `owner/repo` repositories the run
 asks for, for example `access: [acme/docs]`. The token step reads it from
 `.nebuko/nebuko.yaml` at the run's commit and sends it to the broker as
-`extra_repos`. With no `access:`, no request body is sent. It is a request only:
-the broker grants a listed repository only if it opts in with
-`.nebuko/access.yaml` and the run's ref is the default branch. The personal lane
-uses the same rules for its own `access:` list in `nebuko-personal`. The token
-step reads the file with `yq` (v4) or `python3` with PyYAML; if neither parses
+`extra_repos`. With no `access:`, no request body is sent. It is a request only.
+On this project lane the broker grants a listed repository only if its
+`.nebuko/access.yaml` allows the project and the run's ref is the default branch
+(`no_opt_in`, `ref_not_default`). The personal lane (`access:` in
+`nebuko-personal`, see [claude-code.md](claude-code.md)) checks the commenter's
+read permission on the extra repository instead, and neither the ref nor the
+opt-in file. Both lanes require the same owner as the project, the App installed
+on the extra repository, and at most 20 entries. The token step reads the file with `yq` (v4) or `python3` with PyYAML; if neither parses
 it, it skips the list with a notice.

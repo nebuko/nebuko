@@ -107,8 +107,7 @@ def test_caller_keys_exist_in_the_reusable_workflow_call() -> None:
     call = _reusable_call()
     assert caller["with"], "the caller forwards no inputs"
     assert set(caller["with"]) <= set(call.get("inputs", {}))
-    # NEBUKO_CREDENTIALS is declared on the reusable call by the workflow patch (#1506).
-    assert set(caller["secrets"]) - {"NEBUKO_CREDENTIALS"} <= set(call.get("secrets", {}))
+    assert set(caller["secrets"]) <= set(call.get("secrets", {}))
 
 
 def test_caller_pins_the_reusable_workflow_to_a_full_sha() -> None:

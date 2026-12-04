@@ -145,8 +145,6 @@ def test_caller_pat_fast_path_gates_oidc_broker():
     assert steps["gh_token"]["if"] == "steps.caller_pat.outputs.present != 'true'"
 
 
-# Waits on the human-applied nebuko-task-logs/workflow-patch.diff (AGENTS.md), so not strict.
-@pytest.mark.xfail(strict=False, reason="run-task caller_pat env gains CALLER_CREDENTIALS once the workflow patch is applied")
 def test_run_task_caller_pat_forwards_credentials_secret_only():
     steps = _caller_pat_step("run-task")
     assert steps["caller_pat"]["env"] == {

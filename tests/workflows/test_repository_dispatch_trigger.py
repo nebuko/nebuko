@@ -10,7 +10,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
 import yaml
 
 from nebuko.engine.init import claude_code_repo as ccr
@@ -72,21 +71,12 @@ def _step(name: str) -> dict:
     return next(step for step in _run_task_steps() if step.get("name") == name)
 
 
-# The workflow change reaches the branch as nebuko-task-logs/workflow-patch.diff,
-# so these pin the patched file: xfail(strict=False) until a human applies it.
-PATCH_PENDING = pytest.mark.xfail(
-    strict=False, reason="nebuko-workflow.yaml change ships as workflow-patch.diff"
-)
-
-
-@PATCH_PENDING
 def test_reusable_declares_optional_credentials_secret() -> None:
     secrets = _reusable()[True]["workflow_call"]["secrets"]
 
     assert secrets["NEBUKO_CREDENTIALS"]["required"] is False
 
 
-@PATCH_PENDING
 def test_caller_pat_step_writes_credential_map_before_git_config() -> None:
     names = [step.get("name") for step in _run_task_steps()]
     run = _step("Use caller-provided GH_PAT")["run"]
@@ -99,7 +89,6 @@ def test_caller_pat_step_writes_credential_map_before_git_config() -> None:
     assert names.index("Use caller-provided GH_PAT") < names.index("Sync locked dependencies")
 
 
-@PATCH_PENDING
 def test_broker_request_carries_access_repos_only_when_set() -> None:
     run = _step("Acquire GitHub token (OIDC broker)")["run"]
 
