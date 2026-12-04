@@ -503,10 +503,12 @@ class TestRun19Regression:
             ("analyze", "N/A"),
             ("context", "medium"),
             ("plan", "high"),
-            ("plan", "low"),
+            # Issue #1545: a human resume of the same step is floored at its
+            # base tier, so the re-plans no longer drop to "low".
+            ("plan", "medium"),
             ("spec", "high"),
             ("plan", "high"),
-            ("plan", "low"),
+            ("plan", "medium"),
             ("spec", "medium"),
         ]
         # The two re-planned entries were resumed by a human command, not by
@@ -521,6 +523,71 @@ class TestRun19Regression:
             "resume",
             "bot",
         ]
+
+
+class TestIssue1543GateRejectionRerun:
+    """Issue #1545: rejected gated plan re-runs were downgraded, and replay skipped them."""
+
+    def _state_path(self):
+        from pathlib import Path
+
+        fixtures = Path(replay.__file__).parent / "fixtures"
+        return fixtures / "workflow_state_issue1543_gate_rejection_rerun.json"
+
+    def _rows(self):
+        import nebuko.engine.lib.default_paths as default_paths
+
+        state = load_state_from_text(self._state_path().read_text())
+        assert state is not None
+        shipped, local = default_paths.workflow_dirs()
+        return replay_entries(
+            state,
+            workflows_dir=shipped,
+            local_workflows_dir=local,
+            prompt_base=default_paths.config_dir("prompts", "PROMPT_BASE"),
+        )
+
+    def test_rejection_reruns_are_not_downgraded(self):
+        rows = {r.entry: r for r in self._rows()}
+        for entry in (3, 4):
+            assert rows[entry].trigger_kind == "gate"
+            assert rows[entry].replay_delta is None
+            assert rows[entry].config_complexity == "medium"
+
+    def test_rejection_rerun_is_not_skipped_as_single_shot(self):
+        rows = {r.entry: r for r in self._rows()}
+        assert rows[3].skip_kind == ""
+        assert "single-shot" not in rows[3].note
+
+    def test_earlier_entries_still_match_recorded(self):
+        rows = {r.entry: r for r in self._rows()}
+        assert rows[1].matches
+        assert rows[2].matches
+
+    def test_gate_history_is_cut_at_the_trigger(self):
+        import nebuko.engine.lib.default_paths as default_paths
+
+        state = load_state_from_text(self._state_path().read_text())
+        shipped, local = default_paths.workflow_dirs()
+        # Entry 3 is triggered by the first rejection; the second came later.
+        first = replay.rebuild_prev_state(state, 3, shipped, local)
+        second = replay.rebuild_prev_state(state, 4, shipped, local)
+        assert first is not None and second is not None
+        assert first.gate_history == []
+        assert [d.decided_at for d in second.gate_history] == [
+            state.gate_history[0].decided_at
+        ]
+
+
+class TestReplaySecretPreflight:
+    def test_preflight_is_off_only_inside_replay(self):
+        import importlib
+
+        module = importlib.import_module("nebuko.engine.lib.resolve_config.resolve_config")
+        assert module.check_personal_secrets("cfg", ["NEBUKO_REPLAY_MISSING"], {}) is not None
+        with replay._no_secret_preflight():
+            assert module.check_personal_secrets("cfg", ["NEBUKO_REPLAY_MISSING"], {}) is None
+        assert module.check_personal_secrets("cfg", ["NEBUKO_REPLAY_MISSING"], {}) is not None
 
 
 class TestIssueLoading:

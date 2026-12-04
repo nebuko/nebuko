@@ -110,13 +110,15 @@ def compute_boundary_adjustment(
     policy: ComplexityPolicy,
     *,
     context: Optional[ContextSignals] = None,
+    human_rerun: bool = False,
 ) -> Optional[ComplexityAdjustment]:
     """Collect live evidence from ``state`` and evaluate a tier adjustment.
 
     An agent-issued review request recorded during the previous step (the tool
     path) is adjudicated in preference to the automatic drift check; absent a
     request, the governor's boundary drift check runs over the full evidence
-    bundle.
+    bundle. ``human_rerun`` floors that drift check (see
+    :meth:`ComplexityGovernor.evaluate_boundary`).
     """
     history = list(getattr(state, "history", []) or [])
     evidence = collect_evidence(
@@ -133,7 +135,9 @@ def compute_boundary_adjustment(
             # An invalid recorded request must never break routing; fall back
             # to the automatic drift check.
             pass
-    return governor.evaluate_boundary(history, evidence, policy)
+    return governor.evaluate_boundary(
+        history, evidence, policy, human_rerun=human_rerun
+    )
 
 
 def distribution_report(

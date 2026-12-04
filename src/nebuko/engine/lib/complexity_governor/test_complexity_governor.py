@@ -90,6 +90,32 @@ class TestEvaluateBoundary:
         assert adjustment is not None
         assert adjustment.delta == policy.max_auto_delta
 
+    def test_human_rerun_never_downgrades_a_gated_plan(self):
+        # Issue #1545: a rejected gated plan re-ran one tier lower on evidence
+        # that is always "low" for a tool-less step.
+        policy = _policy()
+        history = list(_entry("plan", complexity="high", nb_tool_calls=2).history)
+        evidence = collect_evidence(history)
+        governor = ComplexityGovernor()
+        assert governor.evaluate_boundary(history, evidence, policy).delta == -1
+        assert (
+            governor.evaluate_boundary(
+                history, evidence, policy, human_rerun=True
+            )
+            is None
+        )
+
+    def test_human_rerun_keeps_upward_drift(self):
+        policy = _policy()
+        history = list(_entry("plan", complexity="low", review_fix_requests=3).history)
+        evidence = collect_evidence(history, human=HumanSignals(changes_requested=3))
+        adjustment = ComplexityGovernor().evaluate_boundary(
+            history, evidence, policy, human_rerun=True
+        )
+        assert adjustment is not None
+        assert adjustment.delta == 1
+        assert adjustment.delta <= policy.max_auto_delta
+
 
 class TestAdjudicate:
     def test_rejects_empty_evidence(self):
