@@ -103,6 +103,7 @@ jobs:
       agent_config_path: agent-config-anthropic.yaml
     secrets:
 {forwarded}      GH_PAT: ${{{{ github.event.client_payload.gh_token }}}}
+      NEBUKO_CREDENTIALS: ${{{{ toJSON(github.event.client_payload.credentials) }}}}
     permissions:
       contents: write
       pull-requests: write

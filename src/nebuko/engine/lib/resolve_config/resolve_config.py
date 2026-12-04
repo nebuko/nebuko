@@ -289,7 +289,7 @@ def _agent_config_selection(
     if personal_lane:
         for key in ignored:
             print(
-                f"Warning: ignoring '{key}' in the personal manifest; only agent_config is read there",
+                f"Warning: ignoring '{key}' in the personal manifest; only agent_config and access are read there",
                 file=sys.stderr,
             )
     personal_present = personal_lane and (snapshot is not None or personal_root.is_dir())

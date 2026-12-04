@@ -17,6 +17,7 @@ engine.
 | `unsubscribe_on_start` | | `true` | Every run the engine mutes the token's notifications on the issue (GraphQL `updateSubscription`, state `IGNORED`), so Nebuko's comments do not notify. The mute is verified: when the thread is not `IGNORED`, the run logs the observed state and the token's login. It acts on the account the token posts as, never on the author: the author is muted only when the token is the author's own PAT (`GH_PAT`). On the personal lane and with an App token the mute applies to the bot, which does not stop the author's notifications; the run logs `muted <login>; the author <author> is not muted` once. The engine cannot unsubscribe another account, so to filter the author's notifications use the mail header `X-GitHub-Reason` (`subscribed` versus `mention`). To follow a thread again, subscribe on GitHub and set `unsubscribe_on_start: false`, because the next run would mute it again. Mentions and the human-action notices (for example `@author ... waiting for your approval`) still notify on purpose, and so does the final ping at the end of the run. |
 | `default_workflow` | | `default` | Workflow used when none is named. |
 | `agent_config` | `AGENT_CONFIG_PATH` | | Agent config file. |
+| `access` | none (read by the token step) | `[]` | `owner/repo` names the run asks the token broker for credentials to (see [Cross-repository access](#cross-repository-access)). |
 | `circuit_breaker_threshold` | `CIRCUIT_BREAKER_THRESHOLD` | | Agent calls allowed per issue. |
 | `history_comment_count` | `HISTORY_COMMENT_COUNT` | | Comments read as history. |
 | `pin_comment` | `PIN_COMMENT` | `false` | Pin the bot's comment. |
@@ -150,3 +151,16 @@ The `gh` and git-credential shims run the engine's venv Python
 Limits: the broker only grants repositories with the same owner as the
 project, and never more than the triggering user can already do. Cloning extra
 repositories and cross-owner access are out of scope.
+
+The project's `access:` key lists the extra `owner/repo` repositories the run
+asks for, for example `access: [acme/docs]`. The token step reads it from
+`.nebuko/nebuko.yaml` at the run's commit and sends it to the broker as
+`extra_repos`. With no `access:`, no request body is sent. It is a request only.
+On this project lane the broker grants a listed repository only if its
+`.nebuko/access.yaml` allows the project and the run's ref is the default branch
+(`no_opt_in`, `ref_not_default`). The personal lane (`access:` in
+`nebuko-personal`, see [claude-code.md](claude-code.md)) checks the commenter's
+read permission on the extra repository instead, and neither the ref nor the
+opt-in file. Both lanes require the same owner as the project, the App installed
+on the extra repository, and at most 20 entries. The token step reads the file with `yq` (v4) or `python3` with PyYAML; if neither parses
+it, it skips the list with a notice.

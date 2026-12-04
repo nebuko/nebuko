@@ -94,7 +94,8 @@ def test_template_render_pins_latest_and_nothing_else_moves(tmp_path: Path) -> N
 
 def test_caller_forwards_every_provider_secret() -> None:
     expected = {TOKEN_SECRET, *PROVIDER_SECRETS}
-    forwarded = set(_caller()["secrets"]) - {"GH_PAT"}
+    # NEBUKO_CREDENTIALS is a token-broker map, not a provider secret.
+    forwarded = set(_caller()["secrets"]) - {"GH_PAT", "NEBUKO_CREDENTIALS"}
     assert forwarded == expected
     assert expected <= set(_reusable_call()["secrets"])
 

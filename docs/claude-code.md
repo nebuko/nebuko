@@ -421,8 +421,15 @@ A caller-provided `GH_PAT` is used directly and skips the OIDC token broker.
 - Personal runs take their agent config only from `nebuko-personal`
   (`.nebuko/agents`) or the shipped defaults. The project's `.nebuko/agents` is
   not used, so a project's dedicated dev prompt does not apply to personal runs.
-- `nebuko-personal/.nebuko/nebuko.yaml` reads only `agent_config`; other keys
-  are ignored with a warning.
+- `nebuko-personal/.nebuko/nebuko.yaml` reads only `agent_config` and `access`;
+  other keys are ignored with a warning. `access:` is a list of `owner/repo`
+  names the token broker may request credentials for, so the agent can read
+  them (for example `gh issue list -R <repo>`). It is a request only. The
+  broker checks the personal lane as follows: the commenter needs at least read
+  on the extra repository; the run's ref is not checked; the extra repository's
+  `.nebuko/access.yaml` is not checked. Both lanes also require the same owner
+  as the project, the App installed on the extra repository, and at most 20
+  entries (see [Cross-repository access](configuration.md#cross-repository-access)).
 - A config that needs a secret the personal repo does not provide stops the run
   with the missing secret's name.
 - The project's caller workflow skips only the exact one-flag `--personal`

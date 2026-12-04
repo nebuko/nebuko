@@ -93,12 +93,22 @@ class NebukoManifest(BaseModel):
     history_comment_count: int | None = None
     pin_comment: bool | None = None
     base_branch: str | None = None
+    #: ``owner/repo`` repos the run asks the token broker for (``extra_repos``).
+    #: A request only: the broker still needs each repo's ``.nebuko/access.yaml``
+    #: opt-in and a default-branch ref.
+    access: list[str] = Field(default_factory=list)
     #: Shell command that runs the repo's tests (``run_tests``); absent = none.
     test_command: str | None = None
     #: Minutes allowed for ``run_tests``; the workflow's static timeout otherwise.
     test_timeout_minutes: int | None = Field(None, ge=1)
     #: Extra env names the ``run_tests`` child may inherit: exact names or ``prefix*``.
     test_env: list[str] | None = None
+
+    @field_validator("access", mode="before")
+    @classmethod
+    def _check_access(cls, value: object) -> list[str]:
+        """Drop invalid ``access`` entries with a warning; the engine never reads them."""
+        return _keep_access_repos(value)
 
     @field_validator("test_env", mode="before")
     @classmethod
@@ -236,15 +246,23 @@ def _is_true(value: str | None) -> bool:
 class PersonalManifest(BaseModel):
     """The personal repo's ``.nebuko/nebuko.yaml`` (issue #1479).
 
-    Only ``agent_config`` is read. Every other key belongs to the project
-    manifest (workflows, gates, guards, tests) and is ignored, with a warning
-    naming it, so a copied project manifest cannot change the project's
-    behaviour from the personal repo.
+    Only ``agent_config`` and ``access`` are read (``access`` is the list of
+    extra repos the token broker reads from this file). Every other key belongs
+    to the project manifest (workflows, gates, guards, tests) and is ignored,
+    with a warning naming it, so a copied project manifest cannot change the
+    project's behaviour from the personal repo.
     """
 
     model_config = ConfigDict(extra="ignore")
 
     agent_config: str | None = None
+    access: list[str] = Field(default_factory=list)
+
+    @field_validator("access", mode="before")
+    @classmethod
+    def _check_access(cls, value: object) -> list[str]:
+        """Drop invalid ``access`` entries with a warning; a typo must not stop the run."""
+        return _keep_access_repos(value)
 
     @classmethod
     def load(cls, path: Path) -> tuple["PersonalManifest", list[str]]:
@@ -259,8 +277,11 @@ class PersonalManifest(BaseModel):
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         if not isinstance(raw, dict):
             raise ValueError(f"{path} must contain a YAML mapping")
-        ignored = sorted(str(key) for key in raw if key != "agent_config")
-        return cls.model_validate({"agent_config": raw.get("agent_config")}), ignored
+        ignored = sorted(str(key) for key in raw if key not in ("agent_config", "access"))
+        return (
+            cls.model_validate({"agent_config": raw.get("agent_config"), "access": raw.get("access") or []}),
+            ignored,
+        )
 
 
 @dataclass(frozen=True)
@@ -938,6 +959,35 @@ _TEST_ENV_DENY_PREFIXES = ("ACTIONS_", "CLAUDE_CODE_", "ANTHROPIC_", "WORKFLOW_"
 #: A prefix entry that nests with one of these is refused whole. ``GITHUB_`` joins
 #: only here: exact ``GITHUB_*`` names stay opt-in-able, prefixes may not sweep them.
 _TEST_ENV_PREFIX_GUARDS = (*_TEST_ENV_DENY_PREFIXES, "GITHUB_")
+
+# Same shape the workflow's token step checks before it sends ``extra_repos``.
+_ACCESS_REPO_RE = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
+
+
+def _is_access_repo(entry: str) -> bool:
+    """``owner/repo`` with no ``.`` or ``..`` segment (``../..`` would escape the API path)."""
+    return _ACCESS_REPO_RE.fullmatch(entry) is not None and all(
+        segment not in (".", "..") for segment in entry.split("/")
+    )
+
+
+def _keep_access_repos(value: object) -> list[str]:
+    """Return the ``owner/repo`` strings in ``value``; warn once naming what was dropped."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        log.warning("access must be a list of owner/repo names; ignoring %r", value)
+        return []
+    kept: list[str] = []
+    dropped: list[object] = []
+    for entry in value:
+        if isinstance(entry, str) and _is_access_repo(entry):
+            kept.append(entry)
+        else:
+            dropped.append(entry)
+    if dropped:
+        log.warning("access: ignoring entries that are not owner/repo names: %r", dropped)
+    return kept
 
 
 def _test_child_env(
