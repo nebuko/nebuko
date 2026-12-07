@@ -43,6 +43,31 @@ def _position_refs(position: Optional[dict]) -> list[StepRef]:
     return parsed.refs if parsed else []
 
 
+def restore_mount_root(position: list[StepRef], history: list[HistoryEntry]) -> list[StepRef]:
+    """Re-attach the mount root a recorded position lost (issue #1543).
+
+    The run-22 review of #1543 was recorded with ``tmp-impl/step_2 >
+    dev-review-loop/review``: the mount root ``plan-orchestration/sub_impl``
+    was dropped, so approving it ended the run. A recorded stack that is the
+    tail of a longer stack in history, with the same outer frames, is the same
+    mount instance, so the longer stack's outer frames are restored and the
+    recorded leaf is kept.
+    """
+    depth = len(position)
+    if depth < 2:
+        return position
+    outer = [(ref.workflow, ref.step) for ref in position[:-1]]
+    for entry in reversed(history):
+        stack = list(entry.position or [])
+        if len(stack) <= depth:
+            continue
+        tail = stack[-depth:]
+        same_outer = [(ref.workflow, ref.step) for ref in tail[:-1]] == outer
+        if same_outer and tail[-1].workflow == position[-1].workflow:
+            return [*stack[:-depth], *position]
+    return position
+
+
 def position_base(prev_state: Optional[WorkflowState]) -> list[StepRef]:
     """The full mount chain at ``prev_state`` (issue #1543).
 
@@ -55,14 +80,14 @@ def position_base(prev_state: Optional[WorkflowState]) -> list[StepRef]:
     step, since copying that entry's leaf verbatim would name the last agent
     step instead of the script that ran after it.
 
-    The loss itself is not reproduced on ``main``: the line that drops the root
-    frame on the resumed job is unidentified, so this heals the symptom from
-    history rather than fixing the rebuild it came from.
+    A non-empty position that lost its mount root is restored the same way
+    (see :func:`restore_mount_root`). The line that first drops the root on the
+    resumed job is still unidentified.
     """
     if prev_state is None:
         return []
     if prev_state.position:
-        return list(prev_state.position)
+        return restore_mount_root(list(prev_state.position), prev_state.history)
     for entry in reversed(prev_state.history):
         if entry.position:
             leaf = entry.position[-1].model_copy(update={"step": prev_state.step})

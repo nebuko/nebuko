@@ -47,6 +47,7 @@ from nebuko.engine.lib.config import (
     StepPath,
     WorkflowPosition,
 )
+from nebuko.engine.lib.workflow_state.features.build_state.build_state import restore_mount_root
 
 try:
     from nebuko.engine.lib.remote_workflow import fetch_remote_workflow
@@ -1784,7 +1785,9 @@ def _parent_chain_from_history(
     recorded = (recorded_parent_wf, recorded_parent_step)
     chain: list[tuple[str, str]] = []
     for entry in history:
-        stack = list(getattr(entry, "position", None) or [])
+        # A recorded stack can lack the mount root (issue #1543); heal it from
+        # history so the chain still reaches the level that mounted the child.
+        stack = restore_mount_root(list(getattr(entry, "position", None) or []), history)
         if len(stack) < 2 or stack[-1].workflow != current_workflow:
             continue
         if not any((ref.workflow, ref.step) == recorded for ref in stack):

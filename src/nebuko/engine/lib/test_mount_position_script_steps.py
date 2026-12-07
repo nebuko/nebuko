@@ -42,12 +42,21 @@ def _fixture() -> WorkflowState:
     return state
 
 
+def _run21() -> WorkflowState:
+    """The state before the rootless run-22 review (history entries 1-21)."""
+    state = _fixture()
+    history = state.history[:21]
+    return state.model_copy(
+        update={"history": history, "position": [], "step": "run_tests", "agent": "script"},
+    )
+
+
 def _frames(refs) -> list[tuple[str, str]]:
     return [(r.workflow, r.step) for r in refs]
 
 
 def _implement_state(state: WorkflowState) -> WorkflowState:
-    entry = next(h for h in reversed(state.history) if h.position)
+    entry = next(h for h in reversed(state.history) if h.step == "implement" and h.position)
     return state.model_copy(update={"position": list(entry.position), "step": "implement", "agent": "dev"})
 
 
@@ -70,7 +79,7 @@ def _assert_entry_matches_state(state: WorkflowState, step: str) -> None:
 
 class TestMountFramesAcrossScriptSteps:
     def test_script_entry_keeps_outer_frames_and_moves_innermost_step(self):
-        implement = _implement_state(_fixture())
+        implement = _implement_state(_run21())
 
         git_diff = _script_hop(implement, "git_diff")
 
@@ -78,7 +87,7 @@ class TestMountFramesAcrossScriptSteps:
         _assert_entry_matches_state(git_diff, "git_diff")
 
     def test_mounted_step_keeps_all_frames_through_implement_git_diff_run_tests_review(self):
-        implement = _implement_state(_fixture())
+        implement = _implement_state(_run21())
 
         git_diff = _script_hop(implement, "git_diff")
         run_tests = _script_hop(git_diff, "run_tests")
@@ -89,7 +98,7 @@ class TestMountFramesAcrossScriptSteps:
         assert _frames(review_base) == [*(ROOT, PARENT), (LOOP, "run_tests")]
 
     def test_resume_between_implement_and_git_diff_keeps_all_frames(self):
-        implement = _implement_state(_fixture())
+        implement = _implement_state(_run21())
         resumed = WorkflowState.model_validate_json(implement.model_dump_json())
 
         git_diff = _script_hop(resumed, "git_diff")
@@ -102,7 +111,7 @@ class TestMountFramesAcrossScriptSteps:
 class TestEmptyPositionHealing:
     def test_recorded_empty_script_state_recovers_chain_frame_by_frame(self):
         # Run 21 was written with an empty position; the chain comes from run 19's implement entry.
-        state = _fixture()
+        state = _run21()
         assert not state.position
 
         base = position_base(state)
@@ -113,19 +122,19 @@ class TestEmptyPositionHealing:
         assert (base[2].workflow, base[2].step) == (LOOP, "run_tests")
 
     def test_healed_chain_is_used_for_the_next_agent_hop_after_run_tests(self):
-        base = position_base(_fixture())
+        base = position_base(_run21())
 
         assert _frames(base) == [*(ROOT, PARENT), (LOOP, "run_tests")]
 
     def test_no_history_position_yields_empty_base(self):
-        state = _fixture().model_copy(update={"position": [], "history": []})
+        state = _run21().model_copy(update={"position": [], "history": []})
 
         assert position_base(state) == []
 
     def test_empty_position_after_a_mount_returned_stays_top_level(self):
         # An agent entry written with an empty position is a top-level state: the
         # mount has been popped, so the earlier mounted position must not come back.
-        implement = _implement_state(_fixture())
+        implement = _implement_state(_run21())
         returned = build_state(
             implement,
             workflow="plan-orchestration",
@@ -141,7 +150,7 @@ class TestEmptyPositionHealing:
         assert script_position(returned, "git_diff") == []
 
     def test_empty_script_hop_after_a_mount_returned_stays_top_level(self):
-        implement = _implement_state(_fixture())
+        implement = _implement_state(_run21())
         returned = build_state(
             implement,
             workflow="plan-orchestration",
@@ -220,7 +229,7 @@ class TestMountedRoutingAfterScriptSteps:
     def test_approving_a_non_last_mounted_step_moves_to_the_next_step(
         self, mounted_workflows_dir: Path, prompt_base: str,
     ):
-        approved = _review_approved(_fixture(), "step_2")
+        approved = _review_approved(_run21(), "step_2")
 
         result = _route(approved, mounted_workflows_dir, prompt_base)
 
@@ -232,9 +241,21 @@ class TestMountedRoutingAfterScriptSteps:
     def test_approving_the_last_mounted_step_returns_to_the_parent_next_step(
         self, mounted_workflows_dir: Path, prompt_base: str,
     ):
-        approved = _review_approved(_fixture(), "step_3")
+        approved = _review_approved(_run21(), "step_3")
 
         result = _route(approved, mounted_workflows_dir, prompt_base)
 
         assert result["WORKFLOW_NAME"] == "plan-orchestration"
         assert result["WORKFLOW_STEP"] == "sub_clean"
+
+    def test_recorded_rootless_review_of_a_mounted_step_routes_to_the_next_step(
+        self, mounted_workflows_dir: Path, prompt_base: str,
+    ):
+        # The run-22 review of #1543: recorded as ``tmp-impl/step_2 >
+        # dev-review-loop/review`` with the mount root dropped. Approving it
+        # must still continue with step_3, not end the run.
+        result = _route(_fixture(), mounted_workflows_dir, prompt_base)
+
+        assert result["WORKFLOW_STEP"] == "implement"
+        assert result["WORKFLOW_NAME"] == LOOP
+        assert f"plan-orchestration/sub_impl|{MOUNT}/step_3|{LOOP}/implement" in result.get("WORKFLOW_POSITION_PATH", "")
