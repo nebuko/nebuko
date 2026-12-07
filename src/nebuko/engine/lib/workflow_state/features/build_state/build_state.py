@@ -43,6 +43,38 @@ def _position_refs(position: Optional[dict]) -> list[StepRef]:
     return parsed.refs if parsed else []
 
 
+def position_base(prev_state: Optional[WorkflowState]) -> list[StepRef]:
+    """The full mount chain at ``prev_state`` (issue #1543).
+
+    A state written with an empty position (states recorded before script
+    entries carried one) is healed from the latest history entry that has a
+    position: its outer frames are kept and the innermost step is the state's
+    own step. Copying that entry's innermost frame verbatim would name the
+    wrong step (the last agent step, not the script that ran after it).
+    """
+    if prev_state is None:
+        return []
+    if prev_state.position:
+        return list(prev_state.position)
+    for entry in reversed(prev_state.history):
+        if entry.position:
+            leaf = entry.position[-1].model_copy(update={"step": prev_state.step})
+            return [*entry.position[:-1], leaf]
+    return []
+
+
+def script_position(prev_state: Optional[WorkflowState], step: str) -> list[StepRef]:
+    """Position of a script step's entry (issue #1543).
+
+    A script step is a step of the innermost frame's workflow, so every outer
+    frame is carried forward and the innermost step becomes the script step.
+    """
+    refs = position_base(prev_state)
+    if not refs:
+        return []
+    return [*refs[:-1], refs[-1].model_copy(update={"step": step})]
+
+
 def _last_history_value(history: list[HistoryEntry], field: str) -> str:
     """Return the last non-empty value of ``field`` across history entries."""
     for entry in reversed(history):
@@ -91,7 +123,7 @@ def build_state(
     function_call: Optional[FunctionCall] = None,
     callback: Optional[str] = None,
     started_by: Optional[str] = None,
-    position: Optional[dict] = None,
+    position: Optional[dict | list[StepRef]] = None,
     soft_retry_attempt: bool = False,
     is_human_resume: bool = False,
     gate_decision: Optional[GateDecision] = None,
