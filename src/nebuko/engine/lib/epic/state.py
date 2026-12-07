@@ -22,6 +22,7 @@ class EpicTask(BaseModel):
     evidence: str | None = None
     next: str | None = None
     notes: list[str] = Field(default_factory=list)
+    depends_on: list[str] = Field(default_factory=list)
 
 
 class EpicState(BaseModel):

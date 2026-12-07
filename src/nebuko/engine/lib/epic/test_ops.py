@@ -105,3 +105,58 @@ def test_parse_accepts_one_code_fence_and_rejects_non_lists():
         parse_ops('{"op":"note"}')
     with pytest.raises(OpRejected):
         parse_ops("not json")
+
+
+def _add_with_deps(task_id: str, deps: list[str]) -> str:
+    return json.dumps([{"op": "add", "id": task_id, "ref": "o/r#1", "title": "x", "depends_on": deps}])
+
+
+def test_add_with_valid_depends_on_is_stored():
+    result = _apply(_add_with_deps("T7", ["T3", "T5"]))
+    assert result.tasks[-1].depends_on == ["T3", "T5"]
+
+
+def test_depends_on_unknown_id_is_rejected():
+    assert "depends_on unknown id T9" in _rejected(_add_with_deps("T7", ["T9"]))[0]
+
+
+def test_depends_on_dropped_id_is_rejected():
+    assert "depends_on unknown id T2" in _rejected(_add_with_deps("T7", ["T2"]))[0]
+
+
+def test_self_dependency_is_a_cycle():
+    assert "dependency cycle: T7 -> T7" in _rejected(_add_with_deps("T7", ["T7"]))[0]
+
+
+def test_three_node_cycle_is_rejected_and_nothing_applied():
+    ops = json.dumps(
+        [
+            {"op": "add", "id": "T7", "ref": "o/r#7", "title": "a", "depends_on": ["T8"]},
+            {"op": "add", "id": "T8", "ref": "o/r#8", "title": "b", "depends_on": ["T9"]},
+            {"op": "add", "id": "T9", "ref": "o/r#9", "title": "c", "depends_on": ["T7"]},
+        ]
+    )
+    errors = _rejected(ops)
+    assert len(errors) == 1
+    assert "dependency cycle" in errors[0]
+    assert "T7" in errors[0] and "T8" in errors[0] and "T9" in errors[0]
+
+
+def test_add_depending_on_existing_chain_is_not_a_cycle():
+    base = EpicState(
+        tasks=[
+            EpicTask(id="T1", ref="o/r#1", title="a", depends_on=["T2"]),
+            EpicTask(id="T2", ref="o/r#2", title="b"),
+        ]
+    )
+    ops = parse_ops(
+        json.dumps([{"op": "add", "id": "T3", "ref": "o/r#3", "title": "c", "depends_on": ["T1"]}])
+    )
+    result = OpApplier().apply(base, ops)
+    assert [t.id for t in result.tasks] == ["T1", "T2", "T3"]
+
+
+def test_state_json_without_depends_on_loads_with_empty_list():
+    raw = '{"v":1,"tasks":[{"id":"T1","ref":"o/r#1","title":"a"}],"dropped":[]}'
+    state = EpicState.from_json(raw)
+    assert state.tasks[0].depends_on == []

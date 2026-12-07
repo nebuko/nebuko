@@ -38,6 +38,7 @@ class AddOp(_Op):
     state: TaskState = "todo"
     evidence: str | None = None
     next: str | None = None
+    depends_on: list[str] = Field(default_factory=list)
 
 
 class SetOp(_Op):
@@ -87,6 +88,37 @@ def parse_ops(raw: str) -> list[Op]:
         raise OpRejected(errors) from exc
 
 
+def _dependency_errors(tasks: dict[str, EpicTask], order: list[str]) -> list[str]:
+    """Unknown ``depends_on`` IDs and cycles (self-cycles included) in the resulting state."""
+    errors: list[str] = []
+    for task_id in order:
+        for dep in tasks[task_id].depends_on:
+            if dep not in tasks:
+                errors.append(f"task {task_id}: depends_on unknown id {dep}")
+
+    state: dict[str, int] = {}  # 1 = on the DFS stack, 2 = finished
+    reported: set[str] = set()
+
+    def visit(task_id: str, path: list[str]) -> None:
+        state[task_id] = 1
+        for dep in tasks[task_id].depends_on:
+            if dep not in tasks:
+                continue
+            if state.get(dep) == 1:
+                cycle = path[path.index(dep):] + [dep]
+                if dep not in reported:
+                    reported.add(dep)
+                    errors.append("dependency cycle: " + " -> ".join(cycle))
+            elif dep not in state:
+                visit(dep, path + [dep])
+        state[task_id] = 2
+
+    for task_id in order:
+        if task_id not in state:
+            visit(task_id, [task_id])
+    return errors
+
+
 class OpApplier:
     """Apply ops to a state, all or nothing."""
 
@@ -111,6 +143,7 @@ class OpApplier:
                         state=op.state,
                         evidence=op.evidence,
                         next=op.next,
+                        depends_on=list(op.depends_on),
                     )
                     order.append(op.id)
                 continue
@@ -140,6 +173,7 @@ class OpApplier:
                 order.remove(op.id)
                 dropped.append(op.id)
 
+        errors.extend(_dependency_errors(tasks, order))
         if errors:
             raise OpRejected(errors)
         return EpicState(
