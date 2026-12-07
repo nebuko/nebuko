@@ -152,7 +152,7 @@ RESOURCE_BY_ACTION: Dict[str, Optional[str]] = {
 
 FLAGS_BY_ACTION: Dict[str, Set[str]] = {
     "run": {"name", "step", "config", "personal", "project"},
-    "force-step": {"name"},
+    "force-step": {"name", "personal", "project"},
     "resume": {"feedback", "personal", "project"},
     "delete": {"issue", "from"},
     "update": {"value"},
@@ -301,11 +301,12 @@ def _strip_engine_bookkeeping(text: str) -> str:
 
 def _parse_flags(
     tokens: List[str], action: str, continuation: str = ""
-) -> Tuple[Optional[Dict[str, str]], Optional[CommandDetail]]:
+) -> Tuple[Optional[Dict[str, str]], Optional[CommandDetail], Optional[str]]:
     """Parse ``--flag value`` pairs into a dict.
 
-    Returns ``(params, None)`` on success, or ``(None, detail)`` naming the
-    first grammar violation so :func:`parse_command` can report it.
+    Returns ``(params, None, None)`` on success, or ``(None, detail, offender)``
+    naming the first grammar violation and the offending token so
+    :func:`parse_command` can report it.
     """
     flags = FLAGS_BY_ACTION[action]
     params: Dict[str, str] = {}
@@ -313,12 +314,12 @@ def _parse_flags(
     while i < len(tokens):
         token = tokens[i]
         if not token.startswith("--"):
-            return None, "unknown_flag"
+            return None, "unknown_flag", token
         flag = token[2:]
         if flag not in flags:
-            return None, "unknown_flag"
+            return None, "unknown_flag", token
         if flag in params:
-            return None, "duplicate_flag"
+            return None, "duplicate_flag", token
         if flag in _BOOLEAN_FLAGS:
             params[flag] = "true"
             i += 1
@@ -336,17 +337,17 @@ def _parse_flags(
             if j >= len(tokens) and continuation:
                 value = f"{value}\n{continuation}" if value else continuation
             if not value:
-                return None, "bare_flag_value"
+                return None, "bare_flag_value", token
             params[flag] = value
             i = j
         else:
             if i + 1 >= len(tokens):
-                return None, "bare_flag_value"
+                return None, "bare_flag_value", token
             params[flag] = tokens[i + 1]
             i += 2
     if "personal" in params and "project" in params:
-        return None, "lane_conflict"
-    return params, None
+        return None, "lane_conflict", "--personal --project"
+    return params, None, None
 
 
 #: Per-action usage hints surfaced to a human whose command is malformed
@@ -391,17 +392,41 @@ def _usage_for(action: Optional[str], grammar_action: Optional[str]) -> str:
     )
 
 
+def _offender_note(detail: CommandDetail, offender: str) -> str:
+    """Name the offending token of a malformed flag, for the human reply."""
+    if detail == "unknown_flag":
+        return f"unknown flag '{offender}'"
+    if detail == "duplicate_flag":
+        return f"duplicate flag '{offender}'"
+    if detail == "bare_flag_value":
+        return f"flag '{offender}' needs a value"
+    if detail == "missing_required_flag":
+        return f"missing required flag '{offender}'"
+    if detail == "lane_conflict":
+        return f"'{offender}' are mutually exclusive"
+    return ""
+
+
 def _malformed_result(
     detail: CommandDetail,
     action: Optional[str] = None,
     grammar_action: Optional[str] = None,
+    offender: Optional[str] = None,
 ) -> CommandParseResult:
-    """A ``malformed`` parse result carrying its detail + usage hint."""
+    """A ``malformed`` parse result carrying its detail + usage hint.
+
+    ``offender`` names the offending flag so the reply says which one was
+    rejected, not only the usage line (issue #1553).
+    """
+    usage = _usage_for(action, grammar_action)
+    note = _offender_note(detail, offender) if offender else ""
+    if note:
+        usage = f"{note}. Usage: {usage}"
     return CommandParseResult(
         status="malformed",
         command=None,
         detail=detail,
-        usage=_usage_for(action, grammar_action),
+        usage=usage,
     )
 
 
@@ -452,14 +477,18 @@ def parse_command(trigger_body: str) -> CommandParseResult:
         if resource_token != expected_resource:
             return _malformed_result("unknown_resource", action, grammar_action)
         i += 1
-    params, detail = _parse_flags(tokens[i:], grammar_action, source.continuation)
+    params, detail, offender = _parse_flags(tokens[i:], grammar_action, source.continuation)
     if params is None:
-        return _malformed_result(detail or "unknown_flag", action, grammar_action)
+        return _malformed_result(
+            detail or "unknown_flag", action, grammar_action, offender
+        )
     if not _numeric_flags_valid(params, grammar_action):
         return _malformed_result("invalid_flag_value", action, grammar_action)
     required = _REQUIRED_FLAGS.get(grammar_action)
     if required is not None and required not in params:
-        return _malformed_result("missing_required_flag", action, grammar_action)
+        return _malformed_result(
+            "missing_required_flag", action, grammar_action, f"--{required}"
+        )
     return CommandParseResult(
         status="valid",
         command=WorkflowCommand(

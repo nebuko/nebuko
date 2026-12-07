@@ -48,7 +48,7 @@ class TestTables:
     def test_flags_by_action(self):
         assert FLAGS_BY_ACTION == {
             "run": {"name", "step", "config", "personal", "project"},
-            "force-step": {"name"},
+            "force-step": {"name", "personal", "project"},
             "resume": {"feedback", "personal", "project"},
             "delete": {"issue", "from"},
             "update": {"value"},
@@ -406,10 +406,11 @@ class TestParseCommandTyped:
         result = parse_command("/nebuko run workflow --default")
         assert result.status == "malformed"
         assert result.detail == "unknown_flag"
-        assert result.usage == (
+        assert result.usage.endswith(
             "/nebuko run workflow --name <workflow> [--step <step[.step...]>] "
             "[--config <agent-config>]"
         )
+        assert "'--default'" in result.usage
 
     def test_duplicate_flag(self):
         result = parse_command("/nebuko resume --feedback a --feedback b")
@@ -439,7 +440,8 @@ class TestParseCommandTyped:
         result = parse_command("/nebuko clean comments --unknown x")
         assert result.status == "malformed"
         assert result.detail == "unknown_flag"
-        assert result.usage.startswith("/nebuko clean comments")
+        assert "/nebuko clean comments" in result.usage
+        assert "'--unknown'" in result.usage
 
     def test_wrapper_returns_none_for_every_non_valid_result(self):
         bodies = [
@@ -570,9 +572,7 @@ class TestClassifyComment:
             intent = classify_comment(body)
             assert intent.kind == "command_attempt", body
             assert intent.command == "clean", body
-            assert intent.usage and intent.usage.startswith(
-                "/nebuko clean comments"
-            ), body
+            assert intent.usage and "/nebuko clean comments" in intent.usage, body
             assert intent.detail, body
 
     def test_frozen(self):
@@ -611,7 +611,7 @@ class TestCommandAttempts:
         assert intent.kind == "command_attempt"
         assert intent.command == "clean"
         assert intent.detail == "unknown_flag"
-        assert intent.usage == (
+        assert intent.usage and intent.usage.endswith(
             "/nebuko clean comments [--issue <number>] [--from <comment-id>]"
         )
 
