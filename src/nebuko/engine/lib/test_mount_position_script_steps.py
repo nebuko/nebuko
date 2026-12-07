@@ -149,6 +149,35 @@ class TestEmptyPositionHealing:
         assert position_base(returned) == []
         assert script_position(returned, "git_diff") == []
 
+    def test_top_level_two_frame_position_after_a_mount_returned_is_not_healed(self):
+        # A mount returned (empty agent position), then a top-level two-frame
+        # position that shares the mounted parent's outer frame must not pick up
+        # the earlier mount's root.
+        implement = _implement_state(_run21())
+        returned = build_state(
+            implement,
+            workflow="plan-orchestration",
+            step="sub_clean",
+            agent="dev",
+            phase="action",
+            turn_outcome=TurnOutcome(status=TurnStatus.COMPLETED, appreciation=Appreciation.APPROVED),
+            position=[],
+        )
+        top_level = build_state(
+            returned,
+            workflow=LOOP,
+            step="review",
+            agent="review",
+            phase="action",
+            turn_outcome=TurnOutcome(status=TurnStatus.COMPLETED, appreciation=Appreciation.APPROVED),
+            position=[
+                {"workflow": MOUNT, "step": "step_2"},
+                {"workflow": LOOP, "step": "review"},
+            ],
+        )
+
+        assert _frames(position_base(top_level)) == [(MOUNT, "step_2"), (LOOP, "review")]
+
     def test_empty_script_hop_after_a_mount_returned_stays_top_level(self):
         implement = _implement_state(_run21())
         returned = build_state(

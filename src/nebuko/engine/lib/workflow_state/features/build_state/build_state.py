@@ -52,6 +52,12 @@ def restore_mount_root(position: list[StepRef], history: list[HistoryEntry]) -> 
     tail of a longer stack in history, with the same outer frames, is the same
     mount instance, so the longer stack's outer frames are restored and the
     recorded leaf is kept.
+
+    Only the immediately preceding mounted entry is considered. Walking further
+    back would reach an earlier mount instance of the same path, and an agent
+    entry with an empty position is a top-level state (the mount has returned),
+    so both stop the search. Script entries with an empty position (states
+    recorded before they carried one) are skipped.
     """
     depth = len(position)
     if depth < 2:
@@ -59,12 +65,19 @@ def restore_mount_root(position: list[StepRef], history: list[HistoryEntry]) -> 
     outer = [(ref.workflow, ref.step) for ref in position[:-1]]
     for entry in reversed(history):
         stack = list(entry.position or [])
-        if len(stack) <= depth:
+        if not stack:
+            if entry.agent != "script":
+                break
             continue
+        if stack == position:
+            continue
+        if len(stack) <= depth:
+            break
         tail = stack[-depth:]
         same_outer = [(ref.workflow, ref.step) for ref in tail[:-1]] == outer
         if same_outer and tail[-1].workflow == position[-1].workflow:
             return [*stack[:-depth], *position]
+        break
     return position
 
 

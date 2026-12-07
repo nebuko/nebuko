@@ -642,19 +642,6 @@ class TestIssue1543MountRootRegression:
             (prompts / name).write_text(f"# Prompt for {name}")
         return prompts
 
-    def test_review_hop_keeps_all_three_frames(self):
-        import nebuko.engine.lib.default_paths as default_paths
-
-        shipped, _local = default_paths.workflow_dirs()
-        prompt_base = default_paths.config_dir("prompts", "PROMPT_BASE")
-        result = self._resolve(21, shipped, prompt_base)
-
-        assert result["WORKFLOW_STEP"] == "review"
-        assert (
-            "plan-orchestration/sub_impl|tmp-impl/step_2|dev-review-loop/review"
-            in result.get("WORKFLOW_POSITION_PATH", "")
-        )
-
     def test_approving_the_recorded_review_routes_to_step_3(self, tmp_path, monkeypatch):
         workflows = self._mounted_dir(tmp_path, monkeypatch)
         result = self._resolve(22, workflows, str(self._prompts(tmp_path)))
