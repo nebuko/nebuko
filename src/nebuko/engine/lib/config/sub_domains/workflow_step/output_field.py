@@ -21,6 +21,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
+from nebuko.engine.lib.plan_artifact import FIELD_VALIDATORS
+
 #: Field and column names: lowercase, digits and underscores, starting with a
 #: letter. A dot would break ``step.field`` reference parsing; a space or
 #: ``-->`` would break the section marker.
@@ -55,9 +57,17 @@ class OutputField(BaseModel):
     #: Column names for a ``table`` field (same name pattern, unique, non-empty
     #: iff ``type == "table"``).
     columns: list[str] = Field(default_factory=list)
+    #: Name of a body validator in ``FIELD_VALIDATORS``; the finalize gate runs it
+    #: on the harvested section and refuses the turn on failure.
+    validator: str = ""
 
     @model_validator(mode="after")
     def _validate_field(self) -> "OutputField":
+        if self.validator and self.validator not in FIELD_VALIDATORS:
+            raise ValueError(
+                f"output field '{self.name}': unknown validator '{self.validator}' "
+                f"(known: {', '.join(sorted(FIELD_VALIDATORS))})"
+            )
         if self.type == "table":
             if not self.columns:
                 raise ValueError(
