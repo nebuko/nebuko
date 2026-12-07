@@ -46,7 +46,10 @@ The design has five parts. Rulings 1–5 below tighten or correct the issue; the
 - **`agent_workflows: false` (default)** in `.nebuko/nebuko.yaml`. When off: shipped and repo-local definitions only, no orchestrator selection, no generated shell steps (§2, §3 and §4 are inactive).
 - **`store.backend: none | s3-objectlock`** (default `none`). With `none`, nothing changes from today: state and records stay in comments.
 - **These keys are read from the default branch only**, never from the run's branch, because an agent can edit `nebuko.yaml` on its branch. Changing them is drift and goes through the gate.
-- **Reduced mode:** `agent_workflows: true` with `store.backend: none` is allowed. Definitions live in pinned comments, gate approvals are checked by the engine (#1482), and the gate notice states that there is no tamper-evident trail.
+- **Reduced mode:** `agent_workflows: true` with `store.backend: none` is allowed. Definitions and compiled plans live in pinned comments, gate approvals are checked by the engine (#1482), and the gate notice states that there is no tamper-evident trail.
+  - The fail-closed rules in §5 apply to the **record's home**. With `none`, that home is the pinned comment: if posting or pinning it fails, the version switch is blocked. A store outage cannot occur, so no record is skipped silently.
+  - Gate decisions are recorded as the approving comment ID plus the sha256 it binds to. Nothing else is written.
+  - Agent-built versions are not refused in this mode; they are gated exactly as in the store mode, with the weaker audit trail stated.
 
 ### §1 Compile phase
 
@@ -118,7 +121,10 @@ The orchestrator's turn is triggered only by: a step rejected twice, an agent re
 
 **Credentials.** Write-only: `PutObject`, plus `GetObject` if the chain head is read. No `DeleteObject`, no retention changes, no governance bypass. Short-lived OIDC federation is preferred (for example `aws-actions/configure-aws-credentials`); static keys in secrets are discouraged.
 
-**Writer placement.** A separate **writer job** writes records after the agent job has ended. The agent never sees the store credentials, and separate jobs run on separate VMs. This replaces "the engine holds the credential in memory" and closes open item (a).
+**Writer placement and timing.** A separate **writer job** holds the store credentials. The agent never sees them, and separate jobs run on separate VMs. This replaces "the engine holds the credential in memory" and closes open item (a).
+- **Records reach the writer through an outbox.** The agent job writes pending records to a `store-outbox/` artifact, and the writer job uploads them. The engine's own records (gate decisions, comment mirror) are written by the engine job that produces them.
+- **Fail-closed writes are synchronous at a job boundary.** A version switch (§3) ends the agent job in `phase: replanning`. The writer job then writes the definition, compiled plan and review records, and only on success does the gate job run. The gate decision record is written before the switch is mounted. A mid-run switch therefore never waits on a write that happens after the job ends.
+- **Best-effort records** (comment mirror, logs, shipped-workflow compiled plans) are written by the writer job at the end of the run, with backfill as described in the availability table.
 
 **Trust model (Ruling 3, amended).**
 - **History is immutable** because of the bucket, not because of who writes it.
@@ -130,8 +136,8 @@ The orchestrator's turn is triggered only by: a step rejected twice, an agent re
 
 **Immutable and tamper-evident.**
 - Object Lock in compliance mode stops any change or deletion until retention ends, for everyone, including the credential holders.
-- Every record carries the hash of the previous record for the same ID: a hash chain (`chain.jsonl`: path, sha256, previous hash per record). WORM stops modification but not omission; the chain detects gaps.
-- Each `chain.jsonl` append is a new object version. The writer reads the chain head with `GetObject` first.
+- Every record carries the hash of the previous record for the same ID: a hash chain. WORM stops modification but not omission; the chain detects gaps.
+- **Concurrency.** Chain entries are one object per sequence number, `chain/<seq>.json` (path, sha256, previous hash). The writer reads the highest `seq`, computes the next entry, and creates it with a conditional create (`If-None-Match: *` on S3; the equivalent precondition on other backends). A precondition failure means another writer won the slot: the writer re-reads the head and retries, with a bounded retry count. A GitHub `concurrency:` group per issue serialises writer jobs as a second guard. No object is ever overwritten, so Object Lock is not needed to prevent forks; it prevents rewrites.
 
 **Layout, one prefix per issue (object keys):**
 
@@ -143,8 +149,8 @@ The orchestrator's turn is triggered only by: a step rejected twice, an agent re
   runs/<run_id>/gate.json             # gate decisions, with the approved sha
   runs/<run_id>/security-review.json  # rule findings + LLM review
   runs/<run_id>/comments.jsonl        # mirror of what was posted
-  runs/<run_id>/logs/...              # redacted logs, or pointers to artifacts
-  chain.jsonl
+  runs/<run_id>/logs/...              # redacted log objects, under the same lock
+  chain/<seq>.json                    # one hash-chain entry per sequence number
 ```
 
 Comments remain the trigger channel and what humans read. From step 7 they carry a pointer (record path and hash) instead of the hidden state JSON, which lifts the state-size cap.
@@ -227,7 +233,7 @@ A record that fails either layer is refused. For fail-closed kinds a refusal sto
 - `spawn` (#1543 phase 2).
 - The broker add-on (optional; see Follow-up issues).
 - Renumbering the duplicated ADR-0005 and ADR-0012 (out of scope).
-- Filing follow-up issues. They are listed below as text only.
+- Filing follow-up issues in this ADR's change. Filing is deferred to the gate (see Follow-up issues).
 
 ## Migration order
 
@@ -244,9 +250,14 @@ Each step ships on its own.
 | 6 | Shell steps in generated versions, with deterministic rules, isolated security review and scrubbed default environment. | 5 | **Must not ship without step 5's gate.** |
 | 7 | **Out of scope for this issue.** State and logs in the store, comments as pointers, releasing the gate, and `spawn` (#1543 phase 2). | 3 | — |
 
+## Open items
+
+- **(a) Agent access to store write credentials.** Closed by the writer job and the outbox (§5), given prerequisite **P**.
+- **(b) Agent runs as the engine's OS user.** Open. Tracked by the follow-up issue below.
+
 ## Follow-up issues (text only, not filed)
 
-None of the implementation issues below has been filed yet. They must be filed, and linked here, before this ADR is accepted. The broker add-on is optional and is not required before acceptance.
+**Decision: filing is deferred to the gate.** The implementation issues below are not filed by this ADR's change. The human gate files them, links them here, and only then accepts the ADR. The broker add-on is optional and is not required before acceptance.
 
 - Step 1: compile, hash and record; `nebuko compile --dry-run`. Acceptance: golden-hash and recompile-equals-hash tests.
 - Step 2: run from compiled plan; fold #862, #1389, #869 and the lane. Acceptance: `resolve_config`, `run_loop` and `step_driver` read settings only from the compiled plan; the separate pins (#862, #1389, #869, the lane) are fields of it.
