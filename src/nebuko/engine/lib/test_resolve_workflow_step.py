@@ -896,7 +896,7 @@ class TestNestedFetchOnMiss:
             "description": "Local parent",
             "steps": [
                 {"name": "start", "agent": "architect", "next": "mount"},
-                {"name": "mount", "workflow": "tmp_impl/workflow.yaml", "next": None},
+                {"name": "mount", "workflow": "branch_mounted/workflow.yaml", "next": None},
             ],
         }))
 
@@ -905,7 +905,7 @@ class TestNestedFetchOnMiss:
         def fake_fetch(ref, scaffold_branch):
             calls.append(ref)
             mapping = {
-                "tmp_impl/workflow.yaml": str(fetched_dir / "child.yaml"),
+                "branch_mounted/workflow.yaml": str(fetched_dir / "child.yaml"),
                 "inner/wf.yaml": str(fetched_dir / "inner.yaml"),
             }
             return mapping.get(ref)
@@ -922,7 +922,7 @@ class TestNestedFetchOnMiss:
         assert r["ROLE_NAME"] == "dev"
         assert r["WORKFLOW_NAME"] == "inner"
         assert r["WORKFLOW_STEP"] == "do"
-        assert calls.count("tmp_impl/workflow.yaml") == 1
+        assert calls.count("branch_mounted/workflow.yaml") == 1
         assert calls.count("inner/wf.yaml") == 1
 
 
