@@ -32,9 +32,21 @@ The design has five parts. Rulings 1–5 below tighten or correct the issue; the
 
 1. **Done rule is transitive.** A step is reused only if its ID and compiled-step hash match a completed step, it has an approved history entry, and every step it binds inputs from is also reused.
 2. **Hash scope.** The plan hash covers resolved content only. The engine version is recorded in `compiled.sources`, outside the hashed body.
-3. **The broker verifies gate approvals itself.** Gate decisions are the anchor of the design's authenticity (§5).
-4. **Purge is a tombstone.** A purge is an admin-only chain entry, not a silent break.
-5. **Retention is per kind** (§5).
+3. **Gate approvals are verified against GitHub.** `nebuko store verify` re-checks each approval; gate decisions are the anchor of authenticity (§5).
+4. **Purge is crypto-shredding.** Records are encrypted under a KMS key; destroying the key is the purge, and a tombstone record states it.
+5. **Retention is per kind, with concrete periods** (§5).
+
+> **Change from issue (design amendment):** Rulings 3–5 are amended in §5. The broker is no longer in the trust model, purge is crypto-shredding, and retention has concrete periods.
+
+### Configuration and deployment modes
+
+> **Change from issue (design amendment):** the issue had no deployment modes. These keys switch on the optional parts (§2–§5), so the default install behaves as it does today.
+
+- **The compile phase is always on.** It is an internal refactor with no external dependency.
+- **`agent_workflows: false` (default)** in `.nebuko/nebuko.yaml`. When off: shipped and repo-local definitions only, no orchestrator selection, no generated shell steps (§2, §3 and §4 are inactive).
+- **`store.backend: none | s3-objectlock`** (default `none`). With `none`, nothing changes from today: state and records stay in comments.
+- **These keys are read from the default branch only**, never from the run's branch, because an agent can edit `nebuko.yaml` on its branch. Changing them is drift and goes through the gate.
+- **Reduced mode:** `agent_workflows: true` with `store.backend: none` is allowed. Definitions live in pinned comments, gate approvals are checked by the engine (#1482), and the gate notice states that there is no tamper-evident trail.
 
 ### §1 Compile phase
 
@@ -96,27 +108,32 @@ The orchestrator's turn is triggered only by: a step rejected twice, an agent re
 
 ### §5 The Nebuko store
 
+> **Change from issue (design amendment):** the store is no longer a git repo written by a broker. It is a bucket with Object Lock, written directly through a separate writer job. The broker is an optional add-on (see Follow-up issues).
+
 **The constraint.** During a run the agent has a shell and the same GitHub token as the engine. Anything the engine can write in the project repo, the agent can rewrite: the issue branch, a dedicated branch and a custom ref are all writable by it. Rulesets cannot tell the engine from the agent, because they share one App identity.
 
-**Where and who.**
-- `<owner>/nebuko-store`, one per owner, under the same owner as the project. Org data never lands in a personal repo. The store is at least as private as the most private repo it records.
-- Only the **token broker** writes it, through a typed append endpoint (e.g. `POST /store/append`, one endpoint per record kind). No GitHub token with access to the store repo reaches the runner; only the broker holds one. The runner's engine process holds a short-lived, broker-scoped append credential, requested from the run's OIDC identity, which lets it ask the broker to append and nothing more. The broker is a companion issue (NG2).
-> **Change from issue (broker auth):** the issue's OIDC-based auth is kept, but only as this request credential. The store repo token never leaves the broker.
-- **The broker verifies gate approvals itself.** It does not trust a runner-supplied `gate.json`. It reads the approving comment and the owner-verified actor (#1482) through the GitHub API. This is why gate decisions are the anchor of the design: they are the only records whose authenticity does not depend on the runner.
+**Backend.** `store.backend` (see Configuration and deployment modes) selects the store. The primary backend is `s3-objectlock`: any S3-compatible bucket with **Object Lock in compliance mode plus versioning** (AWS S3, MinIO, GCS bucket lock, Azure immutable blob). Object Lock must be enabled when the bucket is created. One bucket per owner, under the same owner as the project. The bucket is at least as private as the most private repo it records.
 
-**Trust model (Ruling 3).**
-- **Gate decisions are authentic.** The broker verifies them from GitHub.
-- **Runner-attested records are tamper-evident, not authentic against a malicious in-run agent.** This covers compiled plans, definitions as posted, state and logs. Tamper evidence holds after the fact: a rewrite breaks the chain.
-- **Mitigation, not a guarantee:** the engine process holds the broker append credential in memory only (it is not a store repo token) and strips `ACTIONS_ID_TOKEN_REQUEST_TOKEN` and `ACTIONS_ID_TOKEN_REQUEST_URL` from the agent's environment. A same-user process can still read `/proc/<engine pid>/environ` and, depending on `ptrace_scope`, the engine's memory. This raises the bar; it is not a boundary.
-- **Open items for the broker issue:** (a) append only from a separate job, after the agent job has ended; (b) run the agent as a different OS user, in a sandbox.
+**Writes go direct; no broker is needed.** Immutability comes from the bucket: once written, a record cannot be changed or deleted by anyone, holders of the credentials included, until its retention ends. A `PutObject` on an existing key only adds a version.
 
-**Append-only and tamper-evident.**
-- A ruleset on `main` blocks force pushes and deletions; only the broker App may push.
-- Every record carries the hash of the previous record for the same ID: a hash chain (`chain.jsonl`: path, sha256, previous hash per record).
-- Commits are signed by the App.
-- This is tamper-evident, not tamper-proof. Org admins can bypass rulesets; GitHub's audit log covers that.
+**Credentials.** Write-only: `PutObject`, plus `GetObject` if the chain head is read. No `DeleteObject`, no retention changes, no governance bypass. Short-lived OIDC federation is preferred (for example `aws-actions/configure-aws-credentials`); static keys in secrets are discouraged.
 
-**Layout, one folder per issue:**
+**Writer placement.** A separate **writer job** writes records after the agent job has ended. The agent never sees the store credentials, and separate jobs run on separate VMs. This replaces "the engine holds the credential in memory" and closes open item (a).
+
+**Trust model (Ruling 3, amended).**
+- **History is immutable** because of the bucket, not because of who writes it.
+- **Gate decisions are verified on read.** Gate records store the approving comment ID. `nebuko store verify` re-checks the approval and the owner-verified actor (#1482) against GitHub. GitHub stays the source of truth for approvals.
+- **Runner-written records can be forged but never altered.** The writer job raises the bar. Keep migration prerequisite **P** (strip the OIDC request variables from the agent's environment). Open item (b) (run the agent as a different OS user, in a sandbox) stays open.
+- **Broker add-on, not part of the trust model.** It could offer scoped short-lived credentials, a signature on write as a neutral witness, and continuous verification.
+
+**Read access.** A reader may read a project's records only if they can read the project repo on GitHub. The CLI read path is `nebuko store show` and `nebuko store verify`, and it checks GitHub read access to the project repo before it reads.
+
+**Immutable and tamper-evident.**
+- Object Lock in compliance mode stops any change or deletion until retention ends, for everyone, including the credential holders.
+- Every record carries the hash of the previous record for the same ID: a hash chain (`chain.jsonl`: path, sha256, previous hash per record). WORM stops modification but not omission; the chain detects gaps.
+- Each `chain.jsonl` append is a new object version. The writer reads the chain head with `GetObject` first.
+
+**Layout, one prefix per issue (object keys):**
 
 ```
 <owner>/<repo>/issues/<N>/
@@ -138,13 +155,14 @@ Comments remain the trigger channel and what humans read. From step 7 they carry
 
 A record that fails either layer is refused. For fail-closed kinds a refusal stops the run. For best-effort kinds the refusal is logged and a gap marker is written.
 
-**Purge (Ruling 4, delete side).**
-- Purge is an admin-only tombstone. The record is replaced by a placeholder.
-- The chain gets an entry holding the old sha, the reason, the actor and a link to the incident.
-- The secret is rotated before the purge.
-- Chain verification treats tombstones as valid. The purge appears in the GitHub audit log.
+**Purge: crypto-shredding (Ruling 4, delete side, amended).**
+- Each record is encrypted before it is written, with a KMS key per tenant, per issue or per record. The granularity is a config choice.
+- Purge is admin-only and destroys the key. The locked ciphertext stays, but it can no longer be read.
+- The chain gets a tombstone record stating the key ID, the reason, the actor and a link to the incident. Chain verification treats tombstones as valid.
+- The secret is rotated before the purge. Redaction before writing (both layers) still applies; crypto-shredding does not replace it.
+- The same mechanism covers erasure requests.
 
-> **Change from issue (Ruling 4):** "a purge visibly breaks the chain" cannot be told apart from tampering. A tombstone makes the purge verifiable.
+> **Change from issue (Ruling 4, amended):** a tombstone that replaces a locked object cannot work under compliance mode. Crypto-shredding makes the record unreadable without touching the object, and the tombstone keeps the purge verifiable.
 
 **Availability (per record kind).** Corrected from the issue: the store outage must not halt runs that have nothing to gate.
 
@@ -159,15 +177,18 @@ A record that fails either layer is refused. For fail-closed kinds a refusal sto
 
 > **Change from issue (availability):** the issue made every record fail closed from step 3, so a store outage halted plain shipped workflows. Fail-closed is narrowed to the records that protect a decision.
 
-**Retention (Ruling 5, per kind).**
+**Retention (Ruling 5, per kind, amended).** Retention is a compliance-mode lock set on each object when it is written. Defaults, configurable per kind:
 
-| Record kind | Retention |
+| Record kind | Default retention |
 |---|---|
-| Definitions, compiled plans, gate decisions, security reviews | Indefinite. Small, and they are the audit trail. |
-| Comment mirror and logs | 90 days by default. **Assumption:** to be confirmed against GitHub artifact retention limits; configurable. |
-| Large logs | Kept as artifacts, referenced by hash. Hash references are kept after the artifact expires. |
+| Definitions, compiled plans, gate decisions, security reviews | 1 year, extendable. They are the audit trail. |
+| Comment mirror and logs | 90 days. **Assumption:** to be confirmed against the bucket provider's lock limits. |
 
-- Deletion happens only by purge tombstone (§5 above).
+> **Change from issue (Ruling 5, amended):** "indefinite" becomes "long, extendable". Large logs are ordinary objects under the same lock, so the artifact workaround is dropped.
+
+- A lock can be extended, never shortened.
+- Objects are removed by lifecycle rules once their lock ends. Earlier removal is impossible.
+- Erasure before expiry is by crypto-shredding (above).
 - Deleting a project repo does **not** delete its store records. This ADR states that.
 
 ## Answers to the open questions
@@ -175,22 +196,25 @@ A record that fails either layer is refused. For fail-closed kinds a refusal sto
 - **Step-ID and done-rule semantics across versions:** §2 and Ruling 1.
 - **Drift policy:** §1 and Ruling 2. Report-only before step 5; gated from step 5.
 - **Store availability per record type:** the table in §5.
-- **Redaction and purge procedure:** §5 (two-layer scrub, refusal, tombstone purge with rotation first).
-- **Data retention:** the per-kind table in §5. The 90-day window is a marked assumption.
+- **Redaction and purge procedure:** §5 (two-layer scrub, refusal, crypto-shredding with rotation first).
+- **Data retention:** the per-kind table in §5. One year for audit records (extendable); 90 days for the comment mirror and logs, a marked assumption.
+
+> **Change from issue (design amendment):** the purge answer now names crypto-shredding, and the retention answer names concrete periods.
 
 ## Consequences
 
 - Positive: the run reads only a hashed, reviewed plan; a wrong plan can be replaced by an approved version rather than a human-broken loop; the gate's authenticity does not depend on the runner.
-- Negative: the store adds a second repo, a broker endpoint and a companion issue. Gated switches cost a human approval. Runner-attested records remain forgeable by a malicious in-run agent until open items (a) and (b) land.
+- Negative: the store needs an Object Lock bucket, KMS keys and a writer job. Gated switches cost a human approval. Runner-written records can be forged, though never altered, until open item (b) lands.
 - Neutral: state moves out of comments only at step 7.
 
 ## Alternatives considered
 
 | Alternative | Verdict |
 |---|---|
-| Separate `<owner>/nebuko-store`, written by the broker | **Chosen.** The agent cannot write it. |
+| Object-locked S3-compatible bucket, written by the engine's writer job | **Chosen.** Immutable by the bucket, not by who writes; no broker needed. |
+| Git repo written by the broker (the previous design) | Rejected. Tamper-evident only, since org admins can bypass rulesets. Also repo bloat, ref contention, and GitHub-only storage. |
 | Dedicated branch or custom ref in the project repo | Rejected. The agent holds the same token and can rewrite it. |
-| Attestations or artifacts only | Rejected as the primary store (weak chain and diff browsing, retention-bound). Used for large logs. |
+| Attestations or artifacts only | Rejected as the primary store (weak chain and diff browsing, retention-bound). Not needed for large logs, which are ordinary bucket objects. |
 | Done rule = ID + hash only | Rejected. Reuses steps after an upstream change (Ruling 1). |
 | Purge = visible chain break | Rejected. Indistinguishable from tampering (Ruling 4). |
 | Every record fail-closed from step 3 | Rejected. A store outage would halt all runs, including shipped workflows with nothing to gate. |
@@ -199,9 +223,9 @@ A record that fails either layer is refused. For fail-closed kinds a refusal sto
 ## Non-goals
 
 - Store state and logs with comments as pointers (migration step 7).
-- Releasing the gate (`plan_gate: required` stays fixed; K3).
+- Releasing the gate (`plan_gate: required` stays fixed).
 - `spawn` (#1543 phase 2).
-- The broker implementation, its repo permissions and rulesets (companion issue; NG2).
+- The broker add-on (optional; see Follow-up issues).
 - Renumbering the duplicated ADR-0005 and ADR-0012 (out of scope).
 - Filing follow-up issues. They are listed below as text only.
 
@@ -214,7 +238,7 @@ Each step ships on its own.
 | 1 | Compile and record `compiled` in state, add `nebuko compile --dry-run`. No behaviour change. | — | Observability only. |
 | 2 | Run from the compiled plan. Fold #862, #1389, #869 and the lane into it; remove scattered resolution. | 1 | Behaviour is the same; resolution moves to one place. |
 | P | Prerequisite, ships alone before step 3: strip the OIDC request variables from the agent's environment (`ACTIONS_ID_TOKEN_REQUEST_TOKEN`, `ACTIONS_ID_TOKEN_REQUEST_URL`). | — | Closes the agent's path to the OIDC request credential. |
-| 3 | Store v1: broker append endpoint, store repo with ruleset, hash chain. Start with gate decisions, definitions, compiled plans and reviews. Availability per §5. | 1, P, companion broker issue | Records are written; no version switching yet. |
+| 3 | Store interface, `s3-objectlock` backend, writer job, `nebuko store verify`, crypto-shredding and hash chain. Start with gate decisions, definitions, compiled plans and reviews. Availability per §5. | 1, P | Records are written; no version switching yet. |
 | 4 | Versioned definitions, history keyed by `{def_version, compiled_sha, step_id}`, replay over versions, script compiler replacing `scaffold`. | 3 | Replaces the scaffold; no new gate. |
 | 5 | Orchestrator selection and the version gate: stop at a boundary, build or select, compile, sha-bound approval. | 3, 4 | Gate is the first behaviour change for agent-built versions. |
 | 6 | Shell steps in generated versions, with deterministic rules, isolated security review and scrubbed default environment. | 5 | **Must not ship without step 5's gate.** |
@@ -222,12 +246,13 @@ Each step ships on its own.
 
 ## Follow-up issues (text only, not filed)
 
-None of the implementation issues or the broker issue below has been filed yet. They must be filed, and linked here, before this ADR is accepted.
+None of the implementation issues below has been filed yet. They must be filed, and linked here, before this ADR is accepted. The broker add-on is optional and is not required before acceptance.
 
 - Step 1: compile, hash and record; `nebuko compile --dry-run`. Acceptance: golden-hash and recompile-equals-hash tests.
 - Step 2: run from compiled plan; fold #862, #1389, #869 and the lane. Acceptance: `resolve_config`, `run_loop` and `step_driver` read settings only from the compiled plan; the separate pins (#862, #1389, #869, the lane) are fields of it.
-- Step 3: store v1 with broker endpoint, ruleset and chain. Prerequisite: strip the OIDC request variables (`ACTIONS_ID_TOKEN_REQUEST_TOKEN`, `ACTIONS_ID_TOKEN_REQUEST_URL`) from the agent's environment, which can ship on its own before this step. Acceptance: gate decisions verified by the broker from GitHub.
+- Step 3: store interface with the `s3-objectlock` backend, writer job, `nebuko store verify`, crypto-shredding and hash chain. Prerequisite: strip the OIDC request variables (`ACTIONS_ID_TOKEN_REQUEST_TOKEN`, `ACTIONS_ID_TOKEN_REQUEST_URL`) from the agent's environment, which can ship on its own before this step. Acceptance: `nebuko store verify` re-checks gate approvals against GitHub.
 - Step 4: versioned definitions and script compiler. Acceptance: `scaffold` removed from `plan-orchestration.yaml`.
 - Step 5: orchestrator selection and version gate. Acceptance: approval bound to compiled sha256.
 - Step 6: shell steps in generated versions. Acceptance: deterministic rules and fail-closed review live.
-- Broker issue (companion): append endpoint per record kind; store repo setup; redaction; purge tombstones; open items (a) append from a separate job after the agent job ends and (b) agent runs as a separate OS user in a sandbox.
+- Broker add-on issue (optional, not required before acceptance): scoped short-lived credentials, a signature on write as a neutral witness, and continuous verification.
+- Open item (b) issue: the agent runs as a separate OS user in a sandbox.
