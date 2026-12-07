@@ -1,0 +1,639 @@
+{
+ "run_id": 5,
+ "schema_version": 8,
+ "workflow": "plan-orchestration",
+ "step": "plan",
+ "agent": "architect",
+ "phase": "planning",
+ "history": [
+  {
+   "step": "architect",
+   "agent": "architect",
+   "position": [
+    {
+     "workflow": "plan-orchestration",
+     "step": "architect"
+    }
+   ],
+   "turn_outcome": {
+    "status": "completed",
+    "appreciation": "approved",
+    "incomplete_reason": null,
+    "hold_kind": null,
+    "round": 0,
+    "note": ""
+   },
+   "prefs": {
+    "complexity": "high",
+    "model": null,
+    "temperature": null,
+    "top_p": null,
+    "top_k": null,
+    "min_p": null,
+    "presence_penalty": null,
+    "repetition_penalty": null,
+    "skills": null,
+    "pin": false,
+    "debug": false
+   },
+   "comment_ids": [
+    7408946685
+   ],
+   "pin": false,
+   "metrics": {
+    "run_id": "7c30a9b40bd14cce8cd7e62be7a5c696",
+    "model_name": "claude-code/sonnet",
+    "agent_role": "architect",
+    "input_tokens": 41560,
+    "output_tokens": 2126,
+    "max_context_window": 0,
+    "cache_hit_rate": 0.0,
+    "cache_hit_tokens": 39431,
+    "reasoning_tokens": 0,
+    "cost": 0.1504407,
+    "tool_call_latency_ms": 0.0,
+    "agent_runtime_ms": 0.0,
+    "nb_tool_calls": 5,
+    "tool_call_error_rate": 0.0,
+    "review_fix_requests": 0,
+    "complexity": "N/A",
+    "start_time": "2026-12-04T10:35:35.710117+00:00",
+    "end_time": "2026-12-04T10:36:11.809293+00:00",
+    "agent_runtimes_per_call_ms": [],
+    "tool_calls_per_tool": {
+     "mcp__nebuko__finalize": 5
+    },
+    "errors_per_tool": {},
+    "tokens_per_tool": {},
+    "tool_time_per_tool": {
+     "mcp__nebuko__finalize": {
+      "total_ms": 119.12,
+      "count": 5.0
+     }
+    },
+    "tool_runtime_ms": 119.12,
+    "wall_clock_ms": 36099.18,
+    "dispatch_recall_count": 0,
+    "tokens_per_second": null,
+    "time_to_first_token": null,
+    "llm_retry_count": 0,
+    "llm_max_call_latency_ms": null,
+    "llm_stall_count": 0,
+    "llm_call_retry_counts": [],
+    "provider": "https://api.anthropic.com",
+    "provider_retry_wait_ms": 0.0,
+    "error": null
+   },
+   "complexity_adjustment": null,
+   "complexity_review_request": null
+  },
+  {
+   "step": "context",
+   "agent": "context",
+   "position": [
+    {
+     "workflow": "plan-orchestration",
+     "step": "context"
+    }
+   ],
+   "turn_outcome": {
+    "status": "completed",
+    "appreciation": "approved",
+    "incomplete_reason": null,
+    "hold_kind": null,
+    "round": 0,
+    "note": ""
+   },
+   "prefs": null,
+   "comment_ids": [
+    7409008129
+   ],
+   "pin": false,
+   "metrics": {
+    "run_id": "6f32ae19573c4ae08101ebaaaf1a7ea2",
+    "model_name": "claude-code/haiku",
+    "agent_role": "context",
+    "input_tokens": 160501,
+    "output_tokens": 7930,
+    "max_context_window": 0,
+    "cache_hit_rate": 0.0,
+    "cache_hit_tokens": 151842,
+    "reasoning_tokens": 0,
+    "cost": 0.03791342,
+    "tool_call_latency_ms": 0.0,
+    "agent_runtime_ms": 0.0,
+    "nb_tool_calls": 16,
+    "tool_call_error_rate": 0.0,
+    "review_fix_requests": 0,
+    "complexity": "high",
+    "start_time": "2026-12-04T10:36:27.520907+00:00",
+    "end_time": "2026-12-04T10:38:55.633309+00:00",
+    "agent_runtimes_per_call_ms": [],
+    "tool_calls_per_tool": {
+     "mcp__nebuko__terminal_batch": 14,
+     "mcp__nebuko__finalize": 2
+    },
+    "errors_per_tool": {},
+    "tokens_per_tool": {},
+    "tool_time_per_tool": {
+     "mcp__nebuko__terminal_batch": {
+      "total_ms": 56702.24,
+      "count": 14.0
+     },
+     "mcp__nebuko__finalize": {
+      "total_ms": 36.46,
+      "count": 2.0
+     }
+    },
+    "tool_runtime_ms": 56738.7,
+    "wall_clock_ms": 148112.4,
+    "dispatch_recall_count": 0,
+    "tokens_per_second": null,
+    "time_to_first_token": null,
+    "llm_retry_count": 0,
+    "llm_max_call_latency_ms": null,
+    "llm_stall_count": 0,
+    "llm_call_retry_counts": [],
+    "provider": "https://api.anthropic.com",
+    "provider_retry_wait_ms": 0.0,
+    "error": null
+   },
+   "complexity_adjustment": null,
+   "complexity_review_request": null
+  },
+  {
+   "step": "plan",
+   "agent": "architect",
+   "position": [
+    {
+     "workflow": "plan-orchestration",
+     "step": "plan"
+    }
+   ],
+   "turn_outcome": {
+    "status": "completed",
+    "appreciation": "approved",
+    "incomplete_reason": null,
+    "hold_kind": null,
+    "round": 0,
+    "note": ""
+   },
+   "prefs": {
+    "complexity": "medium",
+    "model": null,
+    "temperature": null,
+    "top_p": null,
+    "top_k": null,
+    "min_p": null,
+    "presence_penalty": null,
+    "repetition_penalty": null,
+    "skills": null,
+    "pin": false,
+    "debug": false
+   },
+   "comment_ids": [
+    7409035499
+   ],
+   "pin": false,
+   "metrics": {
+    "run_id": "ba4f45f9adb44ba99d40b294329c84ea",
+    "model_name": "claude-code/sonnet",
+    "agent_role": "architect",
+    "input_tokens": 63831,
+    "output_tokens": 4145,
+    "max_context_window": 0,
+    "cache_hit_rate": 0.0,
+    "cache_hit_tokens": 59194,
+    "reasoning_tokens": 0,
+    "cost": 0.2296136,
+    "tool_call_latency_ms": 0.0,
+    "agent_runtime_ms": 0.0,
+    "nb_tool_calls": 2,
+    "tool_call_error_rate": 0.0,
+    "review_fix_requests": 0,
+    "complexity": "N/A",
+    "start_time": "2026-12-04T10:39:09.439503+00:00",
+    "end_time": "2026-12-04T10:40:10.777277+00:00",
+    "agent_runtimes_per_call_ms": [],
+    "tool_calls_per_tool": {
+     "mcp__nebuko__finalize": 2
+    },
+    "errors_per_tool": {},
+    "tokens_per_tool": {},
+    "tool_time_per_tool": {
+     "mcp__nebuko__finalize": {
+      "total_ms": 43.6,
+      "count": 2.0
+     }
+    },
+    "tool_runtime_ms": 43.6,
+    "wall_clock_ms": 61337.77,
+    "dispatch_recall_count": 0,
+    "tokens_per_second": null,
+    "time_to_first_token": null,
+    "llm_retry_count": 0,
+    "llm_max_call_latency_ms": null,
+    "llm_stall_count": 0,
+    "llm_call_retry_counts": [],
+    "provider": "https://api.anthropic.com",
+    "provider_retry_wait_ms": 0.0,
+    "error": null
+   },
+   "complexity_adjustment": null,
+   "complexity_review_request": null
+  },
+  {
+   "step": "plan",
+   "agent": "architect",
+   "position": [
+    {
+     "workflow": "plan-orchestration",
+     "step": "plan"
+    }
+   ],
+   "turn_outcome": {
+    "status": "completed",
+    "appreciation": "approved",
+    "incomplete_reason": null,
+    "hold_kind": null,
+    "round": 0,
+    "note": ""
+   },
+   "prefs": {
+    "complexity": "medium",
+    "model": null,
+    "temperature": null,
+    "top_p": null,
+    "top_k": null,
+    "min_p": null,
+    "presence_penalty": null,
+    "repetition_penalty": null,
+    "skills": null,
+    "pin": false,
+    "debug": false
+   },
+   "comment_ids": [
+    7409332182
+   ],
+   "pin": false,
+   "metrics": {
+    "run_id": "51e3d6778078439993e49ac59c866fc3",
+    "model_name": "claude-code/sonnet",
+    "agent_role": "architect",
+    "input_tokens": 76369,
+    "output_tokens": 1974,
+    "max_context_window": 0,
+    "cache_hit_rate": 0.0,
+    "cache_hit_tokens": 74044,
+    "reasoning_tokens": 0,
+    "cost": 0.2431503,
+    "tool_call_latency_ms": 0.0,
+    "agent_runtime_ms": 0.0,
+    "nb_tool_calls": 2,
+    "tool_call_error_rate": 0.0,
+    "review_fix_requests": 0,
+    "complexity": "N/A",
+    "start_time": "2026-12-04T10:52:41.824920+00:00",
+    "end_time": "2026-12-04T10:53:32.070220+00:00",
+    "agent_runtimes_per_call_ms": [],
+    "tool_calls_per_tool": {
+     "mcp__nebuko__finalize": 2
+    },
+    "errors_per_tool": {},
+    "tokens_per_tool": {},
+    "tool_time_per_tool": {
+     "mcp__nebuko__finalize": {
+      "total_ms": 61.8,
+      "count": 2.0
+     }
+    },
+    "tool_runtime_ms": 61.8,
+    "wall_clock_ms": 50245.3,
+    "dispatch_recall_count": 0,
+    "tokens_per_second": null,
+    "time_to_first_token": null,
+    "llm_retry_count": 0,
+    "llm_max_call_latency_ms": null,
+    "llm_stall_count": 0,
+    "llm_call_retry_counts": [],
+    "provider": "https://api.anthropic.com",
+    "provider_retry_wait_ms": 0.0,
+    "error": null
+   },
+   "complexity_adjustment": {
+    "delta": -1,
+    "trigger": "evidence-drift",
+    "evidence": {
+     "llm": {
+      "input_tokens": 63831.0,
+      "output_tokens": 4145.0,
+      "nb_tool_calls": 2.0,
+      "cost": 0.2296136,
+      "tool_call_error_rate": 0.0,
+      "review_fix_requests": 0.0,
+      "dispatch_recall_count": 0.0
+     },
+     "human": {
+      "feedback_rounds": 0,
+      "changes_requested": 0,
+      "approvals": 0
+     },
+     "context": {
+      "linked_issues": 0,
+      "linked_recent_issues": 0,
+      "reopened": false
+     }
+    },
+    "feeling": "",
+    "rationale": "evidence drift high -> low"
+   },
+   "complexity_review_request": null
+  },
+  {
+   "step": "plan",
+   "agent": "architect",
+   "position": [
+    {
+     "workflow": "plan-orchestration",
+     "step": "plan"
+    }
+   ],
+   "turn_outcome": {
+    "status": "completed",
+    "appreciation": "approved",
+    "incomplete_reason": null,
+    "hold_kind": null,
+    "round": 0,
+    "note": ""
+   },
+   "prefs": {
+    "complexity": "medium",
+    "model": null,
+    "temperature": null,
+    "top_p": null,
+    "top_k": null,
+    "min_p": null,
+    "presence_penalty": null,
+    "repetition_penalty": null,
+    "skills": null,
+    "pin": false,
+    "debug": false
+   },
+   "comment_ids": [
+    7410078805
+   ],
+   "pin": false,
+   "metrics": {
+    "run_id": "9a3ea57b742a4b61ba9dc6623afc0a48",
+    "model_name": "claude-code/sonnet",
+    "agent_role": "architect",
+    "input_tokens": 72388,
+    "output_tokens": 1160,
+    "max_context_window": 0,
+    "cache_hit_rate": 0.0,
+    "cache_hit_tokens": 70959,
+    "reasoning_tokens": 0,
+    "cost": 0.2420352,
+    "tool_call_latency_ms": 0.0,
+    "agent_runtime_ms": 0.0,
+    "nb_tool_calls": 2,
+    "tool_call_error_rate": 0.0,
+    "review_fix_requests": 0,
+    "complexity": "N/A",
+    "start_time": "2026-12-04T11:24:26.973455+00:00",
+    "end_time": "2026-12-04T11:25:30.039855+00:00",
+    "agent_runtimes_per_call_ms": [],
+    "tool_calls_per_tool": {
+     "mcp__nebuko__finalize": 2
+    },
+    "errors_per_tool": {},
+    "tokens_per_tool": {},
+    "tool_time_per_tool": {
+     "mcp__nebuko__finalize": {
+      "total_ms": 58.4,
+      "count": 2.0
+     }
+    },
+    "tool_runtime_ms": 58.4,
+    "wall_clock_ms": 63066.4,
+    "dispatch_recall_count": 0,
+    "tokens_per_second": null,
+    "time_to_first_token": null,
+    "llm_retry_count": 0,
+    "llm_max_call_latency_ms": null,
+    "llm_stall_count": 0,
+    "llm_call_retry_counts": [],
+    "provider": "https://api.anthropic.com",
+    "provider_retry_wait_ms": 0.0,
+    "error": null
+   },
+   "complexity_adjustment": {
+    "delta": -1,
+    "trigger": "evidence-drift",
+    "evidence": {
+     "llm": {
+      "input_tokens": 76369.0,
+      "output_tokens": 1974.0,
+      "nb_tool_calls": 2.0,
+      "cost": 0.2431503,
+      "tool_call_error_rate": 0.0,
+      "review_fix_requests": 0.0,
+      "dispatch_recall_count": 0.0
+     },
+     "human": {
+      "feedback_rounds": 1,
+      "changes_requested": 0,
+      "approvals": 0
+     },
+     "context": {
+      "linked_issues": 0,
+      "linked_recent_issues": 0,
+      "reopened": false
+     }
+    },
+    "feeling": "",
+    "rationale": "evidence drift high -> low"
+   },
+   "complexity_review_request": null
+  }
+ ],
+ "pinned_comment_ids": [],
+ "parent_workflow": null,
+ "parent_workflow_step": null,
+ "scaffold_branch": null,
+ "issue": null,
+ "pull_request": null,
+ "turn_outcome": {
+  "status": "completed",
+  "appreciation": "approved",
+  "incomplete_reason": null,
+  "hold_kind": null,
+  "round": 0,
+  "note": ""
+ },
+ "prefs": {
+  "complexity": "medium",
+  "model": null,
+  "temperature": null,
+  "top_p": null,
+  "top_k": null,
+  "min_p": null,
+  "presence_penalty": null,
+  "repetition_penalty": null,
+  "skills": null,
+  "pin": false,
+  "debug": false
+ },
+ "gate_history": [
+  {
+   "status": "rejected",
+   "workflow": "plan-orchestration",
+   "target_step": "plan",
+   "decided_by": "olivier-norture",
+   "decided_at": "2026-12-04T10:52:29.270568Z",
+   "feedback": "The design is right: script steps create the issues from the approved plan, idempotency comes from a marker, nothing changes in the engine, and dependencies are validated all-or-nothing. Revise the pl [trimmed]",
+   "comment_id": null,
+   "position": [
+    {
+     "workflow": "plan-orchestration",
+     "step": "plan"
+    }
+   ]
+  },
+  {
+   "status": "rejected",
+   "workflow": "plan-orchestration",
+   "target_step": "plan",
+   "decided_by": "olivier-norture",
+   "decided_at": "2026-12-04T11:24:14.724228Z",
+   "feedback": "The content of the revision is right and covers all five points. But this turn posted only a summary of the plan: there is no actual `<planWorkflow>` block anywhere in the comment (the tag appears onl [trimmed]",
+   "comment_id": null,
+   "position": [
+    {
+     "workflow": "plan-orchestration",
+     "step": "plan"
+    }
+   ]
+  }
+ ],
+ "gate": {
+  "step": "plan",
+  "status": "armed",
+  "consult_rounds": 0,
+  "last_handoff": null
+ },
+ "function_call": null,
+ "callback": null,
+ "started_by": null,
+ "workflow_ref": "nebuko/nebuko/.github/workflows/nebuko-workflow.yaml@refs/heads/main",
+ "agent_config": "agent-config-anthropic.yaml",
+ "lane": "user-repo",
+ "credential_owner": "olivier-norture",
+ "agent_config_announced": "",
+ "lane_changed_from": null,
+ "lane_changed_by": null,
+ "position": [
+  {
+   "workflow": "plan-orchestration",
+   "step": "plan"
+  }
+ ],
+ "soft_retry": {
+  "step": null,
+  "attempts": 0
+ },
+ "circuit_breaker": {
+  "limit": null
+ },
+ "publish_failed": false,
+ "complexity_policy": {
+  "bands": {
+   "low": {
+    "min_score": 1,
+    "all_of": [],
+    "any_of": [],
+    "guidance": "LOW — localized, single-concern change: one file or a tight cluster, no design ambiguity, no cross-module contract change, no open questions. If it fits in a single focused edit, it is LOW.",
+    "envelope": {
+     "llm": {},
+     "human": {},
+     "context": {}
+    }
+   },
+   "medium": {
+    "min_score": 1,
+    "all_of": [],
+    "any_of": [],
+    "guidance": "MEDIUM — the default working tier: a bounded multi-file change with a clear approach, a couple of touch points, no unresolved design choice. Most feature work and bug fixes belong here.",
+    "envelope": {
+     "llm": {},
+     "human": {},
+     "context": {}
+    }
+   },
+   "high": {
+    "min_score": 3,
+    "all_of": [],
+    "any_of": [
+     "multi-issue-linkage",
+     "reopened-issue",
+     "high-token-burn",
+     "large-scope",
+     "human-friction"
+    ],
+    "guidance": "HIGH — reserved for genuinely heavy work: multiple linked issues or reopened problem, cross-module/architectural change, sustained large context burn, or repeated human change-requests. Reach for HIGH only when the evidence below actually fires; an unproven HIGH erodes the cost/value of the tier.",
+    "envelope": {
+     "llm": {},
+     "human": {},
+     "context": {}
+    }
+   }
+  },
+  "signal_rules": [
+   {
+    "signal": "multi-issue-linkage",
+    "family": "context",
+    "field": "linked_issues",
+    "threshold": 2.0,
+    "direction": "gte"
+   },
+   {
+    "signal": "reopened-issue",
+    "family": "context",
+    "field": "reopened",
+    "threshold": 1.0,
+    "direction": "gte"
+   },
+   {
+    "signal": "high-token-burn",
+    "family": "llm",
+    "field": "input_tokens",
+    "threshold": 150000.0,
+    "direction": "gte"
+   },
+   {
+    "signal": "large-scope",
+    "family": "llm",
+    "field": "nb_tool_calls",
+    "threshold": 40.0,
+    "direction": "gte"
+   },
+   {
+    "signal": "human-friction",
+    "family": "human",
+    "field": "changes_requested",
+    "threshold": 2.0,
+    "direction": "gte"
+   }
+  ],
+  "target_distribution": {
+   "low": 0.35,
+   "medium": 0.5,
+   "high": 0.15
+  },
+  "default_tier": "medium",
+  "downward_bias": true,
+  "auto_adjust": true,
+  "max_auto_delta": 1
+ },
+ "secret_scan": null
+}
