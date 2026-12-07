@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 from nebuko.engine.lib import replay
+from nebuko.engine.lib.config import StepRef
 from nebuko.engine.lib.resolve_config import resolve_config
 from nebuko.engine.lib.resolve_workflow import TASK_TO_PROMPT
 from nebuko.engine.lib.test_full_state_routing import (
@@ -24,8 +25,10 @@ from nebuko.engine.lib.workflow_state import Appreciation, TurnOutcome
 from nebuko.engine.lib.workflow_state.features.build_state.build_state import (
     build_state,
     position_base,
+    restore_mount_root,
     script_position,
 )
+from nebuko.engine.lib.workflow_state.sub_domains.history_entry.history_entry import HistoryEntry
 from nebuko.engine.lib.workflow_state.sub_domains.turn_outcome.turn_outcome import TurnStatus
 from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
 
@@ -288,3 +291,30 @@ class TestMountedRoutingAfterScriptSteps:
         assert result["WORKFLOW_STEP"] == "implement"
         assert result["WORKFLOW_NAME"] == LOOP
         assert f"plan-orchestration/sub_impl|{MOUNT}/step_3|{LOOP}/implement" in result.get("WORKFLOW_POSITION_PATH", "")
+
+
+class TestMountRootHealIsScopedToEarlierHistory:
+    def test_early_rootless_entry_is_not_healed_from_a_later_mount_instance(self):
+        # Two instances of ``tmp-impl/step_2``: the later one carries the root
+        # ``plan-orchestration/sub_impl``. The earlier rootless review must not
+        # take that root, because the heal only reads entries before it.
+        review = [StepRef(workflow=MOUNT, step="step_2"), StepRef(workflow=LOOP, step="review")]
+        root = [StepRef(workflow=ROOT[0], step=ROOT[1])]
+        later = [*root, *review]
+        history = [
+            _entry(review),
+            _entry([StepRef(workflow="plan-orchestration", step="sub_clean")], agent="script"),
+            _entry(later),
+        ]
+
+        assert restore_mount_root(history[0].position, history[:0]) == review
+        assert restore_mount_root(history[0].position, history) == later
+
+
+def _entry(position: list[StepRef], agent: str = "dev") -> HistoryEntry:
+    return HistoryEntry(
+        step=position[-1].step,
+        agent=agent,
+        position=position,
+        turn_outcome=TurnOutcome(status=TurnStatus.COMPLETED, appreciation=Appreciation.APPROVED),
+    )

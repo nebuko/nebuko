@@ -53,6 +53,9 @@ def restore_mount_root(position: list[StepRef], history: list[HistoryEntry]) -> 
     mount instance, so the longer stack's outer frames are restored and the
     recorded leaf is kept.
 
+    ``history`` must be the entries recorded *before* ``position``: a later
+    mount instance of the same path must not heal an earlier entry.
+
     Only the immediately preceding mounted entry is considered. Walking further
     back would reach an earlier mount instance of the same path, and an agent
     entry with an empty position is a top-level state (the mount has returned),

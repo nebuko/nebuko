@@ -377,8 +377,8 @@ def _rebuild_after(
         for earlier in reversed(prior[:-1]):
             if earlier.position:
                 position = list(earlier.position)
-                # Outer frames only: a script entry (#1543) ran a step of the
-                # innermost frame's workflow, so its step replaces the leaf's.
+                # A script entry (#1543) ran a step of the innermost frame's
+                # workflow, so its step replaces the leaf's step.
                 if last.step and last.agent == "script":
                     position[-1] = position[-1].model_copy(update={"step": last.step})
                 break
