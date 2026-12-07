@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Mapping, Optional
 
 from .features.build_result.build_result import _build_result
-from nebuko.engine.lib.workflow_state.features.build_state.build_state import position_base
 from .features.fetch_state.fetch_state import _fetch_workflow_state_from_history
 from .sub_domains.dispatch_actor.dispatch_actor import personal_dispatch_actor
 from .sub_domains.workflow_command.workflow_command import (
@@ -67,6 +66,7 @@ from nebuko.engine.harness.credentials import (
 )
 from nebuko.engine.lib.config import WorkflowPosition, is_self_function_call
 from nebuko.engine.lib.workflow_state import Appreciation, IncompleteReason, TurnOutcome
+from nebuko.engine.lib.workflow_state.features.build_state.build_state import position_base
 
 
 def _is_resumable_outcome(outcome: Optional[TurnOutcome]) -> bool:

@@ -9,7 +9,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+import yaml
+
 from nebuko.engine.lib import replay
+from nebuko.engine.lib.resolve_config import resolve_config
+from nebuko.engine.lib.resolve_workflow import TASK_TO_PROMPT
+from nebuko.engine.lib.test_full_state_routing import (
+    _dev_review_loop,
+    _plan_orchestration,
+    _tmp_impl_three,
+)
 from nebuko.engine.lib.workflow_state import Appreciation, TurnOutcome
 from nebuko.engine.lib.workflow_state.features.build_state.build_state import (
     build_state,
@@ -22,6 +32,7 @@ from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
 ROOT = ("plan-orchestration", "sub_impl")
 PARENT = ("tmp-impl", "step_2")
 LOOP = "dev-review-loop"
+MOUNT = "tmp-impl"
 
 
 def _fixture() -> WorkflowState:
@@ -104,10 +115,126 @@ class TestEmptyPositionHealing:
     def test_healed_chain_is_used_for_the_next_agent_hop_after_run_tests(self):
         base = position_base(_fixture())
 
-        assert _frames(base)[:2] == [ROOT, PARENT]
-        assert base[-1].step == "run_tests"
+        assert _frames(base) == [*(ROOT, PARENT), (LOOP, "run_tests")]
 
     def test_no_history_position_yields_empty_base(self):
         state = _fixture().model_copy(update={"position": [], "history": []})
 
         assert position_base(state) == []
+
+    def test_empty_position_after_a_mount_returned_stays_top_level(self):
+        # An agent entry written with an empty position is a top-level state: the
+        # mount has been popped, so the earlier mounted position must not come back.
+        implement = _implement_state(_fixture())
+        returned = build_state(
+            implement,
+            workflow="plan-orchestration",
+            step="sub_clean",
+            agent="dev",
+            phase="action",
+            turn_outcome=TurnOutcome(status=TurnStatus.COMPLETED, appreciation=Appreciation.APPROVED),
+            position=[],
+        )
+
+        assert returned.position == []
+        assert position_base(returned) == []
+        assert script_position(returned, "git_diff") == []
+
+    def test_empty_script_hop_after_a_mount_returned_stays_top_level(self):
+        implement = _implement_state(_fixture())
+        returned = build_state(
+            implement,
+            workflow="plan-orchestration",
+            step="sub_clean",
+            agent="dev",
+            phase="action",
+            turn_outcome=TurnOutcome(status=TurnStatus.COMPLETED, appreciation=Appreciation.APPROVED),
+            position=[],
+        )
+
+        cleanup = build_state(
+            returned,
+            workflow="plan-orchestration",
+            step="sub_clean",
+            agent="script",
+            phase="action",
+            turn_outcome=TurnOutcome(status=TurnStatus.COMPLETED, appreciation=Appreciation.APPROVED),
+            position=script_position(returned, "sub_clean"),
+        )
+
+        assert cleanup.position == []
+        assert position_base(cleanup) == []
+
+
+def _mounted_workflows_dir(tmp_path: Path) -> Path:
+    """plan-orchestration -> tmp_impl/workflow.yaml (three steps) -> dev-review-loop."""
+    (tmp_path / "dev-review-loop.yaml").write_text(yaml.dump(_dev_review_loop()))
+    (tmp_path / "plan-orchestration.yaml").write_text(yaml.dump(_plan_orchestration()))
+    (tmp_path / "tmp_impl").mkdir()
+    (tmp_path / "tmp_impl" / "workflow.yaml").write_text(yaml.dump(_tmp_impl_three()))
+    return tmp_path
+
+
+@pytest.fixture
+def mounted_workflows_dir(tmp_path: Path) -> Path:
+    return _mounted_workflows_dir(tmp_path)
+
+
+@pytest.fixture
+def prompt_base(tmp_path: Path) -> str:
+    prompts = tmp_path / "prompts"
+    prompts.mkdir()
+    for name in TASK_TO_PROMPT.values():
+        (prompts / name).write_text(f"# Prompt for {name}")
+    return str(prompts)
+
+
+def _review_approved(prev: WorkflowState, mount_step: str) -> WorkflowState:
+    """The review entry of ``tmp-impl/<mount_step>`` recorded as approved."""
+    return build_state(
+        prev,
+        workflow=LOOP,
+        step="review",
+        agent="review",
+        phase="action",
+        turn_outcome=TurnOutcome(status=TurnStatus.COMPLETED, appreciation=Appreciation.APPROVED),
+        parent_workflow=MOUNT,
+        parent_workflow_step=mount_step,
+        position=[
+            {"workflow": "plan-orchestration", "step": "sub_impl"},
+            {"workflow": MOUNT, "step": mount_step},
+            {"workflow": LOOP, "step": "review"},
+        ],
+    )
+
+
+def _route(state: WorkflowState, workflows_dir: Path, prompt_base: str) -> dict:
+    """Route a recorded state through the real ``resolve_config`` path."""
+    with replay._no_secret_preflight():
+        return resolve_config(
+            replay.trigger_body_for(state), prompt_base, str(workflows_dir), is_bot=True,
+        )
+
+
+class TestMountedRoutingAfterScriptSteps:
+    def test_approving_a_non_last_mounted_step_moves_to_the_next_step(
+        self, mounted_workflows_dir: Path, prompt_base: str,
+    ):
+        approved = _review_approved(_fixture(), "step_2")
+
+        result = _route(approved, mounted_workflows_dir, prompt_base)
+
+        assert result["TASK"] == "dev"
+        assert result["WORKFLOW_NAME"] == LOOP
+        assert result["WORKFLOW_STEP"] == "implement"
+        assert f"{MOUNT}/step_3|{LOOP}/implement" in result.get("WORKFLOW_POSITION_PATH", "")
+
+    def test_approving_the_last_mounted_step_returns_to_the_parent_next_step(
+        self, mounted_workflows_dir: Path, prompt_base: str,
+    ):
+        approved = _review_approved(_fixture(), "step_3")
+
+        result = _route(approved, mounted_workflows_dir, prompt_base)
+
+        assert result["WORKFLOW_NAME"] == "plan-orchestration"
+        assert result["WORKFLOW_STEP"] == "sub_clean"

@@ -46,11 +46,18 @@ def _position_refs(position: Optional[dict]) -> list[StepRef]:
 def position_base(prev_state: Optional[WorkflowState]) -> list[StepRef]:
     """The full mount chain at ``prev_state`` (issue #1543).
 
-    A state written with an empty position (states recorded before script
-    entries carried one) is healed from the latest history entry that has a
-    position: its outer frames are kept and the innermost step is the state's
-    own step. Copying that entry's innermost frame verbatim would name the
-    wrong step (the last agent step, not the script that ran after it).
+    A state whose position was written empty by a script hop (states recorded
+    before script entries carried one, issue #1543) is healed from the latest
+    non-script entry that has a position. Only trailing script entries are
+    skipped: an agent entry with an empty position is a real top-level state
+    (a mount that has returned), so an earlier mounted position is not revived.
+    The healed outer frames are kept and the innermost step is the state's own
+    step, since copying that entry's leaf verbatim would name the last agent
+    step instead of the script that ran after it.
+
+    The loss itself is not reproduced on ``main``: the line that drops the root
+    frame on the resumed job is unidentified, so this heals the symptom from
+    history rather than fixing the rebuild it came from.
     """
     if prev_state is None:
         return []
@@ -60,6 +67,8 @@ def position_base(prev_state: Optional[WorkflowState]) -> list[StepRef]:
         if entry.position:
             leaf = entry.position[-1].model_copy(update={"step": prev_state.step})
             return [*entry.position[:-1], leaf]
+        if entry.agent != "script":
+            break
     return []
 
 
