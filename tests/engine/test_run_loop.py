@@ -529,6 +529,29 @@ class TestCommandErrorNotice:
         # Issue #1057: a mistyped command explains itself, it does not fail CI.
         assert outcome.process_exit_code() == 0
 
+    def test_mounted_step_miss_reason_reaches_the_thread_as_a_notice(self, tmp_path, monkeypatch):
+        reason = (
+            "/nebuko 'plan-orchestration': Sub-workflow not found: tmp_impl/workflow.yaml. "
+            "Next: /nebuko force-step step --name sub_impl.step_3 --personal"
+        )
+        engine = _engine(
+            tmp_path,
+            _trigger(
+                body="/nebuko run workflow --name plan-orchestration --step sub_impl.step_3 --personal",
+                number=1553,
+            ),
+        )
+        _stub_resolved(monkeypatch, {"SKIP_AGENT": "true", "REASON": reason})
+        monkeypatch.setattr(Engine, "invoke_agent", lambda self, prompt: pytest.fail("agent ran"))
+
+        outcome = engine.run()
+
+        assert "agent" not in outcome.phases
+        assert outcome.posted_body is not None
+        assert "@olivier-norture" in outcome.posted_body
+        assert reason in outcome.posted_body
+        assert "force-step step --name sub_impl.step_3 --personal" in outcome.posted_body
+
     def test_unknown_slash_command_posts_notice(self, tmp_path, monkeypatch):
         engine = _engine(tmp_path, _trigger(body="/foo bar", number=804))
         _stub_resolved(

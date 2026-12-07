@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from nebuko.engine.harness.credentials import USER_REPO_LANE, decide_lane
 from nebuko.engine.lib.config.sub_domains.step_ref.step_ref import StepRef
 from nebuko.engine.lib.default_paths import config_dir
 from nebuko.engine.lib.resolve_config.features.resolve_route.resolve_route import (
@@ -18,6 +19,7 @@ from nebuko.engine.lib.resolve_config.features.resolve_route.resolve_route impor
     _resolve_human_path,
 )
 from nebuko.engine.lib.resolve_config.sub_domains.workflow_command.workflow_command import (
+    classify_comment,
     lane_flag_of,
     parse_command,
     parse_workflow_command,
@@ -126,6 +128,31 @@ class TestOutermostWorkflow:
         assert state.position[0].workflow == "tmp-impl"
         assert _outermost_workflow(state) == "plan-orchestration"
 
+    def test_latest_root_wins_over_older_seeds_of_another_workflow(self):
+        history = [
+            HistoryEntry.model_construct(
+                step="implement", agent="dev", position=[_ref("default", "implement")]
+            ),
+            HistoryEntry.model_construct(
+                step="architect", agent="architect",
+                position=[_ref("plan-orchestration", "architect")],
+            ),
+            HistoryEntry.model_construct(
+                step="step_1", agent="dev",
+                position=[
+                    _ref("plan-orchestration", "sub_impl"),
+                    _ref("tmp-impl", "step_1"),
+                    _ref("dev-review-loop", "implement"),
+                ],
+            ),
+        ]
+        state = WorkflowState(
+            workflow="dev-review-loop",
+            position=[_ref("tmp-impl", "step_2"), _ref("dev-review-loop", "review")],
+            history=history,
+        )
+        assert _outermost_workflow(state) == "plan-orchestration"
+
     def test_latest_position_is_the_fallback_without_positioned_history(self):
         state = WorkflowState(
             workflow="plan-orchestration",
@@ -144,6 +171,17 @@ class TestForceStepLane:
         assert result.status == "valid"
         assert result.command.lane_flag == "personal"
         assert lane_flag_of("/nebuko force-step step --name x --project") == "project"
+
+    def test_force_step_personal_routes_like_resume(self):
+        force = "/nebuko force-step step --name sub_impl.step_3 --personal"
+        resume = "/nebuko resume --personal"
+        assert classify_comment(force).kind == "personal_dispatch"
+        assert classify_comment(resume).kind == "personal_dispatch"
+        assert lane_flag_of(force) == lane_flag_of(resume) == "personal"
+        for owner_actor in ("alice", "bob"):
+            assert decide_lane(USER_REPO_LANE, "alice", lane_flag_of(force), owner_actor) == (
+                decide_lane(USER_REPO_LANE, "alice", lane_flag_of(resume), owner_actor)
+            )
 
     def test_malformed_flag_reply_names_the_flag(self):
         result = parse_command("/nebuko force-step step --name x --bogus")

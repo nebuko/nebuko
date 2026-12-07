@@ -2400,15 +2400,19 @@ def _available_agent_configs(caller_root: Optional[Path] = None) -> list[str]:
 def _outermost_workflow(state: Optional["WorkflowState"]) -> Optional[str]:
     """Name of the run's outermost workflow (issue #1553).
 
-    The root frame is fixed for a run, so the first positioned history entry
-    names it. The latest state's position is only the fallback: a resumed stack
-    can lose its root (#1552), leaving the innermost workflow at ``position[0]``.
+    A resumed stack can lose its root (#1552), leaving an inner workflow at
+    ``position[0]``. History also spans fresh ``run workflow`` seeds on the same
+    issue, so the oldest root may be stale. Any workflow seen as an inner frame
+    is not a root; the most recent history root that is not one wins.
     """
     if state is None:
         return None
-    for entry in state.history or []:
-        if entry.position:
-            return entry.position[0].workflow
+    positioned = [e.position for e in state.history or [] if e.position]
+    inner = {ref.workflow for path in positioned for ref in path[1:]}
+    inner.update(ref.workflow for ref in state.position[1:])
+    for path in reversed(positioned):
+        if path[0].workflow not in inner:
+            return path[0].workflow
     if state.position:
         return state.position[0].workflow
     return None
