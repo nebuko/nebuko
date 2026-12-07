@@ -1,6 +1,6 @@
 # ADR-0018: Compiled, Versioned Workflows and the Nebuko Store
 
-**Status:** Proposed — 2026-12-04 (design for #1547; awaiting human approval at the gate. The availability narrowing below is the author's proposal and is not yet approved.)
+**Status:** Proposed — 2026-12-04 (design for #1547; awaiting human approval at the gate.)
 **Decider:** Olivier Norture
 **Related:** #1547 (this design), #1543 (epic; its phase 2 `spawn` builds on this), #820, #862, #869, #1389 (pins this unifies), #116 (layered config), #1482 (owner-verified actor), #1522 and #1528 (state comment size), #1407 and #1506 (review loops), ADR-0005 (per-step complexity), ADR-0008 (secret-slot invariant), ADR-0017 (lane), `defaults/workflows/plan-orchestration.yaml`
 
@@ -195,7 +195,6 @@ A record that fails either layer is refused. For fail-closed kinds a refusal sto
 | Purge = visible chain break | Rejected. Indistinguishable from tampering (Ruling 4). |
 | Every record fail-closed from step 3 | Rejected. A store outage would halt all runs, including shipped workflows with nothing to gate. |
 | Global `store: degraded` mode that also skips gate records | Rejected. It would weaken the audit; gate records stay fail-closed. |
-| Halt every run on store outage | Rejected, for the reason above: it stops plain shipped workflows that have nothing to gate. |
 
 ## Non-goals
 
@@ -214,7 +213,8 @@ Each step ships on its own.
 |---|---|---|---|
 | 1 | Compile and record `compiled` in state, add `nebuko compile --dry-run`. No behaviour change. | — | Observability only. |
 | 2 | Run from the compiled plan. Fold #862, #1389, #869 and the lane into it; remove scattered resolution. | 1 | Behaviour is the same; resolution moves to one place. |
-| 3 | Store v1: broker append endpoint, store repo with ruleset, hash chain. Start with gate decisions, definitions, compiled plans and reviews. Availability per §5. | 1, companion broker issue | Records are written; no version switching yet. |
+| P | Prerequisite, ships alone before step 3: strip the OIDC request variables from the agent's environment (`ACTIONS_ID_TOKEN_REQUEST_TOKEN`, `ACTIONS_ID_TOKEN_REQUEST_URL`). | — | Closes the agent's path to the OIDC request credential. |
+| 3 | Store v1: broker append endpoint, store repo with ruleset, hash chain. Start with gate decisions, definitions, compiled plans and reviews. Availability per §5. | 1, P, companion broker issue | Records are written; no version switching yet. |
 | 4 | Versioned definitions, history keyed by `{def_version, compiled_sha, step_id}`, replay over versions, script compiler replacing `scaffold`. | 3 | Replaces the scaffold; no new gate. |
 | 5 | Orchestrator selection and the version gate: stop at a boundary, build or select, compile, sha-bound approval. | 3, 4 | Gate is the first behaviour change for agent-built versions. |
 | 6 | Shell steps in generated versions, with deterministic rules, isolated security review and scrubbed default environment. | 5 | **Must not ship without step 5's gate.** |
@@ -225,8 +225,8 @@ Each step ships on its own.
 None of the implementation issues or the broker issue below has been filed yet. They must be filed, and linked here, before this ADR is accepted.
 
 - Step 1: compile, hash and record; `nebuko compile --dry-run`. Acceptance: golden-hash and recompile-equals-hash tests.
-- Step 2: run from compiled plan; fold #862, #1389, #869 and the lane. Acceptance: no scattered resolution left in `build_state`.
-- Step 3: store v1 with broker endpoint, ruleset and chain. Acceptance: gate decisions verified by the broker from GitHub.
+- Step 2: run from compiled plan; fold #862, #1389, #869 and the lane. Acceptance: `resolve_config`, `run_loop` and `step_driver` read settings only from the compiled plan; the separate pins (#862, #1389, #869, the lane) are fields of it.
+- Step 3: store v1 with broker endpoint, ruleset and chain. Prerequisite: strip the OIDC request variables (`ACTIONS_ID_TOKEN_REQUEST_TOKEN`, `ACTIONS_ID_TOKEN_REQUEST_URL`) from the agent's environment, which can ship on its own before this step. Acceptance: gate decisions verified by the broker from GitHub.
 - Step 4: versioned definitions and script compiler. Acceptance: `scaffold` removed from `plan-orchestration.yaml`.
 - Step 5: orchestrator selection and version gate. Acceptance: approval bound to compiled sha256.
 - Step 6: shell steps in generated versions. Acceptance: deterministic rules and fail-closed review live.
