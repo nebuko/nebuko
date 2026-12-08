@@ -43,6 +43,88 @@ def _position_refs(position: Optional[dict]) -> list[StepRef]:
     return parsed.refs if parsed else []
 
 
+def restore_mount_root(position: list[StepRef], history: list[HistoryEntry]) -> list[StepRef]:
+    """Re-attach the mount root a recorded position lost (issue #1543).
+
+    The run-22 review of #1543 was recorded with ``tmp-impl/step_2 >
+    dev-review-loop/review``: the mount root ``plan-orchestration/sub_impl``
+    was dropped, so approving it ended the run. A recorded stack that is the
+    tail of a longer stack in history, with the same outer frames, is the same
+    mount instance, so the longer stack's outer frames are restored and the
+    recorded leaf is kept.
+
+    ``history`` must be the entries recorded *before* ``position``: a later
+    mount instance of the same path must not heal an earlier entry.
+
+    Only the immediately preceding mounted entry is considered. Walking further
+    back would reach an earlier mount instance of the same path, and an agent
+    entry with an empty position is a top-level state (the mount has returned),
+    so both stop the search. Script entries with an empty position (states
+    recorded before they carried one) are skipped.
+    """
+    depth = len(position)
+    if depth < 2:
+        return position
+    outer = [(ref.workflow, ref.step) for ref in position[:-1]]
+    for entry in reversed(history):
+        stack = list(entry.position or [])
+        if not stack:
+            if entry.agent != "script":
+                break
+            continue
+        if stack == position:
+            continue
+        if len(stack) <= depth:
+            break
+        tail = stack[-depth:]
+        same_outer = [(ref.workflow, ref.step) for ref in tail[:-1]] == outer
+        if same_outer and tail[-1].workflow == position[-1].workflow:
+            return [*stack[:-depth], *position]
+        break
+    return position
+
+
+def position_base(prev_state: Optional[WorkflowState]) -> list[StepRef]:
+    """The full mount chain at ``prev_state`` (issue #1543).
+
+    A state whose position was written empty by a script hop (states recorded
+    before script entries carried one, issue #1543) is healed from the latest
+    non-script entry that has a position. Only trailing script entries are
+    skipped: an agent entry with an empty position is a real top-level state
+    (a mount that has returned), so an earlier mounted position is not revived.
+    The healed outer frames are kept and the innermost step is the state's own
+    step, since copying that entry's leaf verbatim would name the last agent
+    step instead of the script that ran after it.
+
+    A non-empty position that lost its mount root is restored the same way
+    (see :func:`restore_mount_root`). The line that first drops the root on the
+    resumed job is still unidentified.
+    """
+    if prev_state is None:
+        return []
+    if prev_state.position:
+        return restore_mount_root(list(prev_state.position), prev_state.history)
+    for entry in reversed(prev_state.history):
+        if entry.position:
+            leaf = entry.position[-1].model_copy(update={"step": prev_state.step})
+            return [*entry.position[:-1], leaf]
+        if entry.agent != "script":
+            break
+    return []
+
+
+def script_position(prev_state: Optional[WorkflowState], step: str) -> list[StepRef]:
+    """Position of a script step's entry (issue #1543).
+
+    A script step is a step of the innermost frame's workflow, so every outer
+    frame is carried forward and the innermost step becomes the script step.
+    """
+    refs = position_base(prev_state)
+    if not refs:
+        return []
+    return [*refs[:-1], refs[-1].model_copy(update={"step": step})]
+
+
 def _last_history_value(history: list[HistoryEntry], field: str) -> str:
     """Return the last non-empty value of ``field`` across history entries."""
     for entry in reversed(history):
@@ -91,7 +173,7 @@ def build_state(
     function_call: Optional[FunctionCall] = None,
     callback: Optional[str] = None,
     started_by: Optional[str] = None,
-    position: Optional[dict] = None,
+    position: Optional[dict | list[StepRef]] = None,
     soft_retry_attempt: bool = False,
     is_human_resume: bool = False,
     gate_decision: Optional[GateDecision] = None,

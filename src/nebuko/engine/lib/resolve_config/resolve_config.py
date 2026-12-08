@@ -66,6 +66,7 @@ from nebuko.engine.harness.credentials import (
 )
 from nebuko.engine.lib.config import WorkflowPosition, is_self_function_call
 from nebuko.engine.lib.workflow_state import Appreciation, IncompleteReason, TurnOutcome
+from nebuko.engine.lib.workflow_state.features.build_state.build_state import position_base
 
 
 def _is_resumable_outcome(outcome: Optional[TurnOutcome]) -> bool:
@@ -795,8 +796,11 @@ def resolve_config(
     # intra-workflow step move replaces its leaf, a mount boundary splices or
     # pops. Without it, emission would rebuild the stack from the lossy flat
     # parent pair and truncate the ancestors of a nested run.
-    if prev_state is not None and prev_state.position:
-        config["config_position"] = WorkflowPosition(refs=list(prev_state.position))
+    # A state written with an empty position (a script hop before #1543) is
+    # healed from history, so the mount root frame is not lost to the flat pair.
+    base_position = position_base(prev_state)
+    if base_position:
+        config["config_position"] = WorkflowPosition(refs=base_position)
 
     # Complexity governance (issue #869): resolve the run's policy once, pin the
     # snapshot for auditability, and evaluate a boundary drift adjustment over

@@ -927,7 +927,10 @@ class Engine:
         so ``conditions: on_result`` and the declared ``next`` route exactly as
         after an agent step (issue #964).
         """
-        from nebuko.engine.lib.workflow_state.features.build_state.build_state import build_state
+        from nebuko.engine.lib.workflow_state.features.build_state.build_state import (  # noqa: PLC0415
+            build_state,
+            script_position,
+        )
         from nebuko.engine.lib.workflow_state.sub_domains.gate_lock.gate_lock import GateStatus  # noqa: PLC0415
 
         previous = self._previous_state()
@@ -952,6 +955,7 @@ class Engine:
                     ),
                 ),
                 gate=left_behind,
+                position=script_position(previous, step.step_name),
             )
         )
 
