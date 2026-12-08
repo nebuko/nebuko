@@ -16,7 +16,7 @@ import re
 import sys
 from typing import Any, NamedTuple, Optional
 
-from nebuko.engine.lib.epic.issues import ScanError, build_body, find_existing
+from nebuko.engine.lib.epic.issues import ScanError, build_body, find_existing, neutralise
 from nebuko.engine.lib.epic.plan import PlanInvalid, PlanTask, parse_plan, topo_order
 from nebuko.engine.lib.epic.target import add_target_args, resolve_target
 from nebuko.engine.lib.github_client import create_issue, fetch_issue_comments
@@ -96,6 +96,14 @@ def read_plan(repo: str, number: int, *, transport: Any = None) -> RecordedPlan:
     return RecordedPlan("".join(chunks), author)
 
 
+def _dep_label(dep: str, refs: dict[str, Optional[str]], by_id: dict[str, PlanTask]) -> str:
+    """The dependency as written in a child body: its issue ref, or a note if it is not created."""
+    ref = refs.get(dep)
+    if ref is not None:
+        return ref
+    return f"{dep} ({by_id[dep].repo}, proposal, not created)"
+
+
 def run(
     repo: str, number: int, *, transport: Any = None
 ) -> tuple[dict[str, Optional[str]], list[PlanTask]]:
@@ -109,6 +117,7 @@ def run(
     plan = parse_plan(recorded.text, epic=number)
     existing = find_existing(repo, number, author=recorded.author, transport=transport)
 
+    by_id = {task.id: task for task in plan.tasks}
     refs: dict[str, Optional[str]] = {}
     proposals: list[PlanTask] = []
     for task in topo_order(plan):
@@ -119,9 +128,12 @@ def run(
         if task.id in existing:
             refs[task.id] = existing[task.id]
             continue
-        dep_refs = [refs.get(dep) or dep for dep in task.depends_on]
+        dep_refs = [_dep_label(dep, refs, by_id) for dep in task.depends_on]
         created = create_issue(
-            repo, task.title, build_body(task, repo, number, dep_refs), transport=transport
+            repo,
+            neutralise(task.title),
+            build_body(task, repo, number, dep_refs),
+            transport=transport,
         )
         if created is None or created.get("number") is None:
             raise IssueWriteError(f"could not create the issue for task {task.id}")
@@ -145,7 +157,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         print(f"epic create_issues: {exc}", file=sys.stderr)
         return 1
     for task in proposals:
-        title = task.title.replace("@", "@​").replace("/nebuko", "/​nebuko")
+        title = neutralise(task.title)
         print(f"Proposal, not created (repo {task.repo} is outside the project repo): {task.id} {title}")
     print(json.dumps(refs))
     return 0

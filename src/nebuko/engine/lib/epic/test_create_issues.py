@@ -164,6 +164,28 @@ class TestRun:
         assert f"Depends on: {REPO}#101" in second["body"]
         assert second["body"].rstrip().endswith(marker(REPO, EPIC, "T2"))
 
+    def test_agent_text_is_neutralised_in_created_issues(self, monkeypatch):
+        transport = FakeTransport()
+        task = _task("T1", title="Fix @user /nebuko run")
+        task["body"] = "Ping @user and run /nebuko run now."
+
+        _run_with(monkeypatch, transport, _plan_text([task]))
+
+        (write,) = transport.writes
+        assert "@user" not in write["title"] and "/nebuko" not in write["title"]
+        assert "@user" not in write["body"] and "/nebuko run" not in write["body"]
+        assert "@​user" in write["body"]
+        assert "/​nebuko run" in write["body"]
+
+    def test_project_task_depending_on_proposal_names_it_not_a_bare_id(self, monkeypatch):
+        transport = FakeTransport()
+        tasks = [_task("T1", repo="other/repo"), _task("T2", depends_on=["T1"])]
+
+        _run_with(monkeypatch, transport, _plan_text(tasks))
+
+        (write,) = transport.writes
+        assert "Depends on: T1 (other/repo, proposal, not created)" in write["body"]
+
     def test_second_run_creates_nothing(self, monkeypatch):
         transport = FakeTransport(pages=[[_bot_issue(101, "T1"), _bot_issue(102, "T2")]])
         tasks = [_task("T1"), _task("T2", depends_on=["T1"])]

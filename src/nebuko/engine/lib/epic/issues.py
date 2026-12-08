@@ -30,9 +30,18 @@ def marker(repo: str, epic: int, task_id: str) -> str:
     return f"<!-- nebuko:epic:{repo}#{epic} task:{task_id} -->"
 
 
+def neutralise(text: str) -> str:
+    """Break ``@`` mentions and ``/nebuko`` commands with a zero-width space.
+
+    The plan is LLM output and can be steered by issue text, so nothing agent-written
+    reaches a bot-created issue or the step output with a live ping or command.
+    """
+    return text.replace("@", "@​").replace("/nebuko", "/​nebuko")
+
+
 def build_body(task: PlanTask, repo: str, epic: int, dep_refs: list[str]) -> str:
-    """The task body verbatim, then the epic back-link, dependencies and marker."""
-    lines = [task.body, "", f"Part of {repo}#{epic}"]
+    """The task body neutralised, then the epic back-link, dependencies and marker."""
+    lines = [neutralise(task.body), "", f"Part of {repo}#{epic}"]
     if dep_refs:
         lines.append(f"Depends on: {', '.join(dep_refs)}")
     lines.extend(["", marker(repo, epic, task.id)])
