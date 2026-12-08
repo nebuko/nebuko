@@ -1,0 +1,147 @@
+"""Create one child issue per project-repo task of the approved ``<epicPlan>``.
+
+Usage: ``python -m nebuko.engine.lib.epic.create_issues [--epic N] [--repo owner/repo]``.
+
+Prints text proposals for tasks outside the project repo, then the JSON map
+``{task id: "owner/repo#N" or null}`` as the last line. Re-running with the
+same plan creates nothing new: tasks already found by marker are skipped. A
+plan that fails validation exits 1 before any issue is created.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from typing import Any, Optional
+
+from nebuko.engine.lib.epic.issues import ScanError, build_body, find_existing
+from nebuko.engine.lib.epic.plan import PlanInvalid, PlanTask, parse_plan, topo_order
+from nebuko.engine.lib.epic.target import add_target_args, resolve_target
+from nebuko.engine.lib.github_client import create_issue, fetch_issue_comments
+from nebuko.engine.lib.prepare_comment import ANSWER_CONTINUATION_TOKEN
+from nebuko.engine.lib.replay import load_state_from_issue
+from nebuko.engine.lib.workflow_state.step_output_record import StepOutputRecord
+
+PLAN_STEP = "plan"
+# The splitter's ``*(Part i/N)*`` header that opens every part of a long comment.
+PART_HEADER_PATTERN = re.compile(r"\*\(Part (\d+)/(\d+)\)\*\n\n")
+
+
+class IssueWriteError(RuntimeError):
+    """A child issue could not be created."""
+
+
+def _part(body: str) -> tuple[int, int, str]:
+    """``(index, total, text)`` of one comment; a single-part comment is ``(1, 1, body)``."""
+    match = PART_HEADER_PATTERN.search(body)
+    if match is None:
+        return 1, 1, body
+    return int(match.group(1)), int(match.group(2)), body[match.end():]
+
+
+def read_plan(repo: str, number: int, *, transport: Any = None) -> str:
+    """Return the plan text of the recorded ``plan`` output, joining its split parts.
+
+    Only comments by the same author as the first part, carrying the continuation
+    token, in order ``Part 2/N`` .. ``Part N/N``, are read. Anything else in the
+    thread (human or third-party comments) is ignored.
+    """
+    state = load_state_from_issue(number, repo, transport=transport)
+    context = state.current_context if state is not None else {}
+    record = StepOutputRecord.index(context).get(PLAN_STEP)
+    if record is None or not record.comment_id:
+        raise LookupError(f"no {PLAN_STEP} output is recorded on epic {repo}#{number}")
+
+    thread = fetch_issue_comments(repo, number, transport=transport)
+    if not thread.ok:
+        raise LookupError(f"could not read the comment thread of {repo}#{number}")
+    comments = list(thread.comments)
+    start = next(
+        (i for i, c in enumerate(comments) if str(c.get("id")) == str(record.comment_id)), None
+    )
+    if start is None:
+        raise LookupError(f"the {PLAN_STEP} comment {record.comment_id} is not in the thread")
+
+    first = comments[start]
+    index, total, text = _part(first.get("body") or "")
+    if index != 1:
+        raise LookupError(f"the recorded {PLAN_STEP} comment is part {index}/{total}, not part 1")
+    author = (first.get("user") or {}).get("login")
+    chunks = [text]
+    position = start + 1
+    for expected in range(2, total + 1):
+        match_at = next(
+            (
+                i
+                for i in range(position, len(comments))
+                if (comments[i].get("user") or {}).get("login") == author
+                and ANSWER_CONTINUATION_TOKEN in (comments[i].get("body") or "")
+                and _part(comments[i].get("body") or "")[:2] == (expected, total)
+            ),
+            None,
+        )
+        if match_at is None:
+            raise LookupError(f"the {PLAN_STEP} output is missing part {expected}/{total}")
+        chunks.append(_part(comments[match_at].get("body") or "")[2])
+        position = match_at + 1
+    return "".join(chunks)
+
+
+def run(
+    repo: str, number: int, *, transport: Any = None
+) -> tuple[dict[str, Optional[str]], list[PlanTask]]:
+    """Create the missing project-repo issues. Returns ``(refs, proposals)``.
+
+    Raises :class:`PlanInvalid` before any write when the plan is invalid, and
+    :class:`ScanError` or :class:`IssueWriteError` when GitHub cannot be read or
+    written.
+    """
+    plan = parse_plan(read_plan(repo, number, transport=transport), epic=number)
+    existing = find_existing(repo, number, transport=transport)
+
+    refs: dict[str, Optional[str]] = {}
+    proposals: list[PlanTask] = []
+    for task in topo_order(plan):
+        if task.repo.lower() != repo.lower():
+            refs[task.id] = None
+            proposals.append(task)
+            continue
+        if task.id in existing:
+            refs[task.id] = existing[task.id]
+            continue
+        dep_refs = [refs.get(dep) or dep for dep in task.depends_on]
+        created = create_issue(
+            repo, task.title, build_body(task, repo, number, dep_refs), transport=transport
+        )
+        if created is None or created.get("number") is None:
+            raise IssueWriteError(f"could not create the issue for task {task.id}")
+        refs[task.id] = f"{repo}#{created['number']}"
+    return refs, proposals
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    add_target_args(parser)
+    args = parser.parse_args(argv)
+    try:
+        repo, number = resolve_target(args)
+        refs, proposals = run(repo, number)
+    except PlanInvalid as exc:
+        print("epic create_issues: the plan is invalid; nothing was created:", file=sys.stderr)
+        for error in exc.errors:
+            print(f"- {error}", file=sys.stderr)
+        return 1
+    except (ValueError, LookupError, ScanError, IssueWriteError) as exc:
+        print(f"epic create_issues: {exc}", file=sys.stderr)
+        return 1
+    for task in proposals:
+        title = task.title.replace("@", "@​").replace("/nebuko", "/​nebuko")
+        print(f"Proposal, not created (repo {task.repo} is outside the project repo): {task.id} {title}")
+    print(json.dumps(refs))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
