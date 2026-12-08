@@ -124,14 +124,15 @@ class GuardResult:
 class ReattachOutcome:
     """What :meth:`GitSessionGuard._reattach_detached_head` did, and why.
 
-    ``kind`` names the case: ``at_tip`` (HEAD is the branch tip), ``descendant``
-    (HEAD is above the tip; the branch moved to it, keeping its commits),
-    ``unrelated`` (HEAD is elsewhere; nothing changed) or ``failed`` (the
-    checkout itself failed; nothing changed). ``detail`` is the sentence
-    ``finalize`` reports.
+    ``kind`` names the case: ``at_tip`` (HEAD is the branch tip),
+    ``behind_local`` (HEAD is the origin tip and the local branch is ahead of
+    it; the local branch is checked out unchanged), ``descendant`` (HEAD is
+    above the tip; the branch moved to it, keeping its commits), ``unrelated``
+    (HEAD is elsewhere; nothing changed) or ``failed`` (the checkout itself
+    failed; nothing changed). ``detail`` is the sentence ``finalize`` reports.
     """
 
-    kind: Literal["at_tip", "descendant", "unrelated", "failed"]
+    kind: Literal["at_tip", "behind_local", "descendant", "unrelated", "failed"]
     detail: str = ""
 
     @property
@@ -369,9 +370,11 @@ class GitSessionGuard:
         HEAD at the tip, or a descendant of it, is re-attached with
         ``checkout -B <branch> <HEAD>``: a descendant's commits are kept, the
         branch simply moves up to them (issue #1351 for the tip; issue #1532 for
-        descendants). Any other HEAD is ``unrelated`` and nothing is changed: moving
-        the branch there would drop its commits. An ancestry check that errors
-        counts as unrelated (``_is_ancestor``), so the step fails safe.
+        descendants). HEAD at the origin tip while the local branch is ahead is
+        re-attached with a plain ``checkout`` (issue #1351), so the local commits
+        are not moved back. Any other HEAD is ``unrelated`` and nothing is changed:
+        moving the branch there would drop its commits. An ancestry check that
+        errors counts as unrelated (``_is_ancestor``), so the step fails safe.
         """
         head = self.head_sha()
         local_tip, origin_tip = self._branch_tips(branch)
@@ -386,9 +389,18 @@ class GitSessionGuard:
                     f"{self.remote}; nothing was changed"
                 ),
             )
+        move = True
         if head == tip:
             kind = "at_tip"
             note = "re-attached from detached HEAD (at branch tip)"
+        elif local_tip and head == origin_tip and self._is_ancestor(head, local_tip):
+            # The local branch already holds HEAD: a plain checkout, so it is not moved back.
+            kind = "behind_local"
+            move = False
+            note = (
+                "re-attached from detached HEAD (at origin tip; the local branch "
+                "keeps its unpushed commits)"
+            )
         elif self._is_ancestor(tip, head):
             kind = "descendant"
             note = (
@@ -403,8 +415,9 @@ class GitSessionGuard:
                     f"{branch} (unrelated commit); nothing was changed"
                 ),
             )
+        args = ["checkout", "-B", branch, head] if move else ["checkout", branch]
         try:
-            self._run_git(["checkout", "-B", branch, head])
+            self._run_git(args)
         except (RuntimeError, OSError) as exc:
             return ReattachOutcome(
                 kind="failed",

@@ -262,9 +262,9 @@ def test_finalize_reattaches_a_detached_head_at_the_branch_tip(checkout):
     ).split()[0]
 
 
-def test_finalize_fails_on_a_detached_origin_tip_when_local_is_ahead(checkout):
-    """Local-only commits sit above the detached HEAD: moving the branch there
-    would drop them, so the case is unrelated and nothing changes."""
+def test_finalize_reattaches_at_the_origin_tip_when_local_is_ahead(checkout):
+    """Detached at the origin tip while the local branch holds unpushed commits:
+    a plain checkout re-attaches it and the local commits are kept (issue #1351)."""
     _git(checkout, "checkout", "-b", "feature/x")
     (checkout / "work.txt").write_text("w\n", encoding="utf-8")
     _git(checkout, "add", "work.txt")
@@ -274,14 +274,13 @@ def test_finalize_fails_on_a_detached_origin_tip_when_local_is_ahead(checkout):
     _git(checkout, "add", "more.txt")
     _git(checkout, "commit", "-m", "more")
     local_tip = _git(checkout, "rev-parse", "HEAD")
-    origin_tip = _git(checkout, "rev-parse", "origin/feature/x")
     _git(checkout, "checkout", "--detach", "origin/feature/x")
 
     result = _local_guard(checkout).finalize(expected_branch="feature/x")
 
-    assert not result.ok
-    assert origin_tip[:12] in result.detail and "feature/x" in result.detail
-    assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+    assert result.ok, result.detail
+    assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "feature/x"
+    # The local branch keeps its unpushed commit; the checkout is not reset.
     assert _git(checkout, "rev-parse", "feature/x") == local_tip
 
 
