@@ -41,6 +41,7 @@ ANALYZING_WORKFLOWS = (
     "defaults/workflows/default.yaml",
     "defaults/workflows/spec-driven-impl.yaml",
     "defaults/workflows/plan-orchestration.yaml",
+    "defaults/workflows/epic-plan.yaml",
     ".nebuko/workflows/default-with-output.yaml",
     ".nebuko/workflows/plan-dev-review-cmd.yaml",
 )

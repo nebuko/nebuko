@@ -1,0 +1,91 @@
+# Epic planning: turn a broad issue into an approved architecture, child issues and an epic dashboard.
+# The single human gate is `plan`; `create_issues` and `init_dashboard` materialize the approved
+# `<epicPlan>` without any further agent writing. Then run `epic` on the same issue to track it.
+# See docs/epic-workflow.md.
+
+name: epic-plan
+description: "Epic planning: approved architecture, one child issue per project-repo task, epic dashboard"
+
+steps:
+  - name: analyze
+    agent: architect
+    prompt: |
+      Analysis turn: a broad epic issue just arrived.
+      - Decide what context @@context must collect (the code, docs and facts the architecture depends on).
+      - Delegate to @@context in the SAME turn, and end with the typed hand-off:
+        finalize(
+          report="…this step's report…",
+          turn_outcome={
+            "appreciation": "approved",
+            "agent_call": {"agent_name": "context", "task": "…exact files/facts to collect…"},
+          },
+        )
+        Without turn_outcome.agent_call the hand-off is lost: the engine routes typed calls only.
+      - Do not plan yet. The delegate has not run yet, so there is nothing to plan from.
+      - A rejected tool call is a call-shape error, not the delegate's answer — fix the call and retry it.
+    skill:
+      - discover: ["planning"]
+    next: context
+
+  - name: context
+    agent: context
+    next: plan
+
+  - name: plan
+    agent: architect
+    prompt: |
+      Planning turn: @@context has returned. Write the high-level architecture of the epic: the
+      components, how they fit together, and the order of work. Keep each task small enough to be
+      one issue that a single focused run can finish.
+
+      Then emit the `epic_plan` section: one `<epicPlan>` JSON block, the machine-readable artifact
+      the engine turns into issues after the human approves it:
+      <epicPlan>
+      {"epic": N, "tasks": [
+        {"id": "T1", "repo": "owner/repo", "title": "…", "body": "…problem, acceptance criteria…",
+         "depends_on": [], "complexity": "medium"}
+      ]}
+      </epicPlan>
+      Rules: IDs are stable and unique (T1, T2, …); `depends_on` names only existing IDs and must not
+      form a cycle; `repo` is `owner/repo`; `title` and `body` are copied verbatim into the issue, so
+      write them for the issue reader. Use the project repo for every task unless the work truly
+      belongs elsewhere (other repos are text proposals in v1).
+
+      End with `finalize(turn_outcome={appreciation:'approved', complexity:…})` on the same turn.
+      Never `hold` on this gated step. The `epic_plan` validator refuses the turn until the block is valid;
+      the error names the problem, so fix it and call `finalize` again.
+    output:
+      fields:
+        - name: plan
+          heading: Planning artifact
+          description: "The architecture: components, how they fit together, and the order of work."
+        - name: epic_plan
+          validator: epic_plan
+          description: "The `<epicPlan>` JSON block, verbatim. The engine creates the issues from this section only."
+    human_gate: true
+    conditions:
+      - on_result: approved
+        next: create_issues
+      - on_result: rejected
+        next: plan
+
+  # Fails closed: an invalid plan creates nothing and routes back to `plan` with the errors.
+  - name: create_issues
+    script:
+      command: python
+      args: ["-m", "nebuko.engine.lib.epic.create_issues"]
+    conditions:
+      - on_result: approved
+        next: init_dashboard
+      - on_result: rejected
+        next: plan
+
+  - name: init_dashboard
+    script:
+      command: python
+      args: ["-m", "nebuko.engine.lib.epic.init_dashboard"]
+    conditions:
+      - on_result: approved
+        next: null
+      - on_result: rejected
+        next: plan
