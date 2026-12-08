@@ -5084,6 +5084,72 @@ class TestGitSessionGuardWiring:
             text=True,
         ).stdout.strip() == scaffolded
 
+    def test_a_detached_descendant_of_the_branch_tip_does_not_fail_the_run(
+        self, tmp_path, monkeypatch
+    ):
+        """Issue #1532, run-level symptom: the dev step's session ended detached
+        on a new commit above the scaffolded tip. finalize must re-attach, push
+        the commit and report ok, so the run does not end ``failed``.
+        """
+        import subprocess
+
+        remote = tmp_path / "caller-origin.git"
+        subprocess.run(
+            ["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True
+        )
+        caller = tmp_path / "caller"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(caller)], check=True)
+        for args in (
+            ["config", "user.name", "t"],
+            ["config", "user.email", "t@example.com"],
+            ["remote", "add", "origin", str(remote)],
+        ):
+            subprocess.run(["git", "-C", str(caller), *args], check=True)
+        (caller / "base.txt").write_text("base\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(caller), "add", "base.txt"], check=True)
+        subprocess.run(
+            ["git", "-C", str(caller), "commit", "-q", "-m", "base"], check=True
+        )
+        subprocess.run(
+            ["git", "-C", str(caller), "push", "-q", "origin", "main"], check=True
+        )
+
+        trigger = _trigger(number=1532)
+        object.__setattr__(
+            trigger, "payload", {"issue": {"title": "fix it", "number": 1532}}
+        )
+        engine = _engine(tmp_path, trigger, env={"GITHUB_WORKSPACE": str(caller)})
+        engine._run_resolved["resolved"] = {"ENGINE_TRIGGER": trigger, "TASK": "dev"}
+        object.__setattr__(engine, "repo_root", caller)
+
+        scaffold = engine._branch_scaffold()
+        assert scaffold.ok and not scaffold.skipped, scaffold.detail
+        scaffolded = "feature/issue-1532-fix-it"
+        engine._scaffold_state["head_before"] = git_session.GitSessionGuard(
+            engine._caller_root(), engine._session_env()
+        ).head_sha()
+        git = ["git", "-C", str(caller)]
+        subprocess.run([*git, "push", "-q", "origin", scaffolded], check=True)
+        subprocess.run([*git, "checkout", "-q", "--detach", scaffolded], check=True)
+        (caller / "fix.txt").write_text("fix\n", encoding="utf-8")
+        subprocess.run([*git, "add", "fix.txt"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "fix while detached"], check=True)
+        new_tip = subprocess.run(
+            [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+        result = engine._git_session_finalize()
+
+        assert result.ok, result.detail
+        assert "descendant" in result.detail
+        remote_tip = subprocess.run(
+            [*git, "ls-remote", "origin", f"refs/heads/{scaffolded}"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.split()[0]
+        assert remote_tip == new_tip
+
     def test_a_skipped_finalize_is_not_a_failure(self, tmp_path, monkeypatch):
         from nebuko.engine.lib.git import git_session
 
