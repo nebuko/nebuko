@@ -15,7 +15,14 @@ import logging
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Optional
 
-from nebuko.engine.finalize import TurnOutcomePayload
+from nebuko.engine.finalize import (
+    MarkerInjectionError,
+    OutputContract,
+    OutputRenderer,
+    SectionExtractionError,
+    TurnOutcomePayload,
+)
+from nebuko.engine.lib.run_context import RunContext
 
 from .base import ClosingResult
 
@@ -48,10 +55,16 @@ class FinalizeSink:
         self._outcome: Optional[TurnOutcomePayload] = None
         #: Set for the engine's closing turn, where a report is owed (#1038).
         self.require_report = False
+        #: The step's section contract and the run's target, set by the closing
+        #: channel so a report is gated the way the OpenHands terminator gates it (#1560).
+        self.contract: Optional[OutputContract] = None
+        self.ctx: Optional[RunContext] = None
+        self._section_rejected = False
 
     def reset(self) -> None:
         self._report = ""
         self._outcome = None
+        self._section_rejected = False
 
     def record(self, payload: dict[str, Any]) -> None:
         """Record one ``finalize`` call's arguments.
@@ -68,8 +81,31 @@ class FinalizeSink:
                 "no report. The report is the `report` argument of finalize, "
                 "and nothing is posted without it"
             )
+        if self.contract is not None:
+            self._check_sections(report)
         self._report = report
         self._outcome = outcome
+
+    def _check_sections(self, report: str) -> None:
+        """Refuse an invalid section once, naming it; accept the second attempt.
+
+        Mirrors ``FinalizeToolHandler``: the first failure is one retryable tool
+        error, and a second failure is recorded so the run degrades rather than stalls.
+        """
+        renderer = OutputRenderer(self.contract)
+        try:
+            sections = {
+                field.name: renderer.extract_section(report, field.name)
+                for field in self.contract.fields
+            }
+            # The ledger rule stays with the closing channel, which retries a ledger-less report (ADR-0016).
+            self.contract.validate_sections(sections, self.ctx, ledger=False)
+        except (SectionExtractionError, MarkerInjectionError) as exc:
+            if self._section_rejected:
+                log.error("finalize sections still invalid after one retry; recording the report: %s", exc)
+                return
+            self._section_rejected = True
+            raise ValueError(str(exc)) from exc
 
     def result(self) -> Optional[ClosingResult]:
         """The recorded closing result, or ``None`` before any call."""
@@ -111,7 +147,7 @@ class EngineToolServer:
             self.sink.record(args)
         except Exception as exc:  # noqa: BLE001 - surface every violation
             return _text(
-                f"finalize rejected: {exc}. Fix the turn_outcome and call "
+                f"finalize rejected: {exc}. Fix the finalize arguments and call "
                 "finalize again.",
                 is_error=True,
             )

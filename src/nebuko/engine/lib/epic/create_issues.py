@@ -17,7 +17,7 @@ import sys
 from typing import Any, NamedTuple, Optional
 
 from nebuko.engine.lib.epic.issues import ScanError, build_body, find_existing, neutralise
-from nebuko.engine.lib.epic.plan import PlanInvalid, PlanTask, parse_plan, topo_order
+from nebuko.engine.lib.epic.plan import PlanInvalid, PlanTask, parse_plan, plan_digest, topo_order
 from nebuko.engine.lib.epic.target import add_target_args, resolve_target
 from nebuko.engine.lib.github_client import create_issue, fetch_issue_comments
 from nebuko.engine.lib.prepare_comment import ANSWER_CONTINUATION_TOKEN
@@ -114,7 +114,9 @@ def run(
     written.
     """
     recorded = read_plan(repo, number, transport=transport)
-    plan = parse_plan(recorded.text, epic=number)
+    plan = parse_plan(recorded.text, epic=number, default_repo=repo)
+    # The engine reads this line to tell a repeated rejection of the same plan (#1560).
+    print(f"plan digest: {plan_digest(recorded.text)}", file=sys.stderr)
     existing = find_existing(repo, number, author=recorded.author, transport=transport)
 
     by_id = {task.id: task for task in plan.tasks}

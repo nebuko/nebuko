@@ -7,9 +7,10 @@ is returned unless the whole plan is valid.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
-from typing import Any, Literal
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -24,7 +25,8 @@ class PlanTask(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(min_length=1)
-    repo: str = Field(min_length=1)
+    # Omitted means the project repo; ``parse_plan`` fills it from ``default_repo``.
+    repo: Optional[str] = Field(default=None, min_length=1)
     title: str = Field(min_length=1)
     body: str = Field(min_length=1)
     depends_on: list[str] = Field(default_factory=list)
@@ -34,7 +36,8 @@ class PlanTask(BaseModel):
 class EpicPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    epic: int
+    # Omitted means the target epic; a given value must match it (``parse_plan``).
+    epic: Optional[int] = None
     tasks: list[PlanTask]
 
 
@@ -62,7 +65,9 @@ def _semantic_errors(plan: EpicPlan) -> list[str]:
         if task.id in seen:
             errors.append(f"duplicate task id {task.id}")
         seen.add(task.id)
-        if not REPO_PATTERN.match(task.repo):
+        if task.repo is None:
+            errors.append(f"task {task.id}: repo is missing and no project repo is known")
+        elif not REPO_PATTERN.match(task.repo):
             errors.append(f"task {task.id}: repo {task.repo!r} is not owner/name")
 
     ids = {task.id for task in plan.tasks}
@@ -80,11 +85,12 @@ def _semantic_errors(plan: EpicPlan) -> list[str]:
     return errors
 
 
-def parse_plan(text: str, epic: int | None = None) -> EpicPlan:
+def parse_plan(text: str, epic: int | None = None, default_repo: str | None = None) -> EpicPlan:
     """Parse and validate the ``<epicPlan>`` block of ``text``.
 
-    ``epic`` (when given) must equal the plan's ``epic`` number. Raises
-    :class:`PlanInvalid` listing every problem found.
+    ``epic`` (when given) must equal the plan's ``epic`` number when the plan
+    states one. ``default_repo`` fills every task whose ``repo`` is omitted.
+    Raises :class:`PlanInvalid` listing every problem found.
     """
     match = BLOCK_PATTERN.search(text or "")
     if match is None:
@@ -98,12 +104,34 @@ def parse_plan(text: str, epic: int | None = None) -> EpicPlan:
     except ValidationError as exc:
         raise PlanInvalid(_structure_errors(exc)) from exc
 
+    if default_repo:
+        for task in plan.tasks:
+            if task.repo is None:
+                task.repo = default_repo
     errors = _semantic_errors(plan)
-    if epic is not None and plan.epic != epic:
+    if epic is not None and plan.epic is not None and plan.epic != epic:
         errors.append(f"plan epic {plan.epic} does not match epic #{epic}")
     if errors:
         raise PlanInvalid(errors)
     return plan
+
+
+def plan_digest(text: str) -> Optional[str]:
+    """sha256 of the ``<epicPlan>`` block as compact, key-sorted JSON.
+
+    The digest names the machine-readable plan, not the prose around it, so a
+    re-plan that rewrites the prose but not the block has the same digest. ``None``
+    when the block is absent or is not JSON.
+    """
+    match = BLOCK_PATTERN.search(text or "")
+    if match is None:
+        return None
+    try:
+        payload: Any = json.loads(match.group(1))
+    except json.JSONDecodeError:
+        return None
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def topo_order(plan: EpicPlan) -> list[PlanTask]:

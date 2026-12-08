@@ -44,6 +44,7 @@ from nebuko.engine.lib.config.sub_domains.workflow_step.output_field import (  #
     StepOutput,
 )
 from nebuko.engine.lib.plan_artifact import FIELD_VALIDATORS  # noqa: E402
+from nebuko.engine.lib.run_context import RunContext  # noqa: E402
 from nebuko.engine.verify import VerificationClaim  # noqa: E402
 from nebuko.engine.lib.workflow_state import (  # noqa: E402 - runtime-path module
     Appreciation,
@@ -228,8 +229,18 @@ class OutputContract(BaseModel):
             lines.append(f"- {field.name} [{kind}, {requirement}]{description}")
         return "\n".join(lines)
 
-    def validate_sections(self, sections: Mapping[str, Optional[str]]) -> None:
+    def validate_sections(
+        self,
+        sections: Mapping[str, Optional[str]],
+        ctx: Optional[RunContext] = None,
+        *,
+        ledger: bool = True,
+    ) -> None:
         """Validate a harvested answer: known names, required present, no ``<!--``.
+
+        ``ctx`` is the run's target; field validators use it to check facts the
+        text alone cannot (the epic number, the runner repo). ``None`` skips them.
+        ``ledger=False`` leaves the ledger rule to a caller that retries it itself.
 
         Raises :class:`SectionExtractionError` / :class:`MarkerInjectionError`;
         the tool layer turns the first failure into one retryable tool error
@@ -250,10 +261,10 @@ class OutputContract(BaseModel):
             _reject_marker_injection(field.name, body)
             if field.validator:
                 try:
-                    FIELD_VALIDATORS[field.validator](body)
+                    FIELD_VALIDATORS[field.validator](body, ctx)
                 except ValueError as exc:
                     raise SectionExtractionError(f"section '{field.name}': {exc}") from exc
-            if field.name == LEDGER_FIELD and field.required and ledger_rows_missing(body):
+            if ledger and field.name == LEDGER_FIELD and field.required and ledger_rows_missing(body):
                 raise SectionExtractionError(
                     f"required section '{LEDGER_FIELD}' has no ledger rows (R/K/NG/Q table)"
                 )
@@ -591,8 +602,10 @@ class RunTerminator:
         post: Optional[Callable[[str], None]] = None,
         apply_route: Optional[Callable[[RouteDecision], None]] = None,
         default: Optional[RouteDecision] = None,
+        ctx: Optional[RunContext] = None,
     ) -> None:
         self.contract = contract
+        self.ctx = ctx
         self.renderer = renderer or OutputRenderer(contract)
         self._post = post or (lambda body: None)
         self._apply_route = apply_route or (lambda route: None)
@@ -606,7 +619,7 @@ class RunTerminator:
         retryable tool error naming the field, then fails loudly.
         """
         sections = self._extract_all(turn_text)
-        self.contract.validate_sections(sections)
+        self.contract.validate_sections(sections, self.ctx)
         report = AgentReport(
             title=self._title(sections),
             sections={name: body for name, body in sections.items() if body is not None},
