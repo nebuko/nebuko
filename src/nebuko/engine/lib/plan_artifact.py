@@ -14,6 +14,8 @@ from typing import Any, Callable, Literal, Optional
 
 from pydantic import BaseModel, Field, ValidationError
 
+from nebuko.engine.lib.epic.plan import PlanInvalid, parse_plan
+
 BLOCK_PATTERN = re.compile(r"<planWorkflow>\s*(.*?)\s*</planWorkflow>", re.S)
 
 
@@ -57,7 +59,16 @@ def validate_plan_workflow(body: str) -> None:
     extract_plan_workflow(body)
 
 
+def validate_epic_plan(body: str) -> None:
+    """Field validator: refuse a plan with an invalid ``<epicPlan>`` block at finalize."""
+    try:
+        parse_plan(body)
+    except PlanInvalid as exc:
+        raise ValueError("; ".join(exc.errors)) from exc
+
+
 #: Validators an ``OutputField`` may name (``validator: <key>``).
 FIELD_VALIDATORS: dict[str, Callable[[str], None]] = {
     "plan_workflow": validate_plan_workflow,
+    "epic_plan": validate_epic_plan,
 }

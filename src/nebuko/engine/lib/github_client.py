@@ -921,6 +921,62 @@ def update_issue_body(
     return False
 
 
+def create_issue(
+    repo: str,
+    title: str,
+    body: str,
+    token: Optional[str] = None,
+    *,
+    transport: Optional[GitHubTransport] = None,
+) -> Optional[dict]:
+    """Create an issue; the body is sent as JSON on stdin (never in argv)."""
+    transport = transport or _default_transport(token)
+    result = transport.call(
+        ["api", "--method", "POST", f"/repos/{repo}/issues", "--input", "-"],
+        mutative=True,
+        input_data=json.dumps({"title": title, "body": body}),
+    )
+    if not result.ok:
+        print(f"Error creating issue: {result.detail}", file=sys.stderr)
+        return None
+    try:
+        created = json.loads(result.payload)
+    except json.JSONDecodeError as e:
+        print(f"Failed to parse created issue JSON: {e}", file=sys.stderr)
+        return None
+    return created if isinstance(created, dict) else None
+
+
+def list_issues(
+    repo: str,
+    *,
+    state: str = "all",
+    since: Optional[str] = None,
+    page: int = 1,
+    token: Optional[str] = None,
+    transport: Optional[GitHubTransport] = None,
+) -> Optional[list[dict]]:
+    """Return one page (up to 100) of issues; PRs are included, callers paginate via ``page``."""
+    transport = transport or _default_transport(token)
+    query = f"state={quote(state)}&per_page=100&page={int(page)}"
+    if since is not None:
+        query += f"&since={quote(since)}"
+    result = transport.call(
+        ["api", f"/repos/{repo}/issues?{query}"], mutative=False
+    )
+    if not result.ok:
+        print(f"Error listing issues: {result.detail}", file=sys.stderr)
+        return None
+    try:
+        issues = json.loads(result.payload)
+    except json.JSONDecodeError as e:
+        print(f"Failed to parse issues JSON: {e}", file=sys.stderr)
+        return None
+    if not isinstance(issues, list):
+        return None
+    return [issue for issue in issues if isinstance(issue, dict)]
+
+
 def get_authenticated_user(
     token: Optional[str] = None,
     dry_run: bool = False,

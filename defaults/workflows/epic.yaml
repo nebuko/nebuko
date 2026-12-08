@@ -1,5 +1,5 @@
 # Epic manager: keep the epic issue's dashboard in step with every tracked ref.
-# Start manually or on a schedule (`/nebuko run workflow epic --personal`).
+# Start manually or on a schedule (`/nebuko run workflow --name epic --personal`).
 # Changes in other repos do not wake the epic; see docs/epic-workflow.md.
 
 name: epic

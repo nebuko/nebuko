@@ -1,4 +1,7 @@
-"""Resolve the epic issue (repo and number) for the epic scripts."""
+"""Resolve the epic issue (repo and number) for the epic scripts.
+
+Repo precedence: ``--repo``, then ``REPO_NAME``, then ``GITHUB_REPOSITORY``.
+"""
 
 from __future__ import annotations
 
@@ -8,12 +11,12 @@ import os
 
 def add_target_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--epic", type=int, default=None, help="Epic issue number (default: TARGET_NUMBER)")
-    parser.add_argument("--repo", default=None, help="owner/repo (default: GITHUB_REPOSITORY)")
+    parser.add_argument("--repo", default=None, help="owner/repo (default: REPO_NAME, then GITHUB_REPOSITORY)")
 
 
 def resolve_target(args: argparse.Namespace) -> tuple[str, int]:
     """Return ``(repo, number)``; raises ValueError when either is missing."""
-    repo = (args.repo or os.environ.get("GITHUB_REPOSITORY", "")).strip()
+    repo = (args.repo or os.environ.get("REPO_NAME", "") or os.environ.get("GITHUB_REPOSITORY", "")).strip()
     if not repo:
         raise ValueError("no repo: pass --repo or set GITHUB_REPOSITORY")
     number = args.epic
