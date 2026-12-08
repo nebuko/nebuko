@@ -262,7 +262,9 @@ def test_finalize_reattaches_a_detached_head_at_the_branch_tip(checkout):
     ).split()[0]
 
 
-def test_finalize_reattaches_at_the_origin_tip_when_local_is_ahead(checkout):
+def test_finalize_fails_on_a_detached_origin_tip_when_local_is_ahead(checkout):
+    """Local-only commits sit above the detached HEAD: moving the branch there
+    would drop them, so the case is unrelated and nothing changes."""
     _git(checkout, "checkout", "-b", "feature/x")
     (checkout / "work.txt").write_text("w\n", encoding="utf-8")
     _git(checkout, "add", "work.txt")
@@ -272,14 +274,90 @@ def test_finalize_reattaches_at_the_origin_tip_when_local_is_ahead(checkout):
     _git(checkout, "add", "more.txt")
     _git(checkout, "commit", "-m", "more")
     local_tip = _git(checkout, "rev-parse", "HEAD")
+    origin_tip = _git(checkout, "rev-parse", "origin/feature/x")
     _git(checkout, "checkout", "--detach", "origin/feature/x")
 
     result = _local_guard(checkout).finalize(expected_branch="feature/x")
 
-    assert result.ok, result.detail
-    assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "feature/x"
-    # The local branch keeps its unpushed commit; the checkout is not reset.
+    assert not result.ok
+    assert origin_tip[:12] in result.detail and "feature/x" in result.detail
+    assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
     assert _git(checkout, "rev-parse", "feature/x") == local_tip
+
+
+def test_finalize_reattaches_a_detached_descendant_and_pushes_it(checkout):
+    """Detached at the tip, then a new commit made while detached: the branch
+    moves up to it, the commit is kept, and it is pushed."""
+    _git(checkout, "checkout", "-b", "feature/x")
+    (checkout / "work.txt").write_text("w\n", encoding="utf-8")
+    _git(checkout, "add", "work.txt")
+    _git(checkout, "commit", "-m", "work")
+    _git(checkout, "push", "origin", "feature/x")
+    _git(checkout, "checkout", "--detach", "origin/feature/x")
+    (checkout / "fix.txt").write_text("f\n", encoding="utf-8")
+    _git(checkout, "add", "fix.txt")
+    _git(checkout, "commit", "-m", "fix while detached")
+    new_tip = _git(checkout, "rev-parse", "HEAD")
+
+    result = _local_guard(checkout).finalize(expected_branch="feature/x")
+
+    assert result.ok, result.detail
+    assert "re-attached from detached HEAD" in result.detail
+    assert "descendant" in result.detail
+    assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "feature/x"
+    assert _git(checkout, "rev-parse", "feature/x") == new_tip
+    assert _git(checkout, "ls-remote", "origin", "refs/heads/feature/x").split()[0] == new_tip
+
+
+def test_finalize_names_the_trigger_in_the_reflog_detail(checkout):
+    """The detaching checkout is on record in the detail, so the next
+    occurrence names its trigger (issue #1532 diagnostics)."""
+    _git(checkout, "checkout", "-b", "feature/x")
+    (checkout / "work.txt").write_text("w\n", encoding="utf-8")
+    _git(checkout, "add", "work.txt")
+    _git(checkout, "commit", "-m", "work")
+    _git(checkout, "push", "origin", "feature/x")
+    _git(checkout, "checkout", "--detach", "origin/feature/x")
+    (checkout / "fix.txt").write_text("f\n", encoding="utf-8")
+    _git(checkout, "add", "fix.txt")
+    _git(checkout, "commit", "-m", "fix while detached")
+
+    result = _local_guard(checkout).finalize(expected_branch="feature/x")
+
+    assert result.ok, result.detail
+    assert "checkout: moving from feature/x to origin/feature/x" in result.detail
+
+
+def test_finalize_fails_safe_when_the_ancestry_check_errors(checkout, monkeypatch):
+    _git(checkout, "checkout", "-b", "feature/x")
+    (checkout / "work.txt").write_text("w\n", encoding="utf-8")
+    _git(checkout, "add", "work.txt")
+    _git(checkout, "commit", "-m", "work")
+    _git(checkout, "push", "origin", "feature/x")
+    (checkout / "fix.txt").write_text("f\n", encoding="utf-8")
+    _git(checkout, "add", "fix.txt")
+    _git(checkout, "commit", "-m", "fix")
+    _git(checkout, "checkout", "--detach", "origin/feature/x")
+    (checkout / "lost.txt").write_text("l\n", encoding="utf-8")
+    _git(checkout, "add", "lost.txt")
+    _git(checkout, "commit", "-m", "detached work")
+    detached = _git(checkout, "rev-parse", "HEAD")
+
+    guard = _local_guard(checkout)
+    real_run = guard._run_git
+
+    def broken_ancestry(args, timeout=30):
+        if args[:1] == ["merge-base"]:
+            raise RuntimeError("git merge-base failed (128): simulated")
+        return real_run(args, timeout)
+
+    monkeypatch.setattr(guard, "_run_git", broken_ancestry)
+    result = guard.finalize(expected_branch="feature/x")
+
+    assert not result.ok
+    assert detached[:12] in result.detail
+    assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+    assert _git(checkout, "rev-parse", "HEAD") == detached
 
 
 def test_finalize_reattaches_a_remote_only_branch(checkout):

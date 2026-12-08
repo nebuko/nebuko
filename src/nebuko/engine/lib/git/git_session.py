@@ -33,7 +33,7 @@ import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from nebuko.engine.lib.cross_repo.credentials import MAP_ENV, CredentialMap
 from nebuko.engine.lib.redaction import (
@@ -118,6 +118,25 @@ class GuardResult:
     detail: str = ""
     auto_commit: str = ""
     secret_findings: tuple[SecretFinding, ...] = ()
+
+
+@dataclass(frozen=True)
+class ReattachOutcome:
+    """What :meth:`GitSessionGuard._reattach_detached_head` did, and why.
+
+    ``kind`` names the case: ``at_tip`` (HEAD is the branch tip), ``descendant``
+    (HEAD is above the tip; the branch moved to it, keeping its commits),
+    ``unrelated`` (HEAD is elsewhere; nothing changed) or ``failed`` (the
+    checkout itself failed; nothing changed). ``detail`` is the sentence
+    ``finalize`` reports.
+    """
+
+    kind: Literal["at_tip", "descendant", "unrelated", "failed"]
+    detail: str = ""
+
+    @property
+    def problem(self) -> bool:
+        return self.kind in ("unrelated", "failed")
 
 
 class GitSessionGuard:
@@ -219,13 +238,14 @@ class GitSessionGuard:
         if self._remote_url() is None:
             return GuardResult(ok=True, skipped=True, detail="no git remote")
         branch = self._current_branch()
-        reattached = False
+        reattach: ReattachOutcome | None = None
+        reflog = ""
         if expected_branch and branch in ("", "HEAD"):
-            problem = self._reattach_detached_head(expected_branch)
-            if problem:
-                return GuardResult(ok=False, detail=problem)
+            reflog = self._reflog_note()
+            reattach = self._reattach_detached_head(expected_branch)
+            if reattach.problem:
+                return GuardResult(ok=False, detail=reattach.detail + reflog)
             branch = self._current_branch()
-            reattached = branch == expected_branch
         if expected_branch and branch != expected_branch:
             detached = " (detached HEAD)" if branch in ("", "HEAD") else ""
             return GuardResult(
@@ -296,8 +316,9 @@ class GitSessionGuard:
                 secret_findings=secret_findings,
             )
         detail = f"{branch} is clean and pushed"
-        if reattached:
-            detail += " (re-attached from detached HEAD)"
+        if reattach is not None:
+            detail += f" ({reattach.detail})"
+        detail += reflog
         if secret_findings:
             sources = sorted(
                 {f.file for f in secret_findings if not is_evidence_path(f.file)}
@@ -341,54 +362,90 @@ class GitSessionGuard:
         )
 
     # @stub-protected
-    def _reattach_detached_head(self, branch: str) -> str:
-        """Re-attach a HEAD detached at the branch tip; return a problem, or ``""``.
+    def _reattach_detached_head(self, branch: str) -> ReattachOutcome:
+        """Re-attach a detached HEAD that is at or above the branch tip.
 
-        Only a HEAD whose SHA is the local branch tip, or the ``origin/<branch>``
-        tip the local branch already contains, is re-attached: it is the same
-        commit, so the checkout strands nothing (issue #1351). Any other
-        detached HEAD is left alone and ``""`` is returned, so ``finalize``
-        reports its usual branch-mismatch failure. A failed checkout is
-        returned as a problem and is never forced.
+        The tip is the local ``branch`` when it exists, else ``origin/<branch>``.
+        HEAD at the tip, or a descendant of it, is re-attached with
+        ``checkout -B <branch> <HEAD>``: a descendant's commits are kept, the
+        branch simply moves up to them (issue #1351 for the tip; issue #1532 for
+        descendants). Any other HEAD is ``unrelated`` and nothing is changed: moving
+        the branch there would drop its commits. An ancestry check that errors
+        counts as unrelated (``_is_ancestor``), so the step fails safe.
         """
         head = self.head_sha()
         local_tip, origin_tip = self._branch_tips(branch)
-
-        def contains(descendant: str, ancestor: str) -> bool:
-            try:
-                self._run_git(["merge-base", "--is-ancestor", ancestor, descendant])
-            except (RuntimeError, OSError):
-                return False
-            return True
-
-        safe = bool(head) and (
-            head == local_tip
-            or (
-                head == origin_tip
-                and (not local_tip or contains(local_tip, origin_tip))
+        short = head[:12]
+        tip = local_tip or origin_tip
+        if not head or not tip:
+            return ReattachOutcome(
+                kind="unrelated",
+                detail=(
+                    f"detached HEAD at {short or '<unknown>'} cannot be matched to "
+                    f"{branch}: the branch exists neither locally nor on "
+                    f"{self.remote}; nothing was changed"
+                ),
             )
-        )
-        if not safe:
-            return ""
+        if head == tip:
+            kind = "at_tip"
+            note = "re-attached from detached HEAD (at branch tip)"
+        elif self._is_ancestor(tip, head):
+            kind = "descendant"
+            note = (
+                "re-attached from detached HEAD (on a descendant of the tip; "
+                f"branch moved to {short})"
+            )
+        else:
+            return ReattachOutcome(
+                kind="unrelated",
+                detail=(
+                    f"detached HEAD at {short} is not at or above the tip of "
+                    f"{branch} (unrelated commit); nothing was changed"
+                ),
+            )
         try:
-            if local_tip:
-                self._run_git(["checkout", branch])
-            else:
-                self._run_git(
-                    ["checkout", "-b", branch, f"refs/remotes/{self.remote}/{branch}"]
-                )
+            self._run_git(["checkout", "-B", branch, head])
         except (RuntimeError, OSError) as exc:
-            return (
-                f"could not re-attach the detached HEAD to {branch}: "
-                f"{_dedent(str(exc))}"
+            return ReattachOutcome(
+                kind="failed",
+                detail=(
+                    f"could not re-attach the detached HEAD to {branch}: "
+                    f"{_dedent(str(exc))}"
+                ),
             )
         current = self._current_branch()
         if current != branch:
-            return f"checked out {branch} but HEAD is on {current!r}"
-        logger.info(
-            "git session: re-attached detached HEAD %s to %s", head[:12], branch
-        )
-        return ""
+            return ReattachOutcome(
+                kind="failed",
+                detail=f"checked out {branch} but HEAD is on {current!r}",
+            )
+        logger.info("git session: %s detached HEAD %s to %s", note, short, branch)
+        return ReattachOutcome(kind=kind, detail=note)
+
+    # @stub-protected
+    def _is_ancestor(self, ancestor: str, descendant: str) -> bool:
+        """Whether ``ancestor`` is reachable from ``descendant``; False on any error."""
+        try:
+            self._run_git(["merge-base", "--is-ancestor", ancestor, descendant])
+        except (RuntimeError, OSError):
+            return False
+        return True
+
+    def _reflog_note(self) -> str:
+        """The last HEAD moves, naming the command behind each, for the detail.
+
+        The 20 entries go to the log; the last 5 go to the detail so a detached
+        HEAD's trigger (the checkout that detached it) is on record. Empty when
+        the reflog cannot be read.
+        """
+        try:
+            lines = self._run_git(["reflog", "-n", "20", "--date=iso"]).splitlines()
+        except (RuntimeError, OSError):
+            return ""
+        if not lines:
+            return ""
+        logger.info("git session: HEAD reflog at finalize:\n%s", "\n".join(lines))
+        return "; HEAD reflog: " + " | ".join(line.strip() for line in lines[:5])
 
     def head_sha(self) -> str:
         """The current HEAD SHA, empty when it cannot be read."""
