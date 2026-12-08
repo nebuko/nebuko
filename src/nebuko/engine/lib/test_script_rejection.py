@@ -1,4 +1,4 @@
-"""Tests for the script refusal kept for the re-plan (issue #1560)."""
+"""Tests for the script refusal kept for the re-plan (issue #1559)."""
 
 from __future__ import annotations
 

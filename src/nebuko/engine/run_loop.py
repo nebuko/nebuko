@@ -915,7 +915,7 @@ class Engine:
         )
         body = self._publish_state.get("body")
         if repeat:
-            # The same plan refused twice: a re-plan would not change the outcome, so a human decides (#1560).
+            # The same plan refused twice: a re-plan would not change the outcome, so a human decides (#1559).
             return RunOutcome(
                 exit_code=ExitCode.HOLD,
                 turn_outcome=TurnOutcome(
@@ -946,7 +946,7 @@ class Engine:
     def _with_script_rejection(
         self, state: WorkflowState, rejection: ScriptRejection | None
     ) -> WorkflowState:
-        """Keep the latest script refusal in ``current_context``; a pass clears it (#1560)."""
+        """Keep the latest script refusal in ``current_context``; a pass clears it (#1559)."""
         context = dict(state.current_context)
         if rejection is None:
             context.pop(CONTEXT_KEY, None)
@@ -955,7 +955,7 @@ class Engine:
         return state.model_copy(update={"current_context": context})
 
     def _render_script_rejection(self) -> str:
-        """The refusal of the script step that routed here, quoted for the re-plan (#1560)."""
+        """The refusal of the script step that routed here, quoted for the re-plan (#1559)."""
         previous = self._previous_state()
         if previous is None:
             return ""
@@ -2856,7 +2856,7 @@ class Engine:
         return "\n\n".join(section for section in sections if section)
 
     def _render_target_facts(self, step_prompt: str) -> str:
-        """Fill the ``{{ target_facts }}`` token with the run's target (#1560).
+        """Fill the ``{{ target_facts }}`` token with the run's target (#1559).
 
         The target is known only at run time (``REPO_NAME``, ``TARGET_NUMBER``),
         so a prompt that needs it names the token instead of hard-coding a repo.

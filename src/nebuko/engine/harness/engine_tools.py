@@ -43,6 +43,18 @@ def _text(text: str, *, is_error: bool = False) -> dict[str, Any]:
     return result
 
 
+def _degraded_warning(contract: OutputContract, exc: Exception) -> str:
+    """The visible note for a report recorded despite a failed section (#1559)."""
+    # The first declared field whose name the error quotes; a marker error may name none.
+    name = next((f.name for f in contract.fields if f"'{f.name}'" in str(exc)), "report")
+    # A marker error quotes "<!--"; the note must not open a marker in the posted comment.
+    reason = str(exc).replace("<!--", "&lt;!--")
+    return (
+        f"⚠️ Section '{name}' failed validation after one retry: {reason}. "
+        "Do not approve this plan as is."
+    )
+
+
 class FinalizeSink:
     """Holds the closing turn's ``(report, turn_outcome)`` until the host reads it.
 
@@ -56,7 +68,7 @@ class FinalizeSink:
         #: Set for the engine's closing turn, where a report is owed (#1038).
         self.require_report = False
         #: The step's section contract and the run's target, set by the closing
-        #: channel so a report is gated the way the OpenHands terminator gates it (#1560).
+        #: channel so a report is gated the way the OpenHands terminator gates it (#1559).
         self.contract: Optional[OutputContract] = None
         self.ctx: Optional[RunContext] = None
         self._section_rejected = False
@@ -82,15 +94,18 @@ class FinalizeSink:
                 "and nothing is posted without it"
             )
         if self.contract is not None:
-            self._check_sections(report)
+            warning = self._check_sections(report)
+            if warning:
+                report = f"{warning}\n\n{report}"
         self._report = report
         self._outcome = outcome
 
-    def _check_sections(self, report: str) -> None:
+    def _check_sections(self, report: str) -> Optional[str]:
         """Refuse an invalid section once, naming it; accept the second attempt.
 
         Mirrors ``FinalizeToolHandler``: the first failure is one retryable tool
         error, and a second failure is recorded so the run degrades rather than stalls.
+        Returns the degraded-report warning to prefix to the recorded report, or ``None``.
         """
         renderer = OutputRenderer(self.contract)
         try:
@@ -102,10 +117,12 @@ class FinalizeSink:
             self.contract.validate_sections(sections, self.ctx, ledger=False)
         except (SectionExtractionError, MarkerInjectionError) as exc:
             if self._section_rejected:
-                log.error("finalize sections still invalid after one retry; recording the report: %s", exc)
-                return
+                warning = _degraded_warning(self.contract, exc)
+                log.error("%s", warning)
+                return warning
             self._section_rejected = True
             raise ValueError(str(exc)) from exc
+        return None
 
     def result(self) -> Optional[ClosingResult]:
         """The recorded closing result, or ``None`` before any call."""

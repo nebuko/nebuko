@@ -32,7 +32,7 @@ def run(repo: str, number: int, *, transport: Any = None) -> list[AddOp]:
     Raises :class:`PlanInvalid` or :class:`LookupError` before any write.
     """
     recorded = read_plan(repo, number, transport=transport)
-    # Printed before parsing so a refused plan still carries its digest (#1560).
+    # Printed before parsing so a refused plan still carries its digest (#1559).
     digest = plan_digest(recorded.text)
     if digest is not None:
         print(f"plan digest: {digest}", file=sys.stderr)

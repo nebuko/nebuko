@@ -1,4 +1,4 @@
-"""Tests for the run's target facts (issue #1560)."""
+"""Tests for the run's target facts (issue #1559)."""
 
 from __future__ import annotations
 

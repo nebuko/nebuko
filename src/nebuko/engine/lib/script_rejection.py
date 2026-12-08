@@ -1,4 +1,4 @@
-"""A script step's refusal of the approved plan, kept in run state for the re-plan (#1560).
+"""A script step's refusal of the approved plan, kept in run state for the re-plan (#1559).
 
 The epic scripts print ``plan digest: <sha256>`` once they have parsed the plan.
 The engine keeps the refusal's output and that digest in ``current_context``.

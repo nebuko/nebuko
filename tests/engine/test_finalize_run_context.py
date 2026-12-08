@@ -1,4 +1,4 @@
-"""The finalize gate runs the plan validators on both harnesses, with the run's target (issue #1560)."""
+"""The finalize gate runs the plan validators on both harnesses, with the run's target (issue #1559)."""
 
 from __future__ import annotations
 
@@ -109,7 +109,19 @@ def test_claude_code_accepts_the_second_invalid_attempt_as_the_openhands_path_do
 
     assert results[0].get("is_error") is True
     assert "is_error" not in results[1]
-    assert closing.report == _section(WRONG_EPIC)
+    assert closing.report.endswith(_section(WRONG_EPIC))
+
+
+def test_claude_code_marks_a_report_recorded_after_a_second_failure(monkeypatch, personal_lane):
+    closing, results = _closing_claude_code(
+        monkeypatch, _contract(), [_section(WRONG_EPIC), _section(WRONG_EPIC)]
+    )
+
+    assert closing.report.startswith(
+        "⚠️ Section 'epic_plan' failed validation after one retry: "
+    )
+    assert "Do not approve this plan as is." in closing.report.splitlines()[0]
+    assert "1550" in closing.report.splitlines()[0]
 
 
 def test_both_backends_refuse_the_same_bad_section(monkeypatch, personal_lane):

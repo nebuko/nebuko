@@ -6390,7 +6390,7 @@ class TestPlanOrchestrationPromptWiring:
 
 
 class TestScriptRejectionReplan:
-    """A refused plan is quoted to the re-plan; the same refusal twice holds (issue #1560)."""
+    """A refused plan is quoted to the re-plan; the same refusal twice holds (issue #1559)."""
 
     DIGEST = "ab" * 32
 

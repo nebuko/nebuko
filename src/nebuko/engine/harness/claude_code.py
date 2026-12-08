@@ -285,7 +285,7 @@ class ClaudeCodeClosingChannel:
         self, session: Any, contract: OutputContract | None
     ) -> ClosingResult:
         sink: FinalizeSink = session.sink
-        # The closing report is gated with the run's target, as the OpenHands path gates it (#1560).
+        # The closing report is gated with the run's target, as the OpenHands path gates it (#1559).
         sink.contract = contract
         sink.ctx = RunContext.from_env(os.environ)
         prompt = CLOSING_PROMPT.format(
