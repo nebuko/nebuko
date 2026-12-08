@@ -118,4 +118,6 @@ class TestInitDashboard:
         assert by_id["T1"]["status"] == "open"
         assert by_id["T2"]["status"] == "open"
         assert by_id["T1"]["status"] != "invalid_ref"
-        assert by_id["T3"]["status"] == "invalid_ref"
+        assert by_id["T3"]["kind"] == "proposal"
+        assert by_id["T3"]["status"] == "not_tracked"
+        assert all(row["status"] != "invalid_ref" for row in status["refs"])

@@ -18,10 +18,15 @@ from nebuko.engine.lib.epic.target import add_target_args, resolve_target
 from nebuko.engine.lib.github_client import get_issue
 
 _REF_RE = re.compile(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d+)$")
+_PROPOSAL_SUFFIX = "(proposal)"
 
 
 def _ref_status(task: EpicTask, transport: Any = None) -> dict:
     row = {"id": task.id, "ref": task.ref, "tracked": task.state}
+    if task.ref.strip().endswith(_PROPOSAL_SUFFIX):
+        # Text proposals (other-repo tasks) are never created, so there is nothing to read.
+        row.update(kind="proposal", status="not_tracked")
+        return row
     match = _REF_RE.match(task.ref.strip())
     if match is None:
         row.update(kind="unknown", status="invalid_ref")
