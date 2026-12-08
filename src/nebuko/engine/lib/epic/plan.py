@@ -15,6 +15,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 BLOCK_PATTERN = re.compile(r"<epicPlan>\s*(.*?)\s*</epicPlan>", re.S)
 REPO_PATTERN = re.compile(r"^[\w.-]+/[\w.-]+$")
+# The id is written into the hidden idempotency marker and read back with \S+,
+# so it must not contain whitespace or the marker terminator.
+TASK_ID_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 class PlanTask(BaseModel):
@@ -54,6 +57,8 @@ def _semantic_errors(plan: EpicPlan) -> list[str]:
     errors: list[str] = []
     seen: set[str] = set()
     for task in plan.tasks:
+        if not TASK_ID_PATTERN.match(task.id):
+            errors.append(f"task {task.id!r}: id must match [A-Za-z0-9_.-]+")
         if task.id in seen:
             errors.append(f"duplicate task id {task.id}")
         seen.add(task.id)

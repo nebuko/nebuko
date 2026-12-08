@@ -70,6 +70,8 @@ def test_topo_order_puts_dependencies_first():
         (_text([_task("T1", repo="not-a-repo")]), "is not owner/name"),
         (_text([_task("T1", complexity="huge")]), "tasks.0.complexity"),
         (_text([_task("T1", extra=1)]), "tasks.0.extra"),
+        (_text([_task("T 1")]), "id must match"),
+        (_text([_task("T1-->x")]), "id must match"),
         ("## Plan\n no block here", "has no <epicPlan> block"),
         ("<epicPlan>\n{not json}\n</epicPlan>", "not valid JSON"),
     ],
