@@ -6453,3 +6453,109 @@ class TestPlanOrchestrationPromptWiring:
         prompt = engine.build_prompt(resolved, [], input_results=inputs)
 
         assert prompt.count("UNIQUE-STEP-TITLE") == 1
+
+
+class TestScriptRejectionReplan:
+    """A refused plan is quoted to the re-plan; the same refusal twice holds (issue #1559)."""
+
+    DIGEST = "ab" * 32
+
+    def _resolved(self, tmp_path) -> dict:
+        base = tmp_path / "plan.md"
+        base.write_text("ROLE PLAN", encoding="utf-8")
+        step = tmp_path / "step.md"
+        step.write_text("PLAN STEP {{ target_facts }}", encoding="utf-8")
+        return {"PROMPT_LOCATION": str(base), "STEP_PROMPT_FILE": str(step), "STEP_PROMPT_REPLACE": ""}
+
+    def _refusal(self, error: str = "epic create_issues: plan epic 1550 does not match epic #1558"):
+        from nebuko.engine.lib.script_rejection import ScriptRejection
+
+        return ScriptRejection.from_output("create_issues", f"plan digest: {self.DIGEST}\n{error}")
+
+    def _state(self, step: str, rejection):
+        from nebuko.engine.lib.script_rejection import CONTEXT_KEY
+        from nebuko.engine.lib.workflow_state import WorkflowState
+
+        return WorkflowState(step=step, current_context={CONTEXT_KEY: rejection.to_context()})
+
+    def test_replan_prompt_quotes_the_refusal_as_data_after_the_step_prompt(self, tmp_path):
+        engine = _engine(tmp_path)
+        engine._seeded_prev_state["state"] = self._state("create_issues", self._refusal())
+
+        prompt = engine.build_prompt(self._resolved(tmp_path), [])
+
+        assert "## Previous script rejection" in prompt
+        assert "does not match epic #1558" in prompt
+        assert prompt.index("PLAN STEP") < prompt.index("## Previous script rejection") < prompt.index("--- USER REQUEST")
+
+    def test_refusal_is_not_quoted_once_another_step_has_run(self, tmp_path):
+        engine = _engine(tmp_path)
+        engine._seeded_prev_state["state"] = self._state("plan", self._refusal())
+
+        prompt = engine.build_prompt(self._resolved(tmp_path), [])
+
+        assert "## Previous script rejection" not in prompt
+
+    def test_target_facts_token_names_the_run_target(self, tmp_path):
+        engine = _engine(
+            tmp_path,
+            env={"GITHUB_REPOSITORY": "olivier-norture/nebuko-personal", "REPO_NAME": "nebuko/nebuko", "TARGET_NUMBER": "1558"},
+        )
+
+        prompt = engine.build_prompt(self._resolved(tmp_path), [])
+
+        assert "{{ target_facts }}" not in prompt
+        assert "`nebuko/nebuko#1558`" in prompt
+        assert "`olivier-norture/nebuko-personal`" in prompt
+        assert "never a task repo" in prompt
+
+    def test_second_identical_refusal_holds_instead_of_regating(self, tmp_path, monkeypatch):
+        from types import SimpleNamespace
+
+        from nebuko.engine.lib.workflow_state import Appreciation, WorkflowState
+        from nebuko.engine.run_loop import Engine
+
+        engine = _engine(tmp_path)
+        engine._seeded_prev_state["state"] = self._state("create_issues", self._refusal())
+        # Engine is a frozen dataclass: its collaborators are stubbed on the class.
+        monkeypatch.setattr(Engine, "notify_script_started", lambda self, *a, **k: None)
+        monkeypatch.setattr(Engine, "_evidence_checkout", lambda self, *a, **k: (None, None))
+        monkeypatch.setattr(Engine, "_merge_base_requested", lambda self, step: None)
+        monkeypatch.setattr(Engine, "_post_script_output", lambda self, state, *a, **k: state)
+        result = SimpleNamespace(
+            ok=False, affected=1, output=self._refusal().error, step_kind="script", detail="",
+            duration_seconds=0.0, branch="", head_sha="", tested="",
+        )
+        step = SimpleNamespace(
+            step_name="create_issues", script_checkout=None, execute=lambda adapter, checkout: result
+        )
+
+        outcome = engine._run_script_step(step, {}, [], _trigger())
+
+        assert outcome.exit_code == ExitCode.HOLD
+        assert outcome.turn_outcome.appreciation == Appreciation.HOLD
+        assert isinstance(outcome.state, WorkflowState)
+
+    def test_first_refusal_routes_on_as_rejected_and_is_recorded(self, tmp_path, monkeypatch):
+        from types import SimpleNamespace
+
+        from nebuko.engine.lib.script_rejection import CONTEXT_KEY
+        from nebuko.engine.lib.workflow_state import Appreciation
+        from nebuko.engine.run_loop import Engine
+
+        engine = _engine(tmp_path)
+        monkeypatch.setattr(Engine, "notify_script_started", lambda self, *a, **k: None)
+        monkeypatch.setattr(Engine, "_evidence_checkout", lambda self, *a, **k: (None, None))
+        monkeypatch.setattr(Engine, "_merge_base_requested", lambda self, step: None)
+        monkeypatch.setattr(Engine, "_post_script_output", lambda self, state, *a, **k: state)
+        result = SimpleNamespace(
+            ok=False, affected=1, output=self._refusal().error, step_kind="script", detail="",
+            duration_seconds=0.0, branch="", head_sha="", tested="",
+        )
+        step = SimpleNamespace(step_name="create_issues", script_checkout=None, execute=lambda a, c: result)
+
+        outcome = engine._run_script_step(step, {}, [], _trigger())
+
+        assert outcome.exit_code == ExitCode.ADVANCE
+        assert outcome.turn_outcome.appreciation == Appreciation.REJECTED
+        assert outcome.state.current_context[CONTEXT_KEY]["step"] == "create_issues"

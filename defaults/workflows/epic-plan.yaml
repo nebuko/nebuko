@@ -38,6 +38,9 @@ steps:
       components, how they fit together, and the order of work. Keep each task small enough to be
       one issue that a single focused run can finish.
 
+      Target of this run:
+      {{ target_facts }}
+
       Then emit the `epic_plan` section: one `<epicPlan>` JSON block, the machine-readable artifact
       the engine turns into issues after the human approves it:
       <epicPlan>
@@ -47,9 +50,10 @@ steps:
       ]}
       </epicPlan>
       Rules: IDs are stable and unique (T1, T2, …); `depends_on` names only existing IDs and must not
-      form a cycle; `repo` is `owner/repo`; `title` and `body` are copied verbatim into the issue, so
-      write them for the issue reader. Use the project repo for every task unless the work truly
-      belongs elsewhere (other repos are text proposals in v1).
+      form a cycle; `epic` and `repo` may be omitted (the engine uses the target epic and the project
+      repo), and a given `epic` must be the target epic; `title` and `body` are copied verbatim into
+      the issue, so write them for the issue reader. Use the project repo for every task unless the
+      work truly belongs elsewhere (other repos are text proposals in v1); never use the runner repo.
 
       End with `finalize(turn_outcome={appreciation:'approved', complexity:…})` on the same turn.
       Never `hold` on this gated step. The `epic_plan` validator refuses the turn until the block is valid;

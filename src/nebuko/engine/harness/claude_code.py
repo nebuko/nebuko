@@ -24,6 +24,7 @@ from typing import Any, Callable, Optional
 
 from nebuko.engine.finalize import OutputContract
 from nebuko.engine.ledger import LEDGER_RETRY_PROMPT
+from nebuko.engine.lib.run_context import RunContext
 
 from .base import (
     BuiltAgent,
@@ -285,6 +286,9 @@ class ClaudeCodeClosingChannel:
         self, session: Any, contract: OutputContract | None
     ) -> ClosingResult:
         sink: FinalizeSink = session.sink
+        # The closing report is gated with the run's target, as the OpenHands path gates it (#1559).
+        sink.contract = contract
+        sink.ctx = RunContext.from_env(os.environ)
         prompt = CLOSING_PROMPT.format(
             sections=contract.prompt_block() if contract is not None else ""
         )

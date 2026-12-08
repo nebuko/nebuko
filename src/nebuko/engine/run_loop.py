@@ -32,7 +32,9 @@ from nebuko.engine.finalize import (
 )
 from nebuko.engine.lib.loop_step import handed_over_state
 from nebuko.engine.lib.repo_resolution import resolve_repo
+from nebuko.engine.lib.run_context import RunContext
 from nebuko.engine.lib.run_timings import PhaseClock
+from nebuko.engine.lib.script_rejection import CONTEXT_KEY, ScriptRejection
 from nebuko.engine.lib.git import (
     branch_scaffold,
     evidence_checkout,
@@ -140,6 +142,9 @@ _RUN_RESOLVED_KEY = "resolved"
 # ``current_context`` key mapping a step name to the ``{branch, head_sha}`` an
 # evidence script step ran on (issue #1327), so a reviewer can see the commit.
 EVIDENCE_COMMITS_KEY = "evidence_commits"
+
+#: Prompt token a step writes where the run's target facts belong (see ``RunContext.facts_block``).
+TARGET_FACTS_TOKEN = "{{ target_facts }}"
 
 _USER_REQUEST_HEADER = "--- USER REQUEST / GITHUB CONTEXT ---"
 _STEP_HEADER = "## Current step prompt"
@@ -884,8 +889,14 @@ class Engine:
         result = step.execute(self.adapter, checkout)
         log.info("[phase:action] %s: %s", result.step_kind, result.detail)
 
+        previous = self._previous_state()
         state = self._advance_script_state(step, resolved, result)
         name = step.step_name or state.step
+        rejection = None if result.ok else ScriptRejection.from_output(name, result.output)
+        repeat = rejection is not None and rejection.is_repeat(
+            ScriptRejection.from_context(previous.current_context) if previous else None
+        )
+        state = self._with_script_rejection(state, rejection)
         report = ScriptStepReport(
             step=name,
             ok=result.ok,
@@ -903,6 +914,21 @@ class Engine:
             result,
         )
         body = self._publish_state.get("body")
+        if repeat:
+            # The same plan refused twice: a re-plan would not change the outcome, so a human decides (#1559).
+            return RunOutcome(
+                exit_code=ExitCode.HOLD,
+                turn_outcome=TurnOutcome(
+                    status=TurnStatus.COMPLETED,
+                    appreciation=Appreciation.HOLD,
+                    hold_kind=HoldKind.AWAITING_INPUT,
+                    note=f"the {name} script refused the same plan twice; the error is above",
+                ),
+                prompt=None,
+                posted_body=body,
+                state=state,
+                phases=tuple(phases),
+            )
         return RunOutcome(
             exit_code=ExitCode.ADVANCE,
             turn_outcome=TurnOutcome(
@@ -916,6 +942,27 @@ class Engine:
             state=state,
             phases=tuple(phases),
         )
+
+    def _with_script_rejection(
+        self, state: WorkflowState, rejection: ScriptRejection | None
+    ) -> WorkflowState:
+        """Keep the latest script refusal in ``current_context``; a pass clears it (#1559)."""
+        context = dict(state.current_context)
+        if rejection is None:
+            context.pop(CONTEXT_KEY, None)
+        else:
+            context[CONTEXT_KEY] = rejection.to_context()
+        return state.model_copy(update={"current_context": context})
+
+    def _render_script_rejection(self) -> str:
+        """The refusal of the script step that routed here, quoted for the re-plan (#1559)."""
+        previous = self._previous_state()
+        if previous is None:
+            return ""
+        rejection = ScriptRejection.from_context(previous.current_context)
+        if rejection is None or rejection.step != previous.step:
+            return ""
+        return rejection.render()
 
     def _advance_script_state(
         self, step: DeterministicStep, resolved: Any, result: StepResult
@@ -2783,7 +2830,8 @@ class Engine:
         ``step_scope`` in a single pass before assembly (issue #756): the value
         is the referenced step's state-stripped comment.
         """
-        step_prompt = self._render_step_prompt(self._step_prompt(resolved), step_scope)
+        step_prompt = self._render_target_facts(self._step_prompt(resolved))
+        step_prompt = self._render_step_prompt(step_prompt, step_scope)
         replacing = bool(step_prompt) and self._step_prompt_replaces(resolved)
         sections = [] if replacing else [self._base_prompt(resolved)]
         if step_prompt:
@@ -2791,6 +2839,9 @@ class Engine:
         output_block = self._render_step_output(resolved)
         if output_block:
             sections.append(output_block)
+        rejection_block = self._render_script_rejection()
+        if rejection_block:
+            sections.append(rejection_block)
         injected_skills = self._render_injected_skills(resolved)
         if injected_skills:
             sections.append(injected_skills)
@@ -2803,6 +2854,18 @@ class Engine:
         sections.append(_USER_REQUEST_HEADER)
         sections.append(self._render_context(resolved, history))
         return "\n\n".join(section for section in sections if section)
+
+    def _render_target_facts(self, step_prompt: str) -> str:
+        """Fill the ``{{ target_facts }}`` token with the run's target (#1559).
+
+        The target is known only at run time (``REPO_NAME``, ``TARGET_NUMBER``),
+        so a prompt that needs it names the token instead of hard-coding a repo.
+        """
+        if TARGET_FACTS_TOKEN not in step_prompt:
+            return step_prompt
+        return step_prompt.replace(
+            TARGET_FACTS_TOKEN, RunContext.from_env(self.env).facts_block()
+        )
 
     def _render_step_output(self, resolved: Any) -> str:
         """The declared step-output section prompt block (issue #973).

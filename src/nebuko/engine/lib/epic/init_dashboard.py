@@ -20,7 +20,7 @@ from nebuko.engine.lib.epic.apply import EpicWriteError, apply_to_epic
 from nebuko.engine.lib.epic.create_issues import read_plan
 from nebuko.engine.lib.epic.issues import ScanError, find_existing, neutralise
 from nebuko.engine.lib.epic.ops import AddOp, OpRejected
-from nebuko.engine.lib.epic.plan import PlanInvalid, parse_plan, topo_order
+from nebuko.engine.lib.epic.plan import PlanInvalid, parse_plan, plan_digest, topo_order
 from nebuko.engine.lib.epic.state import EpicState
 from nebuko.engine.lib.epic.target import add_target_args, resolve_target
 from nebuko.engine.lib.github_client import get_issue
@@ -32,7 +32,11 @@ def run(repo: str, number: int, *, transport: Any = None) -> list[AddOp]:
     Raises :class:`PlanInvalid` or :class:`LookupError` before any write.
     """
     recorded = read_plan(repo, number, transport=transport)
-    plan = parse_plan(recorded.text, epic=number)
+    # Printed before parsing so a refused plan still carries its digest (#1559).
+    digest = plan_digest(recorded.text)
+    if digest is not None:
+        print(f"plan digest: {digest}", file=sys.stderr)
+    plan = parse_plan(recorded.text, epic=number, default_repo=repo)
     created = find_existing(repo, number, author=recorded.author, transport=transport)
     epic = get_issue(repo, number, transport=transport)
     if epic is None:

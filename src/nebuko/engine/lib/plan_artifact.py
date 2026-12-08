@@ -15,6 +15,7 @@ from typing import Any, Callable, Literal, Optional
 from pydantic import BaseModel, Field, ValidationError
 
 from nebuko.engine.lib.epic.plan import PlanInvalid, parse_plan
+from nebuko.engine.lib.run_context import RunContext
 
 BLOCK_PATTERN = re.compile(r"<planWorkflow>\s*(.*?)\s*</planWorkflow>", re.S)
 
@@ -54,21 +55,45 @@ def extract_plan_workflow(text: str) -> PlanWorkflow:
         raise ValueError("the <planWorkflow> block is invalid: " + "; ".join(problems)) from exc
 
 
-def validate_plan_workflow(body: str) -> None:
-    """Field validator: raise ``ValueError`` unless ``body`` holds a valid block."""
-    extract_plan_workflow(body)
+def validate_plan_workflow(body: str, ctx: RunContext | None = None) -> None:
+    """Field validator: raise ``ValueError`` unless ``body`` holds a valid block.
+
+    With a run context, the block's ``issue`` must be the target issue.
+    """
+    plan = extract_plan_workflow(body)
+    if ctx is not None and ctx.target_number is not None and plan.issue != ctx.target_number:
+        raise ValueError(
+            f"the <planWorkflow> issue {plan.issue} does not match issue #{ctx.target_number}"
+        )
 
 
-def validate_epic_plan(body: str) -> None:
-    """Field validator: refuse a plan with an invalid ``<epicPlan>`` block at finalize."""
+def validate_epic_plan(body: str, ctx: RunContext | None = None) -> None:
+    """Field validator: refuse an invalid ``<epicPlan>`` block at finalize, before the gate.
+
+    With a run context the plan's ``epic`` must be the target epic, a task's
+    omitted ``repo`` defaults to the project repo, and no task may name the
+    personal lane's runner repo.
+    """
+    target_repo = ctx.target_repo if ctx is not None else ""
+    target_number = ctx.target_number if ctx is not None else None
     try:
-        parse_plan(body)
+        plan = parse_plan(body, epic=target_number, default_repo=target_repo or None)
     except PlanInvalid as exc:
         raise ValueError("; ".join(exc.errors)) from exc
+    if ctx is not None and ctx.runner_repo:
+        runner = ctx.runner_repo.lower()
+        errors = [
+            f"task {task.id}: repo {task.repo} is the personal runner repo, never a task repo; "
+            f"use the project repo {ctx.target_repo}"
+            for task in plan.tasks
+            if task.repo and task.repo.lower() == runner
+        ]
+        if errors:
+            raise ValueError("; ".join(errors))
 
 
 #: Validators an ``OutputField`` may name (``validator: <key>``).
-FIELD_VALIDATORS: dict[str, Callable[[str], None]] = {
+FIELD_VALIDATORS: dict[str, Callable[[str, RunContext | None], None]] = {
     "plan_workflow": validate_plan_workflow,
     "epic_plan": validate_epic_plan,
 }

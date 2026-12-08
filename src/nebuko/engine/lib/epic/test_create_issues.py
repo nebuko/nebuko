@@ -267,3 +267,31 @@ class TestRun:
         assert out_lines[0].startswith("Proposal, not created")
         assert "@@" not in out_lines[0] and "/nebuko" not in out_lines[0]
         assert json.loads(out_lines[-1]) == {"T1": f"{REPO}#101", "T2": None}
+
+
+class TestEngineOwnedFacts:
+    def test_task_without_repo_and_plan_without_epic_create_in_the_project_repo(self, monkeypatch):
+        transport = FakeTransport()
+        task = {"id": "T1", "title": "Title T1", "body": "Body", "depends_on": []}
+        plan_text = "Prose.\n<epicPlan>\n" + json.dumps({"tasks": [task]}) + "\n</epicPlan>"
+
+        refs, proposals = _run_with(monkeypatch, transport, plan_text)
+
+        assert refs == {"T1": f"{REPO}#101"}
+        assert proposals == []
+        assert f"Part of {REPO}#{EPIC}" in transport.writes[0]["body"]
+
+    def test_plan_digest_is_printed_to_stderr(self, monkeypatch, capsys):
+        transport = FakeTransport()
+        _run_with(monkeypatch, transport, _plan_text([_task("T1")]))
+
+        err = capsys.readouterr().err
+        assert re.search(r"^plan digest: [0-9a-f]{64}$", err, re.M)
+
+    def test_refused_plan_still_prints_its_digest(self, monkeypatch, capsys):
+        transport = FakeTransport()
+        with pytest.raises(ci.PlanInvalid):
+            _run_with(monkeypatch, transport, _plan_text([_task("T1")], epic=EPIC + 1))
+
+        err = capsys.readouterr().err
+        assert re.search(r"^plan digest: [0-9a-f]{64}$", err, re.M)
