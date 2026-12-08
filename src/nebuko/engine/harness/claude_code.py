@@ -271,6 +271,7 @@ def _events_of(message: Any) -> list[HarnessEvent]:
                     "usage": message.usage or {},
                     "total_cost_usd": message.total_cost_usd or 0.0,
                     "model_usage": message.model_usage or {},
+                    "duration_api_ms": message.duration_api_ms or 0,
                 },
             )
         )
@@ -377,6 +378,12 @@ class ClaudeCodeStats:
         model_usage = data.get("model_usage") or {}
         if model_usage:
             self.model_name = next(iter(model_usage))
+        # API time is the LLM time; wall-clock duration_ms includes tool execution.
+        # duration_api_ms is session-cumulative like total_cost_usd (the CLI writes
+        # the same session total into both), so the latest result replaces it.
+        api_ms = float(data.get("duration_api_ms") or 0)
+        if api_ms > 0:
+            self.response_latencies = [SimpleNamespace(latency=api_ms / 1000)]
 
 
 class ClaudeCodeConversation:
