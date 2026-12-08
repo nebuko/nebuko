@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import gzip
 import base64
+import gzip
 
 import pytest
 
@@ -48,14 +48,22 @@ def test_decode_plain_text_is_unchanged():
     assert decode_blob("just plain text") == "just plain text"
 
 
+def _invalid_deflate_block() -> bytes:
+    # Byte 10 is the first deflate header byte; 0x07 sets the reserved block type 3.
+    raw = bytearray(gzip.compress(b"x" * 200, mtime=0))
+    raw[10] = 0x07
+    return bytes(raw)
+
+
 @pytest.mark.parametrize(
     "blob",
     [
         PREFIX + "!!!not base64!!!",
         PREFIX + base64.b64encode(b"not gzip at all").decode("ascii"),
         PREFIX + base64.b64encode(gzip.compress(TEXT.encode())[:-8]).decode("ascii"),
+        PREFIX + base64.b64encode(_invalid_deflate_block()).decode("ascii"),
     ],
-    ids=["bad-base64", "valid-base64-not-gzip", "truncated-gzip"],
+    ids=["bad-base64", "valid-base64-not-gzip", "truncated-gzip", "invalid-deflate-block"],
 )
 def test_corrupt_input_raises_blob_decode_error(blob):
     with pytest.raises(BlobDecodeError, match="corrupt"):

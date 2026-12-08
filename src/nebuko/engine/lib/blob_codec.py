@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import binascii
 import gzip
+import zlib
 
 PREFIX = "nbk-gz1:"
 
@@ -34,5 +35,5 @@ def decode_blob(blob: str) -> str:
     try:
         compressed = base64.b64decode(payload, validate=True)
         return gzip.decompress(compressed).decode("utf-8")
-    except (binascii.Error, OSError, EOFError, UnicodeDecodeError) as exc:
+    except (binascii.Error, OSError, EOFError, zlib.error, UnicodeDecodeError) as exc:
         raise BlobDecodeError(f"blob payload after {PREFIX!r} is corrupt: {exc}") from exc
