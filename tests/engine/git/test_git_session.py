@@ -336,7 +336,7 @@ def test_finalize_fails_safe_when_the_ancestry_check_errors(checkout, monkeypatc
     (checkout / "fix.txt").write_text("f\n", encoding="utf-8")
     _git(checkout, "add", "fix.txt")
     _git(checkout, "commit", "-m", "fix")
-    _git(checkout, "checkout", "--detach", "origin/feature/x")
+    _git(checkout, "checkout", "--detach", "feature/x")
     (checkout / "lost.txt").write_text("l\n", encoding="utf-8")
     _git(checkout, "add", "lost.txt")
     _git(checkout, "commit", "-m", "detached work")
