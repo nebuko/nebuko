@@ -320,6 +320,7 @@ def test_collect_llm_metrics_reports_claude_code_run(monkeypatch) -> None:
                     "usage": {"input_tokens": 150000, "output_tokens": 10},
                     "total_cost_usd": 1.25,
                     "model_usage": {},
+                    "duration_api_ms": 900,
                 },
             )
         )
@@ -334,6 +335,7 @@ def test_collect_llm_metrics_reports_claude_code_run(monkeypatch) -> None:
     assert metrics.input_tokens == 150000
     assert metrics.output_tokens == 10
     assert metrics.cost == 1.25
+    assert metrics.agent_runtime_ms == 900.0
     assert metrics.start_time and metrics.end_time
     assert metrics.start_time != metrics.end_time
     assert metrics.wall_clock_ms >= 0
@@ -483,7 +485,62 @@ def test_collect_llm_metrics_counts_cache_in_input_tokens() -> None:
     assert metrics.cache_hit_tokens == 300
 
 
-_TOKEN = "sk-ant-oat01-SECRET-VALUE"
+def _result_message(duration_api_ms: int | None):
+    from claude_agent_sdk import ResultMessage
+
+    return ResultMessage(
+        subtype="success",
+        duration_ms=1000,
+        duration_api_ms=duration_api_ms,
+        is_error=False,
+        num_turns=1,
+        session_id="s1",
+        total_cost_usd=0.1,
+        usage={"input_tokens": 10, "output_tokens": 5},
+        result="done",
+    )
+
+
+def test_result_api_duration_sums_into_agent_runtime() -> None:
+    from nebuko.engine.harness.claude_code import ClaudeCodeConversation, _events_of
+    from nebuko.engine.lib.agent_script.sub_domains.metrics.metrics_collector import (
+        collect_llm_metrics,
+    )
+
+    session, _, _ = _session()
+    conversation = ClaudeCodeConversation(
+        session=session,
+        closing_channel=ClaudeCodeClosingChannel(),
+        workspace="/tmp/repo",
+    )
+    for duration in (900, 400):
+        for event in _events_of(_result_message(duration)):
+            session._emit(event)
+
+    metrics = collect_llm_metrics(conversation)
+    assert metrics.agent_runtime_ms == 1300.0
+
+
+def test_result_without_api_duration_adds_no_runtime() -> None:
+    from nebuko.engine.harness.claude_code import ClaudeCodeConversation, _events_of
+    from nebuko.engine.lib.agent_script.sub_domains.metrics.metrics_collector import (
+        collect_llm_metrics,
+    )
+
+    session, _, _ = _session()
+    conversation = ClaudeCodeConversation(
+        session=session,
+        closing_channel=ClaudeCodeClosingChannel(),
+        workspace="/tmp/repo",
+    )
+    for event in _events_of(_result_message(None)):
+        session._emit(event)
+
+    metrics = collect_llm_metrics(conversation)
+    assert metrics.agent_runtime_ms == 0
+
+
+_TOKEN ="sk-ant-oat01-SECRET-VALUE"
 
 
 class _ErrorResultClient(_FakeClient):
