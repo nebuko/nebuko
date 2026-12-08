@@ -1,6 +1,6 @@
 # ADR-0018: Compiled, Versioned Workflows and the Nebuko Store
 
-**Status:** Proposed — 2026-12-04 (design for #1547; awaiting human approval at the gate.)
+**Status:** Proposed — 2026-12-04; revised 2026-12-08 (design for #1547; awaiting human approval at the gate.)
 **Decider:** Olivier Norture
 **Related:** #1547 (this design), #1543 (epic; its phase 2 `spawn` builds on this), #820, #862, #869, #1389 (pins this unifies), #116 (layered config), #1482 (owner-verified actor), #1522 and #1528 (state comment size), #1407 and #1506 (review loops), ADR-0005 (per-step complexity), ADR-0008 (secret-slot invariant), ADR-0017 (lane), `defaults/workflows/plan-orchestration.yaml`
 
@@ -13,7 +13,7 @@ Four problems, from #1547:
 - **Agents cannot adapt a wrong plan.** A step that finds the plan wrong can only fail or loop. #1407 and #1506 needed a human to break the loop.
 - **State lives in hidden JSON in comments.** It is size-capped (#1522, #1528), noisy in the thread, and editable by anyone with write access to the issue.
 
-### Current code (verified 2026-12-04)
+### Current code (verified 2026-12-08)
 
 - Pin carry-forward: `src/nebuko/engine/lib/workflow_state/features/build_state/build_state.py:98-106` (parameters for `workflow_ref`, `agent_config`, `lane`, `credential_owner`, `complexity_policy`); carry-forward at `:322-367`. The complexity policy is pinned at run start and carried forward (`:360-367`, #869).
 - State model: `src/nebuko/engine/lib/workflow_state/workflow_state.py:145` (`class WorkflowState`); comment markers at `:25-26`.
@@ -32,8 +32,8 @@ The design has five parts. Rulings 1–5 below tighten or correct the issue; the
 
 1. **Done rule is transitive.** A step is reused only if its ID and compiled-step hash match a completed step, it has an approved history entry, and every step it binds inputs from is also reused.
 2. **Hash scope.** The plan hash covers resolved content only. The engine version is recorded in `compiled.sources`, outside the hashed body.
-3. **Gate approvals are verified against GitHub.** `nebuko store verify` re-checks each approval; gate decisions are the anchor of authenticity (§5).
-4. **Purge is crypto-shredding.** Records are envelope-encrypted under a per-issue key; destroying that key is the purge, and a tombstone record states it.
+3. **Gate approvals are verified against GitHub at mount.** The engine re-checks the approving comment before mounting a version (§3, §5). `nebuko store verify` repeats the check as an audit.
+4. **Purge is crypto-shredding, scoped per run.** Run records are envelope-encrypted under a per-run key and issue-level records under a per-issue key. Destroying a key is the purge, and a tombstone record states it. Purging a run never touches another run's records; purging an issue-level key is an admin-only escalation (§5).
 5. **Retention is per kind, with concrete periods** (§5).
 
 > **Change from issue (design amendment):** Rulings 3–5 are amended in §5. The broker is no longer in the trust model, purge is crypto-shredding, and retention has concrete periods.
@@ -85,7 +85,7 @@ Every invocation first resolves everything it will use into one compiled plan, t
 2. **Build or select.** The orchestrator posts `v(n+1)`, or selects an existing version (a rollback), and gives the resume point: "run vK from step X".
 3. **Compile** the selected version (§1).
 4. **Gate** (§4).
-5. **Mount** at the resume point on approval.
+5. **Mount** at the resume point, only after the engine re-checks the gate approval against GitHub. The approving comment must exist, its author must be an owner-verified actor (#1482), and the sha256 recorded in `gate.json` must equal the compiled sha256 about to mount. If any check fails, or GitHub cannot be reached, nothing mounts: the run ends held (`awaiting_input`) with a notice naming the failed check. This check is enforced by the engine, not by a later manual `store verify`.
 
 The orchestrator's turn is triggered only by: a step rejected twice, an agent reporting a plan mismatch, or the end of the plan. Otherwise the engine continues without an orchestrator turn.
 
@@ -138,11 +138,11 @@ The orchestrator's turn is triggered only by: a step rejected twice, an agent re
 3. The run ends with the gate held.
 4. The human approves, which starts a new run.
 5. That run's writer job writes the gate record before any agent job starts.
-6. The agent job mounts the version.
+6. The agent job runs the mount check in §3 step 5, and mounts the version only if it passes.
 
 **Trust model (Ruling 3, amended).**
 - **History is immutable** because of the bucket, not because of who writes it.
-- **Gate decisions are verified on read.** Gate records store the approving comment ID. `nebuko store verify` re-checks the approval and the owner-verified actor (#1482) against GitHub. GitHub stays the source of truth for approvals.
+- **Gate decisions are verified before mount.** Gate records store the approving comment ID and the sha256 it binds to. The engine re-checks the approval and the owner-verified actor (#1482) against GitHub before mounting (§3 step 5). `nebuko store verify` repeats that check as an audit. GitHub stays the source of truth for approvals.
 - **Runner-written records can be forged but never altered.** The writer job raises the bar. Keep migration prerequisite **P** (strip the OIDC request variables from the agent's environment). Open item (b) (run the agent as a different OS user, in a sandbox) stays open.
 - **Broker add-on, not part of the trust model.** It could offer scoped short-lived credentials, a signature on write as a neutral witness, and continuous verification.
 
@@ -151,7 +151,8 @@ The orchestrator's turn is triggered only by: a step rejected twice, an agent re
 **Immutable and tamper-evident.**
 - Object Lock in compliance mode stops any change or deletion until retention ends, for everyone, including the credential holders.
 - Every record carries the hash of the previous record for the same ID: a hash chain. WORM stops modification but not omission; the chain detects gaps.
-- **Concurrency.** Chain entries are one object per sequence number, `chain/<seq>.json` (path, sha256, previous hash). The writer lists the issue prefix (`ListBucket`) to find the highest `seq`, reads that entry, computes the next one, and creates it with a conditional create (`If-None-Match: *` on S3; the equivalent precondition on other backends). A precondition failure means another writer won the slot: the writer re-reads the head and retries, with a bounded retry count. A GitHub `concurrency:` group per issue serialises writer jobs as a second guard. No object is ever overwritten, so Object Lock is not needed to prevent forks; it prevents rewrites.
+- **The chained hash covers the stored bytes** (ciphertext, wrapped data key and nonce), not the plaintext. A shredded record therefore keeps the chain verifiable without its key, and the plaintext hash is not stored, so it cannot be used to confirm a guessed secret.
+- **Concurrency.** Chain entries are one object per sequence number, `chain/<seq>.json`, where `<seq>` is a 12-digit zero-padded integer (`chain/000000000001.json`). Lexicographic order then equals numeric order. Each entry holds the path, the sha256 of the stored bytes and the previous entry's hash. To find the head, the writer lists `chain/` with `ListObjectsV2` (`ListBucket`, restricted by `s3:prefix`), following continuation tokens through every page (1000 keys per page), and takes the last key. It reads that entry, computes the next one and creates it with a conditional create (`If-None-Match: *` on S3; the equivalent precondition on other backends). A precondition failure means another writer won the slot: the writer re-lists the head and retries, with a bounded retry count. The listing cost grows with chain length, which is acceptable for per-issue chains. A mutable head pointer is not used, because it would be an object that can be rewritten. A GitHub `concurrency:` group per issue serialises writer jobs as a second guard. No object is ever overwritten, so Object Lock is not needed to prevent forks; it prevents rewrites.
 
 **Layout, one prefix per issue (object keys):**
 
@@ -176,11 +177,13 @@ Comments remain the trigger channel and what humans read. From step 7 they carry
 A record that fails either layer is refused. For fail-closed kinds a refusal stops the run. For best-effort kinds the refusal is logged and a gap marker is written.
 
 **Purge: crypto-shredding (Ruling 4, delete side, amended).**
-- - **Default: a per-issue key with envelope encryption,** not a KMS key per record (cost and key-count limits). Each record is encrypted with a fresh data key, and that data key is wrapped by the issue key. The wrapped data key is stored with the record.
-- **Permissions.** Writers need only encrypt and data-key generation under the issue key. Readers need decrypt. Neither needs key deletion.
+- **Key scope: one key per run for run records, one per issue for issue-level records.** Run records (gate decisions, security reviews, comment mirror, logs, state snapshots) are encrypted with a fresh data key, wrapped by that run's key. Issue-level records (definitions and compiled plans) are wrapped by the issue key. Keys are per scope, not per record, to bound the key count; the implementation issue must measure the count against the provider's limits.
+- **Why per run.** A leaked secret usually sits in one run's records. Destroying that run's key erases the leak and leaves the issue's definitions, gate decisions and reviews for other runs readable.
+- **Limit, stated plainly.** A secret that reaches an issue-level record (a definition or compiled plan) can only be erased by destroying the issue key. That destroys every issue-level record of the issue, which is the version audit trail. It is an admin-only escalation, requires an incident link in the tombstone, and needs a human decision. Run records of the issue stay under their own keys.
+- **Permissions.** Writers need only encrypt and data-key generation under the relevant key. Readers need decrypt. Neither needs key deletion.
 - **Purge is admin-only and schedules the key for deletion.** The locked ciphertext stays, but it cannot be read once the key is gone. KMS key deletion has a waiting period (7–30 days on AWS), so a purge is **not instant**: the tombstone records the schedule, and reads stay possible until the key is actually deleted.
 - **Non-AWS backends** use the equivalent key service (for example KES for MinIO).
-- The chain gets a tombstone record stating the key ID, the key-deletion schedule, the reason, the actor and a link to the incident. Chain verification treats tombstones as valid.
+- The chain gets a tombstone record stating the key scope (run or issue) and key ID, the key-deletion schedule, the reason, the actor and a link to the incident. Chain verification treats tombstones as valid.
 - The secret is rotated before the purge. Redaction before writing (both layers) still applies; crypto-shredding does not replace it.
 - The same mechanism covers erasure requests.
 
@@ -280,7 +283,7 @@ Each step ships on its own.
 - Step 2: run from compiled plan; fold #862, #1389, #869 and the lane. Acceptance: `resolve_config`, `run_loop` and `step_driver` read settings only from the compiled plan; the separate pins (#862, #1389, #869, the lane) are fields of it.
 - Step 3: store interface with the `s3-objectlock` backend, writer job (reusable-workflow change, human-applied patch), personal-lane job split, `nebuko store verify`, crypto-shredding and hash chain. Prerequisite: strip the OIDC request variables (`ACTIONS_ID_TOKEN_REQUEST_TOKEN`, `ACTIONS_ID_TOKEN_REQUEST_URL`) from the agent's environment, which can ship on its own before this step. Acceptance: `nebuko store verify` re-checks gate approvals against GitHub.
 - Step 4: versioned definitions and script compiler. Acceptance: `scaffold` removed from `plan-orchestration.yaml`.
-- Step 5: orchestrator selection and version gate. Acceptance: approval bound to compiled sha256.
+- Step 5: orchestrator selection and version gate. Acceptance: approval bound to compiled sha256; the mount check (§3 step 5) refuses to mount on a failed or unreachable GitHub check.
 - Step 6: shell steps in generated versions. Acceptance: deterministic rules and fail-closed review live.
 - Broker add-on issue (optional, not required before acceptance): scoped short-lived credentials, a signature on write as a neutral witness, and continuous verification.
 - Open item (b) issue: the agent runs as a separate OS user in a sandbox.
