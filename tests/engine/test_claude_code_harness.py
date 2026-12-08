@@ -501,7 +501,7 @@ def _result_message(duration_api_ms: int | None):
     )
 
 
-def test_result_api_duration_sums_into_agent_runtime() -> None:
+def test_latest_result_api_duration_is_session_total() -> None:
     from nebuko.engine.harness.claude_code import ClaudeCodeConversation, _events_of
     from nebuko.engine.lib.agent_script.sub_domains.metrics.metrics_collector import (
         collect_llm_metrics,
@@ -513,7 +513,8 @@ def test_result_api_duration_sums_into_agent_runtime() -> None:
         closing_channel=ClaudeCodeClosingChannel(),
         workspace="/tmp/repo",
     )
-    for duration in (900, 400):
+    # The CLI reports running totals: the second result's 1300 includes the first 900.
+    for duration in (900, 1300):
         for event in _events_of(_result_message(duration)):
             session._emit(event)
 
@@ -540,7 +541,7 @@ def test_result_without_api_duration_adds_no_runtime() -> None:
     assert metrics.agent_runtime_ms == 0
 
 
-_TOKEN ="sk-ant-oat01-SECRET-VALUE"
+_TOKEN = "sk-ant-oat01-SECRET-VALUE"
 
 
 class _ErrorResultClient(_FakeClient):
