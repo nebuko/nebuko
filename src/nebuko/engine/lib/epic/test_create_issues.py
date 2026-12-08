@@ -287,3 +287,11 @@ class TestEngineOwnedFacts:
 
         err = capsys.readouterr().err
         assert re.search(r"^plan digest: [0-9a-f]{64}$", err, re.M)
+
+    def test_refused_plan_still_prints_its_digest(self, monkeypatch, capsys):
+        transport = FakeTransport()
+        with pytest.raises(ci.PlanInvalid):
+            _run_with(monkeypatch, transport, _plan_text([_task("T1")], epic=EPIC + 1))
+
+        err = capsys.readouterr().err
+        assert re.search(r"^plan digest: [0-9a-f]{64}$", err, re.M)

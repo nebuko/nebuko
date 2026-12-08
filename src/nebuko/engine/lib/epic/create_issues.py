@@ -114,9 +114,11 @@ def run(
     written.
     """
     recorded = read_plan(repo, number, transport=transport)
+    # Printed before parsing so a refused plan still carries its digest (#1560).
+    digest = plan_digest(recorded.text)
+    if digest is not None:
+        print(f"plan digest: {digest}", file=sys.stderr)
     plan = parse_plan(recorded.text, epic=number, default_repo=repo)
-    # The engine reads this line to tell a repeated rejection of the same plan (#1560).
-    print(f"plan digest: {plan_digest(recorded.text)}", file=sys.stderr)
     existing = find_existing(repo, number, author=recorded.author, transport=transport)
 
     by_id = {task.id: task for task in plan.tasks}

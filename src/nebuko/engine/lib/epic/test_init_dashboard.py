@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -119,6 +120,14 @@ class TestInitDashboard:
             init_dashboard.run(REPO, EPIC)
         assert store["body"] == before
         assert store["writes"] == 0
+
+    def test_refused_plan_prints_its_digest(self, store, capsys):
+        store["plan"] = "<epicPlan>\n" + json.dumps({"epic": EPIC + 1, "tasks": [_task("T1")]}) + "\n</epicPlan>"
+
+        with pytest.raises(PlanInvalid):
+            init_dashboard.run(REPO, EPIC)
+        err = capsys.readouterr().err
+        assert re.search(r"^plan digest: [0-9a-f]{64}$", err, re.M)
 
     def test_collect_reads_every_created_row_and_flags_the_proposal(self, store):
         init_dashboard.run(REPO, EPIC)
