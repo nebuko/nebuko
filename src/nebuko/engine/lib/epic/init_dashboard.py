@@ -18,7 +18,7 @@ from typing import Any, Optional
 from nebuko.engine.lib.epic import region
 from nebuko.engine.lib.epic.apply import EpicWriteError, apply_to_epic
 from nebuko.engine.lib.epic.create_issues import read_plan
-from nebuko.engine.lib.epic.issues import ScanError, find_existing
+from nebuko.engine.lib.epic.issues import ScanError, find_existing, neutralise
 from nebuko.engine.lib.epic.ops import AddOp, OpRejected
 from nebuko.engine.lib.epic.plan import PlanInvalid, parse_plan, topo_order
 from nebuko.engine.lib.epic.state import EpicState
@@ -64,7 +64,7 @@ def run(repo: str, number: int, *, transport: Any = None) -> list[AddOp]:
                 op="add",
                 id=task.id,
                 ref=ref,
-                title=task.title,
+                title=neutralise(task.title),
                 depends_on=list(task.depends_on),
                 next=next_step,
             )

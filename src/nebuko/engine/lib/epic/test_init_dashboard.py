@@ -76,6 +76,16 @@ class TestInitDashboard:
         assert "Text proposal, not created" in rows["T3"].next
         assert store["writes"] == 1
 
+    def test_title_is_neutralised_in_the_epic_body(self, store):
+        store["plan"] = _plan_text([{**_task("T1"), "title": "Ping @user via /nebuko run"}])
+        store["created"] = {"T1": f"{REPO}#101"}
+
+        init_dashboard.run(REPO, EPIC)
+
+        assert "@user" not in store["body"]
+        assert "/nebuko run" not in store["body"]
+        assert "Ping" in store["body"]
+
     def test_rerun_adds_nothing_and_leaves_the_body_unchanged(self, store):
         init_dashboard.run(REPO, EPIC)
         body = store["body"]
