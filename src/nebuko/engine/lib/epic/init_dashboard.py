@@ -31,8 +31,9 @@ def run(repo: str, number: int, *, transport: Any = None) -> list[AddOp]:
 
     Raises :class:`PlanInvalid` or :class:`LookupError` before any write.
     """
-    plan = parse_plan(read_plan(repo, number, transport=transport), epic=number)
-    created = find_existing(repo, number, transport=transport)
+    recorded = read_plan(repo, number, transport=transport)
+    plan = parse_plan(recorded.text, epic=number)
+    created = find_existing(repo, number, author=recorded.author, transport=transport)
     epic = get_issue(repo, number, transport=transport)
     if epic is None:
         raise ScanError(f"could not read epic {repo}#{number}")

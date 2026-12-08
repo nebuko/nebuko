@@ -3,6 +3,7 @@ import json
 import pytest
 
 from nebuko.engine.lib.epic import apply, collect, init_dashboard
+from nebuko.engine.lib.epic.create_issues import RecordedPlan
 from nebuko.engine.lib.epic import region
 from nebuko.engine.lib.epic.plan import PlanInvalid
 
@@ -50,7 +51,9 @@ def store(monkeypatch):
     monkeypatch.setattr(apply, "get_issue", fake_get_issue)
     monkeypatch.setattr(apply, "update_issue_body", fake_update)
     monkeypatch.setattr(collect, "get_issue", fake_get_issue)
-    monkeypatch.setattr(init_dashboard, "read_plan", lambda *a, **k: st["plan"])
+    monkeypatch.setattr(
+        init_dashboard, "read_plan", lambda *a, **k: RecordedPlan(st["plan"], "nebuko-bot")
+    )
     monkeypatch.setattr(init_dashboard, "find_existing", lambda *a, **k: dict(st["created"]))
     return st
 

@@ -14,7 +14,7 @@ import argparse
 import json
 import re
 import sys
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from nebuko.engine.lib.epic.issues import ScanError, build_body, find_existing
 from nebuko.engine.lib.epic.plan import PlanInvalid, PlanTask, parse_plan, topo_order
@@ -33,6 +33,13 @@ class IssueWriteError(RuntimeError):
     """A child issue could not be created."""
 
 
+class RecordedPlan(NamedTuple):
+    """The plan text and the login of the account that posted the ``plan`` comment."""
+
+    text: str
+    author: str
+
+
 def _part(body: str) -> tuple[int, int, str]:
     """``(index, total, text)`` of one comment; a single-part comment is ``(1, 1, body)``."""
     match = PART_HEADER_PATTERN.search(body)
@@ -41,7 +48,7 @@ def _part(body: str) -> tuple[int, int, str]:
     return int(match.group(1)), int(match.group(2)), body[match.end():]
 
 
-def read_plan(repo: str, number: int, *, transport: Any = None) -> str:
+def read_plan(repo: str, number: int, *, transport: Any = None) -> RecordedPlan:
     """Return the plan text of the recorded ``plan`` output, joining its split parts.
 
     Only comments by the same author as the first part, carrying the continuation
@@ -68,7 +75,7 @@ def read_plan(repo: str, number: int, *, transport: Any = None) -> str:
     index, total, text = _part(first.get("body") or "")
     if index != 1:
         raise LookupError(f"the recorded {PLAN_STEP} comment is part {index}/{total}, not part 1")
-    author = (first.get("user") or {}).get("login")
+    author = str((first.get("user") or {}).get("login") or "")
     chunks = [text]
     position = start + 1
     for expected in range(2, total + 1):
@@ -86,7 +93,7 @@ def read_plan(repo: str, number: int, *, transport: Any = None) -> str:
             raise LookupError(f"the {PLAN_STEP} output is missing part {expected}/{total}")
         chunks.append(_part(comments[match_at].get("body") or "")[2])
         position = match_at + 1
-    return "".join(chunks)
+    return RecordedPlan("".join(chunks), author)
 
 
 def run(
@@ -98,8 +105,9 @@ def run(
     :class:`ScanError` or :class:`IssueWriteError` when GitHub cannot be read or
     written.
     """
-    plan = parse_plan(read_plan(repo, number, transport=transport), epic=number)
-    existing = find_existing(repo, number, transport=transport)
+    recorded = read_plan(repo, number, transport=transport)
+    plan = parse_plan(recorded.text, epic=number)
+    existing = find_existing(repo, number, author=recorded.author, transport=transport)
 
     refs: dict[str, Optional[str]] = {}
     proposals: list[PlanTask] = []

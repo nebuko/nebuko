@@ -11,7 +11,7 @@ import re
 from typing import Any
 
 from nebuko.engine.lib.epic.plan import PlanTask
-from nebuko.engine.lib.github_client import get_authenticated_user, get_issue, list_issues
+from nebuko.engine.lib.github_client import get_issue, list_issues
 
 PAGE_SIZE = 100
 MAX_PAGES = 20
@@ -39,28 +39,31 @@ def build_body(task: PlanTask, repo: str, epic: int, dep_refs: list[str]) -> str
     return "\n".join(lines)
 
 
-def _bot_login(transport: Any) -> str:
-    login = os.environ.get(BOT_LOGIN_ENV, "").strip()
-    if not login:
-        user = get_authenticated_user(transport=transport)
-        login = str((user or {}).get("login") or "")
+def _bot_login(author: str) -> str:
+    """The login the engine posts as: ``GH_BOT_LOGIN`` if set, else the recorded plan author.
+
+    The plan author comes from the trusted ``plan`` comment, read with the same token that
+    creates the issues. ``GET /user`` is not used: GitHub refuses it for installation tokens.
+    """
+    login = os.environ.get(BOT_LOGIN_ENV, "").strip() or author.strip()
     if not login:
         raise ScanError("could not resolve the bot login to scan for existing issues")
     return login
 
 
-def find_existing(repo: str, epic: int, *, transport: Any = None) -> dict[str, str]:
+def find_existing(repo: str, epic: int, *, author: str, transport: Any = None) -> dict[str, str]:
     """Map task id -> ``owner/repo#N`` for bot-authored child issues of ``epic``.
 
-    Pull requests and issues authored by anyone else are ignored. Raises
-    :class:`ScanError` when a page fails or the scan reaches ``MAX_PAGES``
-    (the listing may be truncated, so the caller must fail closed).
+    ``author`` is the login of the recorded plan comment. Pull requests and issues
+    authored by anyone else are ignored. Raises :class:`ScanError` when a page fails or
+    the scan reaches ``MAX_PAGES`` (the listing may be truncated, so the caller must fail
+    closed).
     """
     epic_issue = get_issue(repo, epic, transport=transport)
     if epic_issue is None:
         raise ScanError(f"could not read epic {repo}#{epic}")
     since = epic_issue.get("created_at")
-    bot = _bot_login(transport)
+    bot = _bot_login(author)
 
     found: dict[str, str] = {}
     for page in range(1, MAX_PAGES + 1):
@@ -71,7 +74,11 @@ def find_existing(repo: str, epic: int, *, transport: Any = None) -> dict[str, s
             if "pull_request" in issue or (issue.get("user") or {}).get("login") != bot:
                 continue
             match = MARKER_PATTERN.search(issue.get("body") or "")
-            if match is None or match.group("repo") != repo or int(match.group("epic")) != epic:
+            if (
+                match is None
+                or match.group("repo").lower() != repo.lower()
+                or int(match.group("epic")) != epic
+            ):
                 continue
             found.setdefault(match.group("task"), f"{repo}#{issue.get('number')}")
         if len(issues) < PAGE_SIZE:

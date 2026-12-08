@@ -46,6 +46,9 @@ class FakeTransport:
         self.list_calls = 0
 
     def call(self, args, *, mutative, env=None, input_data=None, cwd=None, timeout=None):
+        if "/user" in args:
+            # GitHub refuses GET /user for installation tokens.
+            return ApiCallResult(ok=False, status=403, payload="", error_kind="http", detail="")
         path = next(a for a in args if a.startswith("/repos/"))
         if mutative:
             body = json.loads(input_data)
@@ -73,12 +76,12 @@ def _bot_issue(number, task_id, *, epic=EPIC, author=BOT, pull=False):
 
 
 @pytest.fixture(autouse=True)
-def _bot_login(monkeypatch):
-    monkeypatch.setenv("GH_BOT_LOGIN", BOT)
+def _no_bot_login_override(monkeypatch):
+    monkeypatch.delenv("GH_BOT_LOGIN", raising=False)
 
 
 def _run_with(monkeypatch, transport, plan_text):
-    monkeypatch.setattr(ci, "read_plan", lambda *a, **k: plan_text)
+    monkeypatch.setattr(ci, "read_plan", lambda *a, **k: ci.RecordedPlan(plan_text, BOT))
     return ci.run(REPO, EPIC, transport=transport)
 
 
@@ -109,13 +112,18 @@ class TestReadPlan:
         ]
         _patch_thread(monkeypatch, comments)
 
-        assert ci.read_plan(REPO, EPIC) == plan
+        assert ci.read_plan(REPO, EPIC).text == plan
 
     def test_single_part_comment_is_read_whole(self, monkeypatch):
         plan = _plan_text([_task("T1")])
         _patch_thread(monkeypatch, [_thread_comment(10, f"{BOT_MARKER}\nstate\n{plan}")])
 
-        assert ci.read_plan(REPO, EPIC) == f"{BOT_MARKER}\nstate\n{plan}"
+        assert ci.read_plan(REPO, EPIC).text == f"{BOT_MARKER}\nstate\n{plan}"
+
+    def test_returns_the_recorded_plan_author(self, monkeypatch):
+        _patch_thread(monkeypatch, [_thread_comment(10, f"state\n{_plan_text([_task('T1')])}", login="app[bot]")])
+
+        assert ci.read_plan(REPO, EPIC).author == "app[bot]"
 
     def test_later_human_and_third_party_plans_are_ignored(self, monkeypatch):
         plan = _plan_text([_task("T1")])
@@ -128,7 +136,7 @@ class TestReadPlan:
         ]
         _patch_thread(monkeypatch, comments)
 
-        assert ci.read_plan(REPO, EPIC) == plan
+        assert ci.read_plan(REPO, EPIC).text == plan
 
     def test_missing_part_fails(self, monkeypatch):
         comments = [_thread_comment(10, f"state\n*(Part 1/2)*\n\n<epicPlan>")]
@@ -165,6 +173,18 @@ class TestRun:
         assert transport.writes == []
         assert refs == {"T1": f"{REPO}#101", "T2": f"{REPO}#102"}
 
+    def test_create_then_rerun_resolves_bot_login_from_plan_author(self, monkeypatch):
+        tasks = [_task("T1"), _task("T2", depends_on=["T1"])]
+        first = FakeTransport()
+        _run_with(monkeypatch, first, _plan_text(tasks))
+        assert len(first.writes) == 2
+
+        rerun = FakeTransport(pages=[[_bot_issue(101, "T1"), _bot_issue(102, "T2")]])
+        refs, _ = _run_with(monkeypatch, rerun, _plan_text(tasks))
+
+        assert rerun.writes == []
+        assert refs == {"T1": f"{REPO}#101", "T2": f"{REPO}#102"}
+
     def test_issues_by_other_authors_and_prs_do_not_count(self, monkeypatch):
         transport = FakeTransport(
             pages=[[_bot_issue(50, "T1", author="someone"), _bot_issue(51, "T1", pull=True)]]
@@ -185,7 +205,9 @@ class TestRun:
 
     def test_invalid_plan_creates_nothing(self, monkeypatch, capsys):
         transport = FakeTransport()
-        monkeypatch.setattr(ci, "read_plan", lambda *a, **k: _plan_text([_task("T1"), _task("T1")]))
+        monkeypatch.setattr(
+            ci, "read_plan", lambda *a, **k: ci.RecordedPlan(_plan_text([_task("T1"), _task("T1")]), BOT)
+        )
 
         code = ci.main(["--repo", REPO, "--epic", str(EPIC)])
 
@@ -198,16 +220,15 @@ class TestRun:
         transport = FakeTransport(pages=[full_page])
 
         with pytest.raises(ScanError, match="reached 20 pages"):
-            find_existing(REPO, EPIC, transport=transport)
+            find_existing(REPO, EPIC, author=BOT, transport=transport)
         with pytest.raises(ScanError):
             _run_with(monkeypatch, transport, _plan_text([_task("T1")]))
         assert transport.writes == []
 
     def test_main_prints_proposals_and_json_map(self, monkeypatch, capsys):
         created = []
-        monkeypatch.setattr(
-            ci, "read_plan", lambda *a, **k: _plan_text([_task("T1"), _task("T2", repo="other/repo", title="@@x /nebuko")])
-        )
+        plan = _plan_text([_task("T1"), _task("T2", repo="other/repo", title="@@x /nebuko")])
+        monkeypatch.setattr(ci, "read_plan", lambda *a, **k: ci.RecordedPlan(plan, BOT))
         monkeypatch.setattr(ci, "find_existing", lambda *a, **k: {})
 
         def fake_create(repo, title, body, **kwargs):
