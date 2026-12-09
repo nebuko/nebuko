@@ -1453,3 +1453,48 @@ class TestAgentConfigHelpers:
         available = _available_agent_configs(caller)
         assert "agent-config-local.yaml" in available
         assert available == sorted(set(available))
+
+
+class TestRunAgentRouting:
+    """``/nebuko run agent --name <agent>`` shares the @@<agent> resolver (issue #1573)."""
+
+    @staticmethod
+    def _agent_cmd(body):
+        from nebuko.engine.lib.resolve_config.sub_domains.workflow_command.workflow_command import (
+            parse_workflow_command,
+        )
+        return parse_workflow_command(body)
+
+    def test_run_agent_routes_to_standalone_agent(self, tmp_path):
+        from nebuko.engine.lib.resolve_config.features.resolve_route.resolve_route import _resolve_human_path
+
+        body = "/nebuko run agent --name dev --task fix it"
+        config = _resolve_human_path(
+            body, None, None, str(tmp_path), workflow_command=self._agent_cmd(body)
+        )
+        assert config.get("SKIP_AGENT") is None
+        assert config["task"] == "dev"
+        assert config["config_workflow"] == ""
+        assert config["config_step"] == ""
+
+    def test_run_agent_matches_mention_resolution(self, tmp_path):
+        from nebuko.engine.lib.resolve_config.features.resolve_route.resolve_route import _resolve_human_path
+
+        command_body = "/nebuko run agent --name dev"
+        by_command = _resolve_human_path(
+            command_body, None, None, str(tmp_path), workflow_command=self._agent_cmd(command_body)
+        )
+        by_mention = _resolve_human_path("@@dev fix it", None, None, str(tmp_path))
+        assert by_command["task"] == by_mention["task"] == "dev"
+        assert by_command["config_workflow"] == by_mention["config_workflow"] == ""
+
+    def test_unknown_agent_skips_with_roster(self, tmp_path):
+        from nebuko.engine.lib.resolve_config.features.resolve_route.resolve_route import _resolve_human_path
+
+        body = "/nebuko run agent --name nope"
+        config = _resolve_human_path(
+            body, None, None, str(tmp_path), workflow_command=self._agent_cmd(body)
+        )
+        assert config["SKIP_AGENT"] == "true"
+        assert config["REASON"].startswith("Unknown agent: nope; available: ")
+        assert "dev" in config["REASON"]

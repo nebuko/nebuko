@@ -20,6 +20,7 @@ from nebuko.engine.lib.config import (
     WorkflowPosition,
     StepPath,
     StepRef,
+    load_agent_names,
 )
 from nebuko.engine.lib.resolve_workflow import (
     resolve_next_from_workflow,
@@ -51,6 +52,7 @@ from nebuko.engine.lib.workflow_state import (
 
 from ..fetch_state.fetch_state import _fetch_workflow_state_from_history
 from ..parse_trigger.parse_trigger import (
+    canonical_agent_name,
     extract_mention_agent,
     extract_debug_flag,
     extract_machine_trigger,
@@ -2447,6 +2449,19 @@ def _mounted_run_miss_reason(
     )
 
 
+def _resolve_agent_run(agent_name: str) -> tuple[str, Optional[str]]:
+    """Canonical agent for a standalone agent run, or ``("", reason)``.
+
+    Shared by ``/nebuko run agent --name <agent>`` and the ``@@<agent>`` mention
+    fallback, so both name the same agent the same way (issue #1573).
+    """
+    canonical = canonical_agent_name(agent_name)
+    roster = load_agent_names()
+    if canonical in roster:
+        return canonical, None
+    return "", f"Unknown agent: {agent_name}; available: {', '.join(sorted(roster))}"
+
+
 def _resolve_human_path(
     trigger_body: str,
     repo: Optional[str],
@@ -2461,7 +2476,7 @@ def _resolve_human_path(
 ) -> dict:
     """Resolve config for a human-triggered comment.
 
-    Handles /nebuko force-step, /nebuko run, and @@mentions.
+    Handles /nebuko force-step, /nebuko run (workflow or agent), and @@mentions.
     Falls back to fetching workflow state from comment history when needed.
 
     Args:
@@ -2585,8 +2600,25 @@ def _resolve_human_path(
             config_workflow=config_workflow, fs_state=fs_state,
         )
 
+    # /nebuko run agent --name <agent> (human only, issue #1573): a standalone
+    # agent run, resolved exactly like the @@<agent> mention fallback below.
+    wf_agent = (
+        wf_cmd
+        if (wf_cmd is not None and wf_cmd.action == "run" and wf_cmd.resource == "agent")
+        else None
+    )
+    agent_run = ""
+    if wf_agent is not None:
+        agent_run, agent_reason = _resolve_agent_run(wf_agent.params["name"])
+        if agent_reason:
+            return {"SKIP_AGENT": "true", "REASON": agent_reason}
+
     # /nebuko run workflow [--name <name>] [--step <step>] (human only)
-    wf_run = wf_cmd if (wf_cmd is not None and wf_cmd.action == "run") else None
+    wf_run = (
+        wf_cmd
+        if (wf_cmd is not None and wf_cmd.action == "run" and wf_cmd.resource == "workflow")
+        else None
+    )
     wf_name = wf_run.params.get("name") if wf_run else None
     if wf_run and not wf_name:
         # Bare ``/nebuko run workflow`` (issue #1094): the repo's default
@@ -2685,7 +2717,8 @@ def _resolve_human_path(
         # Fall through to @@mention if /nebuko was invalid/unresolvable.
         # pinned_task covers CI plain-mention triggers whose bot marker would
         # otherwise make extract_mention_agent return None (issue #478).
-        task = pinned_task or extract_mention_agent(trigger_body) or ""
+        mention = agent_run or pinned_task or extract_mention_agent(trigger_body) or ""
+        task = _resolve_agent_run(mention)[0] if mention else ""
         wf_name = None
         entry_point = None
 
