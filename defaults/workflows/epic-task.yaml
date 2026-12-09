@@ -75,7 +75,7 @@ steps:
         ref: analyze.requirements
         required: false
     prompt: |
-      Planning turn: @@context has returned. Follow the Planning skill: emit the single planning artifact (or revise it if your context has a `## Human Gate Decision`), then end with `finalize(turn_outcome={appreciation:'approved', complexity:…})` on the same turn. Never `hold` on this gated step.
+      Planning turn: @@context has returned. Follow the Planning skill: emit the single planning artifact (or revise it if your context carries reviewer feedback), then end with `finalize(turn_outcome={appreciation:'approved', complexity:…})` on the same turn.
     next: implement
     conditions:
       - on_result: approved
@@ -94,7 +94,7 @@ steps:
           description: One row per ledger ID → the plan decision/step that covers it and the test or check that will verify it.
         - name: questions
           required: false
-          description: Open questions for the human gate.
+          description: Open questions for the reviewer.
 
   - name: implement
     agent: dev

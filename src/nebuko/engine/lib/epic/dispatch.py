@@ -182,6 +182,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         repo, number = resolve_target(args)
         epic = EpicRef(repo, number)
+        limits = _load_limits()
+        if not limits.autonomous:
+            print("epic dispatch: autonomous dispatch is off (set epic.autonomous: true to enable)")
+            return 0
         wake_id = args.wake_id or os.environ.get("GITHUB_RUN_ID") or uuid.uuid4().hex
         _, state = _read(epic)
         if wake_id in state.wakes:
@@ -189,7 +193,6 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         status = collect_status(repo, number)
         merged = {row["id"] for row in status["refs"] if row.get("status") == "merged"}
-        limits = _load_limits()
         plan = plan_dispatch(state, merged, limits, state.counters)
         started: list[str] = []
         if plan.start:

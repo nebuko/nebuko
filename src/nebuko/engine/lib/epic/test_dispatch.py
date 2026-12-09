@@ -122,7 +122,9 @@ def test_claim_and_send_starts_each_task_once_with_a_note(fake_epic):
     assert state.counters.child_runs == 1
 
 
-def test_concurrent_wake_does_not_start_a_claimed_task_twice(fake_epic):
+def test_second_claim_on_a_claimed_task_is_refused_when_sequential(fake_epic):
+    # Sequential only: the claim is a write plus read-back, not atomic. Concurrent wakes
+    # need a per-epic concurrency group (workflow patch) before autonomy is enabled.
     fake_epic(EpicState(tasks=[_task("a")]))
     first, second = FakeLane(), FakeLane()
     plan = DispatchPlan(start=["a"])
@@ -130,6 +132,15 @@ def test_concurrent_wake_does_not_start_a_claimed_task_twice(fake_epic):
     assert claim_and_send(EPIC, plan, second, "wake-2") == []
     assert len(first.sent) == 1
     assert second.sent == []
+
+
+def test_dispatch_main_is_a_no_op_unless_autonomous(monkeypatch):
+    def fail(*_args, **_kwargs):
+        raise AssertionError("dispatch must not read or write the epic while autonomy is off")
+
+    monkeypatch.setattr(dispatch_mod, "_load_limits", lambda *_a, **_k: EpicLimits())
+    monkeypatch.setattr(dispatch_mod, "_read", fail)
+    assert dispatch_mod.main(["--epic", "1", "--repo", "owner/repo"]) == 0
 
 
 def test_failed_send_releases_the_claim(fake_epic):

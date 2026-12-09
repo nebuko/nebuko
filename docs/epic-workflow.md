@@ -86,7 +86,8 @@ approves the plan and merges each child PR.
 
 - **`epic-task`** (`defaults/workflows/epic-task.yaml`) is the default chain
   without the plan gate. The plan is posted for the record.
-- **`dispatch`** (last step of `epic`) claims each task that is `todo`, has every
+- **`dispatch`** (last step of `epic`) does nothing unless `epic.autonomous: true`
+  is set in `.nebuko/nebuko.yaml`. When enabled, it claims each task that is `todo`, has every
   dependency's PR merged, and fits `max_concurrent`. It writes the task as
   `in_progress` with a claim, then dispatches the child through the lane. A
   failed send releases the claim.
@@ -113,9 +114,12 @@ a human must still start a child that stops or holds, and run `epic` again.
   repo is not created. It becomes a text proposal in the step output, and its
   dashboard row has ref `<repo> (proposal)`. `collect` does not read proposal
   rows.
-- **Partial autonomy.** `epic` ends with a `dispatch` step that starts the
-  `epic-task` child for each ready task. Wakes, continuation, the stop command
-  and the broker endpoint are not wired yet (see Autonomous mode).
+- **Autonomy is opt-in and incomplete.** `epic` ends with a `dispatch` step that
+  starts the `epic-task` child for each ready task only when `epic.autonomous` is
+  true. Wakes, continuation, the stop command and the broker endpoint are not wired
+  yet (see Autonomous mode). Agent turns and cost are not recorded, so only
+  `max_child_runs` can stop dispatch today. The claim is not atomic, so concurrent
+  wakes are not yet guaranteed to start a task once.
 - **No integration branch.** Child PRs do not target `epic/<N>` and there is no
   final review PR. Both are phase 3.
 - **Thread noise.** Each script step posts a start notice and a completion
