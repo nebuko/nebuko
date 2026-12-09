@@ -47,6 +47,18 @@ steps:
       args: ["-m", "nebuko.engine.lib.epic.apply"]
     conditions:
       - on_result: approved
-        next: null
+        next: dispatch
       - on_result: rejected
         next: sync
+
+  # Starts the child run of every ready task (deps merged, under the cap). Engine-only:
+  # a refused or halted epic dispatches nothing and the run ends here.
+  - name: dispatch
+    script:
+      command: python
+      args: ["-m", "nebuko.engine.lib.epic.dispatch"]
+    conditions:
+      - on_result: approved
+        next: null
+      - on_result: rejected
+        next: null

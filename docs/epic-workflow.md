@@ -79,6 +79,31 @@ guard, not by this workflow. The run then ends without writing the dashboard,
 and the last rejection stays visible in the thread. Fix the ops or the epic
 body, then start the run again.
 
+## Autonomous mode (phase 2)
+
+After the plan approval the engine starts the children itself. A human still
+approves the plan and merges each child PR.
+
+- **`epic-task`** (`defaults/workflows/epic-task.yaml`) is the default chain
+  without the plan gate. The plan is posted for the record.
+- **`dispatch`** (last step of `epic`) claims each task that is `todo`, has every
+  dependency's PR merged, and fits `max_concurrent`. It writes the task as
+  `in_progress` with a claim, then dispatches the child through the lane. A
+  failed send releases the claim.
+- **Lanes** (`epic/lane.py`). On a personal repo the dispatch goes through the
+  token broker (`NEBUKO_BROKER_URL`, OIDC from the runner). On a user repo it is
+  `repository_dispatch` on the project repo. Tokens are never logged.
+- **Limits** (`epic:` in `.nebuko/nebuko.yaml`): `max_child_runs` (20),
+  `max_agent_turns` (400), optional `max_cost_usd`, `max_concurrent` (2),
+  `max_attempts_per_task` (5), `max_review_rounds` (4). When a limit is reached,
+  `dispatch` posts one notice with the totals and starts nothing more.
+
+Not yet wired: the `epic-wake` trigger and per-epic concurrency (a workflow
+patch), the wake and continue calls from the child's terminal states, the
+blocked ping, the `/nebuko stop` action and limit resets on resume, and the
+broker endpoint with its refusal checks (token-broker repo). Until these land,
+a human must still start a child that stops or holds, and run `epic` again.
+
 ## Limits
 
 - **Single repo only** until #1407 lands. The broker token covers only the
@@ -88,8 +113,9 @@ body, then start the run again.
   repo is not created. It becomes a text proposal in the step output, and its
   dashboard row has ref `<repo> (proposal)`. `collect` does not read proposal
   rows.
-- **No dispatch.** `epic-plan` does not start child runs. `epic` does not start
-  the `epic-task` workflow. Both are phase 2.
+- **Partial autonomy.** `epic` ends with a `dispatch` step that starts the
+  `epic-task` child for each ready task. Wakes, continuation, the stop command
+  and the broker endpoint are not wired yet (see Autonomous mode).
 - **No integration branch.** Child PRs do not target `epic/<N>` and there is no
   final review PR. Both are phase 3.
 - **Thread noise.** Each script step posts a start notice and a completion
@@ -105,8 +131,9 @@ body, then start the run again.
 
 - `src/nebuko/engine/lib/epic/`: `state.py`, `region.py`, `ops.py`, `collect.py`,
   `apply.py`, `target.py`, `plan.py`, `issues.py`, `create_issues.py`,
-  `init_dashboard.py`
+  `init_dashboard.py`, `limits.py`, `lane.py`, `dispatch.py`, `wake.py`
 - `src/nebuko/engine/lib/plan_artifact.py` (`epic_plan` validator)
 - `defaults/workflows/epic.yaml`
 - `defaults/workflows/epic-plan.yaml`
+- `defaults/workflows/epic-task.yaml`
 - `defaults/skills/epic-tracking.md`

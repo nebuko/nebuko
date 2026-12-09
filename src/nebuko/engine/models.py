@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING, Any, Literal, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from nebuko.engine.lib.epic.limits import EpicLimits
+
 if TYPE_CHECKING:  # pragma: no cover - import bootstrap only
     from nebuko.engine.lib.workflow_state.sub_domains.turn_outcome.turn_outcome import TurnOutcome
     from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
@@ -88,6 +90,8 @@ class NebukoManifest(BaseModel):
     #: thread does not notify per Nebuko message. The author is pinged at the end.
     unsubscribe_on_start: bool = True
     features: NebukoFeatures = NebukoFeatures()
+    #: Autonomous epic budget (phase 2 of #1543); defaults apply when the key is absent.
+    epic: EpicLimits = EpicLimits()
     agent_config: str | None = None
     circuit_breaker_threshold: int | None = Field(None, ge=1)
     history_comment_count: int | None = None

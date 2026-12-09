@@ -21,7 +21,14 @@ def _edge(step: dict, verdict: str):
 def test_rejected_apply_routes_back_to_sync():
     steps = _steps()
     assert _edge(steps["apply"], "rejected") == "sync"
-    assert _edge(steps["apply"], "approved") is None
+    assert _edge(steps["apply"], "approved") == "dispatch"
+
+
+def test_dispatch_is_the_last_step_and_starts_children():
+    steps = _steps()
+    assert steps["dispatch"]["script"]["args"] == ["-m", "nebuko.engine.lib.epic.dispatch"]
+    assert _edge(steps["dispatch"], "approved") is None
+    assert _edge(steps["dispatch"], "rejected") is None
 
 
 def test_collect_feeds_sync_and_failure_stops_the_run():
@@ -33,3 +40,12 @@ def test_collect_feeds_sync_and_failure_stops_the_run():
 
 def test_sync_is_not_a_human_gate_in_v1():
     assert "human_gate" not in _steps()["sync"]
+
+
+def test_epic_task_workflow_has_no_plan_gate():
+    path = Path(checkout_root()) / "defaults" / "workflows" / "epic-task.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    steps = {step["name"]: step for step in data["steps"]}
+    assert data["name"] == "epic-task"
+    assert steps["plan"].get("human_gate") is not True
+    assert "review" in steps

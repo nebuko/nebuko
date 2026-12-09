@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from nebuko.engine.lib.epic.limits import Totals
+
 EPIC_STATE_VERSION = 1
 
 TaskState = Literal["todo", "in_progress", "blocked", "done", "diverged"]
@@ -23,6 +25,10 @@ class EpicTask(BaseModel):
     next: str | None = None
     notes: list[str] = Field(default_factory=list)
     depends_on: list[str] = Field(default_factory=list)
+    # Child runs started for this task (continuations included); engine-owned.
+    attempts: int = 0
+    # Wake id that claimed the task for its running child; engine-owned.
+    claim: str | None = None
 
 
 class EpicState(BaseModel):
@@ -32,6 +38,14 @@ class EpicState(BaseModel):
     tasks: list[EpicTask] = Field(default_factory=list)
     # IDs removed by ``drop``; never reused, so an ``add`` cannot recycle them.
     dropped: list[str] = Field(default_factory=list)
+    # Optional fields with defaults: older state parses unchanged.
+    halted: bool = False
+    counters: Totals = Field(default_factory=Totals)
+    # Task IDs already pinged as blocked, so a later wake does not ping again.
+    pinged: list[str] = Field(default_factory=list)
+    limit_notified: bool = False
+    # Wake keys already handled, so a repeated wake starts nothing twice.
+    wakes: list[str] = Field(default_factory=list)
 
     def to_json(self) -> str:
         payload = self.model_dump(mode="json")

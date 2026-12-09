@@ -1,0 +1,211 @@
+"""Start the child run of every ready task of an epic (the ``dispatch`` step).
+
+Usage: ``python -m nebuko.engine.lib.epic.dispatch [--epic N] [--repo owner/repo]``.
+
+A task is ready when it is ``todo``, every dependency's PR is merged, and the
+concurrency cap has room. Each start is claimed in the epic body before the
+child is dispatched through the lane, so a second wake cannot start it again.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import uuid
+from pathlib import Path
+from typing import Callable, Optional
+
+import yaml
+from pydantic import BaseModel, Field
+
+from nebuko.engine.lib.epic import region
+from nebuko.engine.lib.epic.collect import collect_status
+from nebuko.engine.lib.epic.apply import EpicWriteError
+from nebuko.engine.lib.epic.issues import neutralise
+from nebuko.engine.lib.epic.lane import Lane, LaneError, resolve_lane
+from nebuko.engine.lib.epic.limits import EpicLimits, Totals, reached
+from nebuko.engine.lib.epic.state import EpicState, EpicTask
+from nebuko.engine.lib.epic.target import EpicRef, add_target_args, resolve_target
+from nebuko.engine.lib.epic.wake import CHILD_WORKFLOW, CHILD_EVENT
+from nebuko.engine.lib.github_client import get_issue, post_comment, update_issue_body
+from nebuko.engine.models import NebukoManifest
+
+
+class DispatchPlan(BaseModel):
+    start: list[str] = Field(default_factory=list)
+    stop_reason: Optional[str] = None
+
+
+def plan_dispatch(
+    state: EpicState,
+    merged: set[str],
+    limits: EpicLimits,
+    totals: Totals,
+) -> DispatchPlan:
+    """Pick the ready tasks that fit the cap. Pure: no I/O."""
+    if state.halted:
+        return DispatchPlan(stop_reason="epic is halted by a stop command")
+    reason = reached(limits, totals)
+    if reason is not None:
+        return DispatchPlan(stop_reason=reason)
+    running = sum(1 for task in state.tasks if task.state == "in_progress")
+    capacity = limits.max_concurrent - running
+    if capacity <= 0:
+        return DispatchPlan()
+    ready = [
+        task.id
+        for task in state.tasks
+        if task.state == "todo" and all(dep in merged for dep in task.depends_on)
+    ]
+    return DispatchPlan(start=ready[:capacity])
+
+
+def _read(epic: EpicRef) -> tuple[str, EpicState]:
+    issue = get_issue(epic.repo, epic.number)
+    if issue is None:
+        raise LookupError(f"could not read epic {epic}")
+    body = issue.get("body") or ""
+    return body, region.extract(body) or EpicState()
+
+
+def _write(epic: EpicRef, mutate: Callable[[EpicState], EpicState]) -> EpicState:
+    # Read the body right before writing: humans may have edited it since the plan.
+    body, state = _read(epic)
+    updated = mutate(state)
+    if not update_issue_body(epic.repo, epic.number, region.replace(body, updated)):
+        raise EpicWriteError(f"could not write the dashboard to epic {epic}")
+    return updated
+
+
+def _task(state: EpicState, task_id: str) -> EpicTask | None:
+    return next((task for task in state.tasks if task.id == task_id), None)
+
+
+def _with_task(state: EpicState, task_id: str, change: Callable[[EpicTask], None]) -> EpicState:
+    tasks = [task.model_copy(deep=True) if task.id == task_id else task for task in state.tasks]
+    for task in tasks:
+        if task.id == task_id:
+            change(task)
+    return state.model_copy(update={"tasks": tasks})
+
+
+def _claim(epic: EpicRef, task_id: str, wake_id: str) -> bool:
+    """Mark the task ``in_progress`` for ``wake_id``; False when another wake holds it.
+
+    GitHub has no compare-and-set on the issue body, so the claim is written and then
+    read back: the wake whose claim survives the last write is the only one to send.
+    """
+    _, state = _read(epic)
+    task = _task(state, task_id)
+    if task is None or task.state != "todo" or task.claim is not None:
+        return False
+
+    def mark(current: EpicState) -> EpicState:
+        def change(t: EpicTask) -> None:
+            t.state = "in_progress"
+            t.claim = wake_id
+            t.attempts += 1
+        updated = _with_task(current, task_id, change)
+        counters = updated.counters.model_copy(update={"child_runs": updated.counters.child_runs + 1})
+        return updated.model_copy(update={"counters": counters})
+
+    _write(epic, mark)
+    _, after = _read(epic)
+    claimed = _task(after, task_id)
+    return claimed is not None and claimed.claim == wake_id
+
+
+def _release(epic: EpicRef, task_id: str) -> None:
+    """Hand a claimed task back to ``todo`` after its dispatch failed."""
+    def change_state(current: EpicState) -> EpicState:
+        def change(t: EpicTask) -> None:
+            t.state = "todo"
+            t.claim = None
+            t.attempts = max(0, t.attempts - 1)
+        released = _with_task(current, task_id, change)
+        counters = released.counters.model_copy(update={"child_runs": max(0, released.counters.child_runs - 1)})
+        return released.model_copy(update={"counters": counters})
+
+    _write(epic, change_state)
+
+
+def _note(epic: EpicRef, task_id: str, text: str) -> None:
+    def change_state(current: EpicState) -> EpicState:
+        def change(t: EpicTask) -> None:
+            t.notes.append(text)
+        return _with_task(current, task_id, change)
+
+    _write(epic, change_state)
+
+
+def claim_and_send(epic: EpicRef, plan: DispatchPlan, lane: Lane, wake_id: str) -> list[str]:
+    """Claim each planned task, dispatch its child, and note the run link. Returns started ids."""
+    started: list[str] = []
+    for task_id in plan.start:
+        if not _claim(epic, task_id, wake_id):
+            continue
+        try:
+            link = lane.send(CHILD_EVENT, {"workflow": CHILD_WORKFLOW, "epic": str(epic), "task": task_id})
+        except LaneError:
+            # The child never started: hand the task back so the next wake can retry it.
+            _release(epic, task_id)
+            continue
+        _note(epic, task_id, neutralise(f"dispatched child run {link or '(link unavailable)'}"))
+        started.append(task_id)
+    return started
+
+
+def _load_limits(root: Path = Path(".")) -> EpicLimits:
+    """``epic:`` limits from ``.nebuko/nebuko.yaml`` in the checkout; defaults when absent."""
+    path = root / ".nebuko" / "nebuko.yaml"
+    if not path.is_file():
+        return EpicLimits()
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return NebukoManifest.model_validate(data).epic
+
+
+def _limit_notice(epic: EpicRef, reason: str, totals: Totals) -> str:
+    return neutralise(
+        f"Autonomous dispatch stopped: {reason}.\n\n"
+        f"Totals: {totals.child_runs} child runs, {totals.agent_turns} agent turns, "
+        f"${totals.cost_usd:.2f}.\n\n"
+        "Resume the epic with `/nebuko resume --personal` to raise or reset the limits."
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    add_target_args(parser)
+    parser.add_argument("--wake-id", default=None, help="Dedupe id of this dispatch (default: GITHUB_RUN_ID)")
+    args = parser.parse_args(argv)
+    try:
+        repo, number = resolve_target(args)
+        epic = EpicRef(repo, number)
+        wake_id = args.wake_id or os.environ.get("GITHUB_RUN_ID") or uuid.uuid4().hex
+        _, state = _read(epic)
+        if wake_id in state.wakes:
+            print(f"epic dispatch: wake {wake_id} already handled")
+            return 0
+        status = collect_status(repo, number)
+        merged = {row["id"] for row in status["refs"] if row.get("status") == "merged"}
+        limits = _load_limits()
+        plan = plan_dispatch(state, merged, limits, state.counters)
+        started: list[str] = []
+        if plan.start:
+            started = claim_and_send(epic, plan, resolve_lane(os.environ), wake_id)
+        if plan.stop_reason and not state.halted and not state.limit_notified:
+            post_comment(repo, number, _limit_notice(epic, plan.stop_reason, state.counters))
+            _write(epic, lambda s: s.model_copy(update={"limit_notified": True}))
+        elif plan.stop_reason is None and state.limit_notified:
+            _write(epic, lambda s: s.model_copy(update={"limit_notified": False}))
+        _write(epic, lambda s: s.model_copy(update={"wakes": [*s.wakes, wake_id][-200:]}))
+    except (ValueError, LookupError, EpicWriteError, LaneError) as exc:
+        print(f"epic dispatch: {exc}", file=sys.stderr)
+        return 1
+    print(f"epic dispatch: started {', '.join(started) or 'nothing'}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

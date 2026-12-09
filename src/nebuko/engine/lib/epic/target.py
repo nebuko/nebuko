@@ -7,8 +7,17 @@ from __future__ import annotations
 
 import argparse
 import os
+from typing import NamedTuple
 
 from nebuko.engine.lib.run_context import target_number_from_env, target_repo_from_env
+
+
+class EpicRef(NamedTuple):
+    repo: str
+    number: int
+
+    def __str__(self) -> str:
+        return f"{self.repo}#{self.number}"
 
 
 def add_target_args(parser: argparse.ArgumentParser) -> None:
