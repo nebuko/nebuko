@@ -57,6 +57,7 @@ from .features.resolve_route.resolve_route import (
     _resolve_human_path,
     _resolve_bot_fallback_path,
     _resolve_workflow_next_step,
+    _is_nested_selector,
 )
 from nebuko.engine.harness.credentials import (
     SHARED_LANE,
@@ -788,8 +789,15 @@ def resolve_config(
     # Branch-mounted child fetch-on-miss (issue #604): carry the state's
     # scaffold_branch into result-building so sub-workflow entry resolution
     # can fetch children absent from the local (default-branch) checkout.
-    if prev_state is not None and prev_state.scaffold_branch:
-        config["config_scaffold_branch"] = prev_state.scaffold_branch
+    # A human ``run`` starts a new run (issue #1572): the previous state's
+    # routing does not carry into it. Only a mounted ``--step`` selector keeps
+    # the scaffold branch, to descend the branch-mounted child (issue #1553).
+    fresh_run = wf_cmd is not None and wf_cmd.action == "run" and not is_bot
+    scaffold_source = prev_state
+    if fresh_run and not _is_nested_selector(wf_cmd.params.get("step") or ""):
+        scaffold_source = None
+    if scaffold_source is not None and scaffold_source.scaffold_branch:
+        config["config_scaffold_branch"] = scaffold_source.scaffold_branch
 
     # Carry-forward position (issue #812): the previous run's full mount
     # chain is the authoritative base every transition mutates — an
@@ -798,7 +806,8 @@ def resolve_config(
     # parent pair and truncate the ancestors of a nested run.
     # A state written with an empty position (a script hop before #1543) is
     # healed from history, so the mount root frame is not lost to the flat pair.
-    base_position = position_base(prev_state)
+    # A fresh run has no base: healing would revive the previous run's frames.
+    base_position = [] if fresh_run else position_base(prev_state)
     if base_position:
         config["config_position"] = WorkflowPosition(refs=base_position)
 

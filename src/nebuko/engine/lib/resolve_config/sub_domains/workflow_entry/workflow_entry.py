@@ -115,7 +115,7 @@ class WorkflowEntryPoint(BaseModel):
                 "task": entry.get("task", ""),
                 "run_script": entry.get("run_script"),
                 "config_workflow": entry.get("config_workflow") or self.workflow,
-                "config_step": entry.get("config_step") or self.step,
+                "config_step": entry.get("config_step") or "",
                 "config_parent_workflow": entry.get("config_parent_workflow"),
                 "config_parent_workflow_step": entry.get(
                     "config_parent_workflow_step"

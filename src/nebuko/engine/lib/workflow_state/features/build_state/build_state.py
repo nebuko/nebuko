@@ -24,7 +24,7 @@ from ...sub_domains.secret_scan.secret_scan import SecretScan
 from ...sub_domains.function_call import FunctionCall
 from ...sub_domains.gate_decision.gate_decision import GateDecision
 from ...sub_domains.gate_lock.gate_lock import GateLock
-from ...step_output_record import StepOutputRecord
+from ...step_output_record import STEP_OUTPUTS_KEY, StepOutputRecord
 from ...sub_domains.thread_record.thread_record import ThreadRecord
 from ...sub_domains.step_input_record.step_input_record import StepInputRecord
 from ...sub_domains.turn_outcome.turn_outcome import IncompleteReason, TurnOutcome
@@ -123,6 +123,39 @@ def script_position(prev_state: Optional[WorkflowState], step: str) -> list[Step
     if not refs:
         return []
     return [*refs[:-1], refs[-1].model_copy(update={"step": step})]
+
+
+def fresh_start(prev_state: Optional[WorkflowState]) -> Optional[WorkflowState]:
+    """The previous state reset for a plain ``/nebuko run workflow`` (issue #1572).
+
+    A ``run`` starts a new run, so the recorded routing (step, position, mount
+    frames, scaffold branch), the script rejection, the gate lock and decision,
+    and the step outputs routed as inputs do not carry over. History stays: it
+    is the audit log and a policy input. Callers must not use
+    :func:`position_base` on the result, because it heals an empty position
+    from history and would revive the previous run's frames.
+    """
+    if prev_state is None:
+        return None
+    from nebuko.engine.lib.script_rejection import CONTEXT_KEY  # noqa: PLC0415
+
+    context = {
+        key: value
+        for key, value in prev_state.current_context.items()
+        if key not in (CONTEXT_KEY, STEP_OUTPUTS_KEY)
+    }
+    return prev_state.model_copy(
+        update={
+            "step": "",
+            "position": [],
+            "parent_workflow": None,
+            "parent_workflow_step": None,
+            "scaffold_branch": None,
+            "gate": None,
+            "gate_decision": None,
+            "current_context": context,
+        }
+    )
 
 
 def _last_history_value(history: list[HistoryEntry], field: str) -> str:

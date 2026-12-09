@@ -105,7 +105,9 @@ from nebuko.engine.lib.workflow_state import (
     PullRequestInfo,
     TurnOutcome,
     TurnStatus,
+    fresh_start,
     is_fresh_run,
+    is_run_command,
 )
 from nebuko.engine.lib.resolve_config.features.resolve_route.agent_config_resolver import (
     personal_snapshot_child_env,
@@ -173,6 +175,7 @@ _SECRET_MIN_LENGTH = 8
 # workflow-miss shape also carries the loader's message (issue #725).
 _RESOLUTION_FAILURE_RE = re.compile(
     r"^/(?:nebuko|workflow)\b"
+    r"|^Resolution failed\b"
     r"|Workflow file not found"
     r"|not found in workflow\b"
 )
@@ -988,6 +991,12 @@ class Engine:
         left_behind = None
         if gate is not None and gate.armed() and gate.step != step.step_name:
             left_behind = gate.model_copy(update={"status": GateStatus.RELEASED})
+        # A run's entry takes its position from the resolver (issue #1572): the
+        # reset state no longer holds the previous run's frames to extend.
+        if is_run_command(self.env):
+            position = self._run_entry_position(resolved, step.step_name)
+        else:
+            position = script_position(previous, step.step_name)
         return self._with_trigger_metadata(
             build_state(
                 previous,
@@ -1002,9 +1011,23 @@ class Engine:
                     ),
                 ),
                 gate=left_behind,
-                position=script_position(previous, step.step_name),
+                position=position,
             )
         )
+
+    def _run_entry_position(self, resolved: Any, step: str) -> list[Any]:
+        """The position a run's entry script step starts at (issue #1572).
+
+        The resolver emits the full chain for the entry (``WORKFLOW_POSITION``);
+        without one the entry is a top-level step of ``WORKFLOW_NAME``.
+        """
+        from nebuko.engine.lib.config import StepRef, WorkflowPosition  # noqa: PLC0415
+
+        emitted = WorkflowPosition.from_env(str(self._get(resolved, "WORKFLOW_POSITION") or ""))
+        if emitted is not None and emitted.refs:
+            return list(emitted.refs)
+        workflow = str(self._get(resolved, "WORKFLOW_NAME") or "")
+        return [StepRef(workflow=workflow, step=step)]
 
     def _post_script_output(
         self,
@@ -5424,7 +5447,18 @@ class Engine:
         Context selection must run against the *full* history: a mid-run read
         happens after ``stage_prev_state`` snapshotted the state, and the
         adapter's state may already have been consumed by the agent child.
+
+        A ``/nebuko run workflow`` starts a new run (issue #1572), so its
+        previous state is reset to a fresh start: the old routing, script
+        rejection and gate do not carry into it, while history does.
         """
+        state = self._persisted_state()
+        if state is not None and is_run_command(self.env):
+            return fresh_start(state)
+        return state
+
+    def _persisted_state(self) -> WorkflowState | None:
+        """The state as the adapter or the pre-agent hand-off holds it (#889)."""
         seeded = self._seeded_prev_state.get("state")
         if seeded is not None:
             return seeded
