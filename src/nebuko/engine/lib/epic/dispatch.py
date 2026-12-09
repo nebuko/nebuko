@@ -4,13 +4,16 @@ Usage: ``python -m nebuko.engine.lib.epic.dispatch [--epic N] [--repo owner/repo
 
 A task is ready when it is ``todo``, every dependency's PR is merged, and the
 concurrency cap has room. Each start is claimed in the epic body before the
-child is dispatched through the lane, so a second wake cannot start it again.
+child is dispatched through the lane. Wakes are recorded by id and a repeated
+wake is skipped; two wakes running at the same moment can still both start a
+task (see ``_claim``).
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import uuid
 from pathlib import Path
@@ -27,9 +30,11 @@ from nebuko.engine.lib.epic.lane import Lane, LaneError, resolve_lane
 from nebuko.engine.lib.epic.limits import EpicLimits, Totals, reached
 from nebuko.engine.lib.epic.state import EpicState, EpicTask
 from nebuko.engine.lib.epic.target import EpicRef, add_target_args, resolve_target
-from nebuko.engine.lib.epic.wake import CHILD_WORKFLOW, CHILD_EVENT
 from nebuko.engine.lib.github_client import get_issue, post_comment, update_issue_body
 from nebuko.engine.models import NebukoManifest
+
+CHILD_EVENT = "nebuko-run"
+CHILD_WORKFLOW = "epic-task"
 
 
 class DispatchPlan(BaseModel):
@@ -90,16 +95,27 @@ def _with_task(state: EpicState, task_id: str, change: Callable[[EpicTask], None
     return state.model_copy(update={"tasks": tasks})
 
 
-def _claim(epic: EpicRef, task_id: str, wake_id: str) -> bool:
-    """Mark the task ``in_progress`` for ``wake_id``; False when another wake holds it.
+def _child_issue(task: EpicTask, repo: str) -> int | None:
+    """The task's issue number when it lives in the epic's repo, else None."""
+    match = re.fullmatch(r"([^#\s]+)#(\d+)", task.ref.strip())
+    if match is None or match.group(1) != repo:
+        return None
+    return int(match.group(2))
+
+
+def _claim(epic: EpicRef, task_id: str, wake_id: str) -> EpicTask | None:
+    """Mark the task ``in_progress`` for ``wake_id``; return it, or None when it cannot start.
 
     GitHub has no compare-and-set on the issue body, so the claim is written and then
-    read back: the wake whose claim survives the last write is the only one to send.
+    read back. Sequential wakes cannot both claim a task; wakes that write at the same
+    moment can each see their own claim, so they are not serialised yet.
     """
     _, state = _read(epic)
     task = _task(state, task_id)
     if task is None or task.state != "todo" or task.claim is not None:
-        return False
+        return None
+    if _child_issue(task, epic.repo) is None:
+        return None
 
     def mark(current: EpicState) -> EpicState:
         def change(t: EpicTask) -> None:
@@ -113,7 +129,9 @@ def _claim(epic: EpicRef, task_id: str, wake_id: str) -> bool:
     _write(epic, mark)
     _, after = _read(epic)
     claimed = _task(after, task_id)
-    return claimed is not None and claimed.claim == wake_id
+    if claimed is None or claimed.claim != wake_id:
+        return None
+    return claimed
 
 
 def _release(epic: EpicRef, task_id: str) -> None:
@@ -143,10 +161,19 @@ def claim_and_send(epic: EpicRef, plan: DispatchPlan, lane: Lane, wake_id: str) 
     """Claim each planned task, dispatch its child, and note the run link. Returns started ids."""
     started: list[str] = []
     for task_id in plan.start:
-        if not _claim(epic, task_id, wake_id):
+        task = _claim(epic, task_id, wake_id)
+        if task is None:
             continue
+        payload = {
+            "workflow": CHILD_WORKFLOW,
+            "epic": str(epic),
+            "task": task_id,
+            # The run consumer reads the target issue from these two keys.
+            "org_repo": epic.repo,
+            "issue_number": _child_issue(task, epic.repo),
+        }
         try:
-            link = lane.send(CHILD_EVENT, {"workflow": CHILD_WORKFLOW, "epic": str(epic), "task": task_id})
+            link = lane.send(CHILD_EVENT, payload)
         except LaneError:
             # The child never started: hand the task back so the next wake can retry it.
             _release(epic, task_id)

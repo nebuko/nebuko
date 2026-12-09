@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict
 class EpicLimits(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    # Opt-in: until the wake, continuation and budget paths are wired, `dispatch` starts nothing.
+    # Opt-in: `dispatch` starts no child run while this is false.
     autonomous: bool = False
     max_child_runs: int = 20
     max_agent_turns: int = 400

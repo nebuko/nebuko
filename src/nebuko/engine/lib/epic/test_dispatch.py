@@ -14,7 +14,7 @@ EPIC = EpicRef("owner/repo", 7)
 def _task(task_id, state="todo", depends_on=()):
     return EpicTask(
         id=task_id,
-        ref=f"owner/repo#{task_id}",
+        ref=f"owner/repo#{ord(task_id)}",
         title=f"task {task_id}",
         state=state,
         depends_on=list(depends_on),
@@ -112,7 +112,13 @@ def test_claim_and_send_starts_each_task_once_with_a_note(fake_epic):
     lane = FakeLane()
     started = claim_and_send(EPIC, DispatchPlan(start=["a"]), lane, "wake-1")
     assert started == ["a"]
-    assert lane.sent == [("nebuko-run", {"workflow": "epic-task", "epic": "owner/repo#7", "task": "a"})]
+    assert lane.sent == [("nebuko-run", {
+        "workflow": "epic-task",
+        "epic": "owner/repo#7",
+        "task": "a",
+        "org_repo": "owner/repo",
+        "issue_number": ord("a"),
+    })]
     state = store.state()
     task = next(t for t in state.tasks if t.id == "a")
     assert task.state == "in_progress"
@@ -124,7 +130,7 @@ def test_claim_and_send_starts_each_task_once_with_a_note(fake_epic):
 
 def test_second_claim_on_a_claimed_task_is_refused_when_sequential(fake_epic):
     # Sequential only: the claim is a write plus read-back, not atomic. Concurrent wakes
-    # need a per-epic concurrency group (workflow patch) before autonomy is enabled.
+    # are not serialised yet (see the claim docstring).
     fake_epic(EpicState(tasks=[_task("a")]))
     first, second = FakeLane(), FakeLane()
     plan = DispatchPlan(start=["a"])
@@ -151,3 +157,25 @@ def test_failed_send_releases_the_claim(fake_epic):
     assert task.claim is None
     assert task.attempts == 0
     assert store.state().counters.child_runs == 0
+
+
+def test_task_outside_the_epic_repo_is_not_claimed(fake_epic):
+    task = _task("a")
+    task.ref = "other/repo#3"
+    store = fake_epic(EpicState(tasks=[task]))
+    lane = FakeLane()
+    assert claim_and_send(EPIC, DispatchPlan(start=["a"]), lane, "wake-1") == []
+    assert lane.sent == []
+    assert store.state().tasks[0].state == "todo"
+
+
+def test_repeated_wake_is_skipped_before_any_read_of_the_tasks(monkeypatch):
+    state = EpicState(tasks=[_task("a")], wakes=["wake-1"])
+    monkeypatch.setattr(dispatch_mod, "_load_limits", lambda *_a, **_k: EpicLimits(autonomous=True))
+    monkeypatch.setattr(dispatch_mod, "_read", lambda _epic: ("", state))
+
+    def fail(*_args, **_kwargs):
+        raise AssertionError("a handled wake must not collect status or dispatch")
+
+    monkeypatch.setattr(dispatch_mod, "collect_status", fail)
+    assert dispatch_mod.main(["--epic", "7", "--repo", "owner/repo", "--wake-id", "wake-1"]) == 0
