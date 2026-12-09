@@ -29,6 +29,8 @@ class EpicTask(BaseModel):
     attempts: int = 0
     # Wake id that claimed the task for its running child; engine-owned.
     claim: str | None = None
+    # When the claim was written (UTC ISO 8601); a missing or old value marks the claim stale.
+    claimed_at: str | None = None
 
 
 class EpicState(BaseModel):

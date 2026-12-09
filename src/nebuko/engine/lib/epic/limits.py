@@ -20,6 +20,8 @@ class EpicLimits(BaseModel):
     max_concurrent: int = 2
     max_attempts_per_task: int = 5
     max_review_rounds: int = 4
+    # A claimed task whose child has not reported back within this time is stale.
+    claim_timeout_minutes: int = 180
 
 
 class Totals(BaseModel):

@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from nebuko.engine.lib.epic import dispatch as dispatch_mod
@@ -7,8 +9,11 @@ from nebuko.engine.lib.epic.lane import LaneError
 from nebuko.engine.lib.epic.limits import EpicLimits, Totals, reached
 from nebuko.engine.lib.epic.state import EpicState, EpicTask
 from nebuko.engine.lib.epic.target import EpicRef
+from nebuko.engine.lib.event_normalizer import normalize_trigger
+from nebuko.engine.lib.resolve_config.sub_domains.workflow_command.workflow_command import parse_command
 
 EPIC = EpicRef("owner/repo", 7)
+NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
 
 
 def _task(task_id, state="todo", depends_on=()):
@@ -68,28 +73,28 @@ def test_plan_starts_ready_tasks_within_the_cap():
         _task("c"),
         _task("d", depends_on=["a"]),
     ])
-    plan = plan_dispatch(state, merged=set(), limits=EpicLimits(), totals=Totals())
+    plan = plan_dispatch(state, merged=set(), limits=EpicLimits(), totals=Totals(), now=NOW)
     assert plan.start == ["a", "b"]
     assert plan.stop_reason is None
 
 
 def test_dependent_waits_until_its_dependency_is_merged():
     state = EpicState(tasks=[_task("a"), _task("d", depends_on=["a"])])
-    before = plan_dispatch(state, merged=set(), limits=EpicLimits(max_concurrent=5), totals=Totals())
-    after = plan_dispatch(state, merged={"a"}, limits=EpicLimits(max_concurrent=5), totals=Totals())
+    before = plan_dispatch(state, merged=set(), limits=EpicLimits(max_concurrent=5), totals=Totals(), now=NOW)
+    after = plan_dispatch(state, merged={"a"}, limits=EpicLimits(max_concurrent=5), totals=Totals(), now=NOW)
     assert before.start == ["a"]
     assert after.start == ["a", "d"]
 
 
 def test_running_tasks_count_against_the_cap():
     state = EpicState(tasks=[_task("a", state="in_progress"), _task("b")])
-    plan = plan_dispatch(state, merged=set(), limits=EpicLimits(max_concurrent=2), totals=Totals())
+    plan = plan_dispatch(state, merged=set(), limits=EpicLimits(max_concurrent=2), totals=Totals(), now=NOW)
     assert plan.start == ["b"]
 
 
 def test_halted_epic_dispatches_nothing():
     state = EpicState(tasks=[_task("a")], halted=True)
-    plan = plan_dispatch(state, merged=set(), limits=EpicLimits(), totals=Totals())
+    plan = plan_dispatch(state, merged=set(), limits=EpicLimits(), totals=Totals(), now=NOW)
     assert plan.start == []
     assert plan.stop_reason
 
@@ -98,7 +103,7 @@ def test_reached_limit_stops_dispatch_with_a_reason():
     limits = EpicLimits(max_child_runs=2)
     assert reached(limits, Totals(child_runs=1)) is None
     assert "child run limit" in reached(limits, Totals(child_runs=2))
-    plan = plan_dispatch(EpicState(tasks=[_task("a")]), set(), limits, Totals(child_runs=2))
+    plan = plan_dispatch(EpicState(tasks=[_task("a")]), set(), limits, Totals(child_runs=2), now=NOW)
     assert plan.start == [] and plan.stop_reason
 
 
@@ -113,7 +118,8 @@ def test_claim_and_send_starts_each_task_once_with_a_note(fake_epic):
     started = claim_and_send(EPIC, DispatchPlan(start=["a"]), lane, "wake-1")
     assert started == ["a"]
     assert lane.sent == [("nebuko-run", {
-        "workflow": "epic-task",
+        "prompt_body": "/nebuko run workflow --name epic-task",
+        "actor": "owner",
         "epic": "owner/repo#7",
         "task": "a",
         "org_repo": "owner/repo",
@@ -123,6 +129,7 @@ def test_claim_and_send_starts_each_task_once_with_a_note(fake_epic):
     task = next(t for t in state.tasks if t.id == "a")
     assert task.state == "in_progress"
     assert task.claim == "wake-1"
+    assert task.claimed_at
     assert task.attempts == 1
     assert task.notes == ["dispatched child run https://example.test/run/1"]
     assert state.counters.child_runs == 1
@@ -179,3 +186,51 @@ def test_repeated_wake_is_skipped_before_any_read_of_the_tasks(monkeypatch):
 
     monkeypatch.setattr(dispatch_mod, "collect_status", fail)
     assert dispatch_mod.main(["--epic", "7", "--repo", "owner/repo", "--wake-id", "wake-1"]) == 0
+
+
+def test_dispatch_payload_selects_the_epic_task_workflow(fake_epic):
+    # The run consumer only reads prompt_body, so the workflow must be a /nebuko command in it.
+    fake_epic(EpicState(tasks=[_task("a")]))
+    lane = FakeLane()
+    claim_and_send(EPIC, DispatchPlan(start=["a"]), lane, "wake-1")
+    event = {"client_payload": lane.sent[0][1]}
+    trigger = normalize_trigger(event)
+    parsed = parse_command(trigger.body)
+    assert parsed.status == "valid"
+    assert parsed.command.action == "run"
+    assert parsed.command.resource == "workflow"
+    assert parsed.command.params["name"] == "epic-task"
+    assert trigger.org_repo == "owner/repo"
+    assert trigger.number == ord("a")
+
+
+def test_claim_older_than_the_timeout_is_stale_and_frees_no_capacity():
+    old = (NOW - timedelta(minutes=181)).isoformat()
+    fresh = (NOW - timedelta(minutes=10)).isoformat()
+    state = EpicState(tasks=[
+        _task("a", state="in_progress"),
+        _task("b", state="in_progress"),
+        _task("c"),
+    ])
+    state.tasks[0].claimed_at = old
+    state.tasks[1].claimed_at = fresh
+    plan = plan_dispatch(state, set(), EpicLimits(max_concurrent=2), Totals(), now=NOW)
+    assert plan.stale == ["a"]
+    assert plan.start == ["c"]  # b holds one slot; the stale claim on a holds none
+
+
+def test_claim_without_a_timestamp_is_stale():
+    state = EpicState(tasks=[_task("a", state="in_progress")])
+    assert plan_dispatch(state, set(), EpicLimits(), Totals(), now=NOW).stale == ["a"]
+
+
+def test_stale_claim_is_blocked_and_pinged_once(fake_epic):
+    store = fake_epic(EpicState(tasks=[_task("a")]))
+    assert claim_and_send(EPIC, DispatchPlan(start=["a"]), FakeLane(), "wake-1") == ["a"]
+    assert dispatch_mod._block_stale(EPIC, ["a"], 180) == ["a"]
+    state = store.state()
+    task = state.tasks[0]
+    assert task.state == "blocked"
+    assert task.claim is None and task.claimed_at is None
+    assert state.pinged == ["a"]
+    assert dispatch_mod._block_stale(EPIC, ["a"], 180) == []

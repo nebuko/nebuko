@@ -92,7 +92,9 @@ approves the plan and merges each child PR.
   `in_progress` with a claim, then dispatches the child through the lane. The
   payload carries `org_repo` and `issue_number`, the task's issue. A failed send
   releases the claim. A task whose ref is outside the epic's repo is never claimed.
-  A wake id already in `wakes` is skipped.
+  A wake id already in `wakes` is skipped. A claim older than
+  `claim_timeout_minutes` (180) is stale: the task is marked `blocked` and the
+  epic posts one ping naming it. Stale claims hold no capacity.
 - **Lanes** (`epic/lane.py`). On a personal repo the dispatch goes through the
   token broker (`NEBUKO_BROKER_URL`, OIDC from the runner). On a user repo it is
   `repository_dispatch` on the project repo. Tokens are never logged.
@@ -108,8 +110,9 @@ patch), the continuation of children that stop mechanically, the blocked ping,
 the `/nebuko stop` action and limit resets on resume, the broker endpoint with
 its refusal checks (token-broker repo), and the epic context in the child's
 prompt (the epic link, architecture section and dependency refs). The child
-run consumer reads `issue_number` and `org_repo`; the `epic-task` workflow
-selection from `workflow` is not verified. Until these land, a human must still
+run consumer reads the command from `prompt_body`
+(`/nebuko run workflow --name epic-task`), `org_repo`, `issue_number` and `actor`.
+Until these land, a human must still
 start a child that stops or holds, and run `epic` again.
 
 ## Limits
@@ -127,7 +130,8 @@ start a child that stops or holds, and run `epic` again.
   yet (see Autonomous mode). Agent turns and cost are not recorded, so only
   `max_child_runs` can stop dispatch today. The claim is not atomic: two wakes
   running at the same moment can both start a task. Sequential wakes are
-  deduplicated by wake id.
+  deduplicated by wake id. Serialising wakes per epic needs a `concurrency:`
+  group on the wake path in `nebuko-workflow.yaml`, which is a workflow patch.
 - **No integration branch.** Child PRs do not target `epic/<N>` and there is no
   final review PR. Both are phase 3.
 - **Thread noise.** Each script step posts a start notice and a completion

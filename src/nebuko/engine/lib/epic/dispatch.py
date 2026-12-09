@@ -4,9 +4,10 @@ Usage: ``python -m nebuko.engine.lib.epic.dispatch [--epic N] [--repo owner/repo
 
 A task is ready when it is ``todo``, every dependency's PR is merged, and the
 concurrency cap has room. Each start is claimed in the epic body before the
-child is dispatched through the lane. Wakes are recorded by id and a repeated
-wake is skipped; two wakes running at the same moment can still both start a
-task (see ``_claim``).
+child is dispatched through the lane. A claim older than ``claim_timeout_minutes``
+is stale: its task is marked ``blocked`` and the human is pinged once. Wakes are
+recorded by id and a repeated wake is skipped; two wakes running at the same
+moment can still both start a task (see ``_claim``).
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import os
 import re
 import sys
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -39,7 +41,32 @@ CHILD_WORKFLOW = "epic-task"
 
 class DispatchPlan(BaseModel):
     start: list[str] = Field(default_factory=list)
+    # In-progress tasks whose child never reported back; they hold no capacity.
+    stale: list[str] = Field(default_factory=list)
     stop_reason: Optional[str] = None
+
+
+def _claim_time(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        claimed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return claimed if claimed.tzinfo else claimed.replace(tzinfo=timezone.utc)
+
+
+def stale_claims(state: EpicState, limits: EpicLimits, now: datetime) -> list[str]:
+    """Ids of in-progress tasks whose claim is missing, unreadable or older than the timeout."""
+    cutoff = now - timedelta(minutes=limits.claim_timeout_minutes)
+    stale = []
+    for task in state.tasks:
+        if task.state != "in_progress":
+            continue
+        claimed = _claim_time(task.claimed_at)
+        if claimed is None or claimed < cutoff:
+            stale.append(task.id)
+    return stale
 
 
 def plan_dispatch(
@@ -47,23 +74,25 @@ def plan_dispatch(
     merged: set[str],
     limits: EpicLimits,
     totals: Totals,
+    now: datetime,
 ) -> DispatchPlan:
     """Pick the ready tasks that fit the cap. Pure: no I/O."""
+    stale = stale_claims(state, limits, now)
     if state.halted:
-        return DispatchPlan(stop_reason="epic is halted by a stop command")
+        return DispatchPlan(stale=stale, stop_reason="epic is halted by a stop command")
     reason = reached(limits, totals)
     if reason is not None:
-        return DispatchPlan(stop_reason=reason)
-    running = sum(1 for task in state.tasks if task.state == "in_progress")
+        return DispatchPlan(stale=stale, stop_reason=reason)
+    running = sum(1 for task in state.tasks if task.state == "in_progress" and task.id not in stale)
     capacity = limits.max_concurrent - running
     if capacity <= 0:
-        return DispatchPlan()
+        return DispatchPlan(stale=stale)
     ready = [
         task.id
         for task in state.tasks
         if task.state == "todo" and all(dep in merged for dep in task.depends_on)
     ]
-    return DispatchPlan(start=ready[:capacity])
+    return DispatchPlan(start=ready[:capacity], stale=stale)
 
 
 def _read(epic: EpicRef) -> tuple[str, EpicState]:
@@ -116,11 +145,13 @@ def _claim(epic: EpicRef, task_id: str, wake_id: str) -> EpicTask | None:
         return None
     if _child_issue(task, epic.repo) is None:
         return None
+    claimed_at = datetime.now(timezone.utc).isoformat()
 
     def mark(current: EpicState) -> EpicState:
         def change(t: EpicTask) -> None:
             t.state = "in_progress"
             t.claim = wake_id
+            t.claimed_at = claimed_at
             t.attempts += 1
         updated = _with_task(current, task_id, change)
         counters = updated.counters.model_copy(update={"child_runs": updated.counters.child_runs + 1})
@@ -140,12 +171,39 @@ def _release(epic: EpicRef, task_id: str) -> None:
         def change(t: EpicTask) -> None:
             t.state = "todo"
             t.claim = None
+            t.claimed_at = None
             t.attempts = max(0, t.attempts - 1)
         released = _with_task(current, task_id, change)
         counters = released.counters.model_copy(update={"child_runs": max(0, released.counters.child_runs - 1)})
         return released.model_copy(update={"counters": counters})
 
     _write(epic, change_state)
+
+
+def _block_stale(epic: EpicRef, task_ids: list[str], timeout_minutes: int) -> list[str]:
+    """Mark stale claims ``blocked``; return the ids that have not been pinged before."""
+    newly: list[str] = []
+
+    def block(current: EpicState) -> EpicState:
+        updated = current
+        for task_id in task_ids:
+            task = _task(updated, task_id)
+            if task is None or task.state != "in_progress":
+                continue
+
+            def change(t: EpicTask) -> None:
+                t.state = "blocked"
+                t.claim = None
+                t.claimed_at = None
+                t.notes.append(f"claim stale: no child report within {timeout_minutes} minutes")
+
+            updated = _with_task(updated, task_id, change)
+            if task_id not in current.pinged:
+                newly.append(task_id)
+        return updated.model_copy(update={"pinged": [*updated.pinged, *newly]})
+
+    _write(epic, block)
+    return newly
 
 
 def _note(epic: EpicRef, task_id: str, text: str) -> None:
@@ -165,10 +223,12 @@ def claim_and_send(epic: EpicRef, plan: DispatchPlan, lane: Lane, wake_id: str) 
         if task is None:
             continue
         payload = {
-            "workflow": CHILD_WORKFLOW,
+            # The run consumer reads the command from ``prompt_body``, the target from
+            # ``org_repo``/``issue_number`` and the lane owner from ``actor``.
+            "prompt_body": f"/nebuko run workflow --name {CHILD_WORKFLOW}",
+            "actor": epic.repo.split("/", 1)[0],
             "epic": str(epic),
             "task": task_id,
-            # The run consumer reads the target issue from these two keys.
             "org_repo": epic.repo,
             "issue_number": _child_issue(task, epic.repo),
         }
@@ -220,8 +280,16 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         status = collect_status(repo, number)
         merged = {row["id"] for row in status["refs"] if row.get("status") == "merged"}
-        plan = plan_dispatch(state, merged, limits, state.counters)
+        plan = plan_dispatch(state, merged, limits, state.counters, datetime.now(timezone.utc))
         started: list[str] = []
+        if plan.stale:
+            newly = _block_stale(epic, plan.stale, limits.claim_timeout_minutes)
+            if newly:
+                post_comment(repo, number, neutralise(
+                    f"Child run for {', '.join(newly)} did not report back within "
+                    f"{limits.claim_timeout_minutes} minutes. The task is blocked; set it back to "
+                    "`todo` on the dashboard to retry."
+                ))
         if plan.start:
             started = claim_and_send(epic, plan, resolve_lane(os.environ), wake_id)
         if plan.stop_reason and not state.halted and not state.limit_notified:
