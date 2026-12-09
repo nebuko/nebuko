@@ -11,6 +11,9 @@ Canonical actions (issue #635):
                    issue #789; a dotted ``a.b`` selector descends into mounted
                    sub-workflows, issue #822), ``--config`` optional (select the
                    agent config for this run only, issue #1389)
+                   or resource ``agent`` — a standalone agent run, the same
+                   operation as an ``@@<agent>`` mention; ``--name`` required,
+                   ``--task`` optional, ``--config`` optional
   - ``resume``     no resource — resume the held step; ``--feedback`` optional
   - ``force-step`` resource ``step`` — jump to a step; ``--name`` required
                    (dotted ``a.b`` selectors accepted, issue #822)
@@ -48,7 +51,7 @@ deliberately do not parse.
 
 import re
 from dataclasses import dataclass
-from typing import Dict, List, Literal, Optional, Set, Tuple
+from typing import Dict, FrozenSet, List, Literal, Optional, Set, Tuple
 
 from nebuko.engine.lib.config import brand
 
@@ -62,8 +65,9 @@ __all__ = [
     "parse_command",
     "parse_workflow_command",
     "ACTIONS",
-    "RESOURCE_BY_ACTION",
+    "RESOURCES_BY_ACTION",
     "FLAGS_BY_ACTION",
+    "FLAGS_BY_RESOURCE",
     "COMMAND_REGISTRY",
     "CommentIntent",
     "CommentKind",
@@ -140,14 +144,16 @@ ACTIONS: Tuple[str, ...] = (
     "reject",
 )
 
-RESOURCE_BY_ACTION: Dict[str, Optional[str]] = {
-    "run": "workflow",
-    "force-step": "step",
-    "resume": None,
-    "delete": "comments",
-    "update": "circuit-breaker",
-    "approve": "gate",
-    "reject": "gate",
+#: Resources each action accepts (empty ⇒ no resource token). ``run`` takes
+#: either a ``workflow`` or a standalone ``agent`` (issue #1573).
+RESOURCES_BY_ACTION: Dict[str, FrozenSet[str]] = {
+    "run": frozenset({"workflow", "agent"}),
+    "force-step": frozenset({"step"}),
+    "resume": frozenset(),
+    "delete": frozenset({"comments"}),
+    "update": frozenset({"circuit-breaker"}),
+    "approve": frozenset({"gate"}),
+    "reject": frozenset({"gate"}),
 }
 
 FLAGS_BY_ACTION: Dict[str, Set[str]] = {
@@ -158,6 +164,13 @@ FLAGS_BY_ACTION: Dict[str, Set[str]] = {
     "update": {"value"},
     "approve": {"feedback", "personal", "project"},
     "reject": {"feedback", "personal", "project"},
+}
+
+#: Per-resource flag grammar where it differs from ``FLAGS_BY_ACTION``
+#: (issue #1573). ``("run", "workflow")`` is the action's own set.
+FLAGS_BY_RESOURCE: Dict[Tuple[str, str], Set[str]] = {
+    ("run", "workflow"): FLAGS_BY_ACTION["run"],
+    ("run", "agent"): {"name", "config", "task", "personal", "project"},
 }
 
 #: Valueless lane flags (issue #1479). Accepted only where ``FLAGS_BY_ACTION``
@@ -202,9 +215,14 @@ _REQUIRED_FLAGS: Dict[str, str] = {
     "update": "value",
 }
 
+#: Required flags per (action, resource) (issue #1573).
+_REQUIRED_FLAGS_BY_RESOURCE: Dict[Tuple[str, str], str] = {
+    ("run", "agent"): "name",
+}
+
 #: Flags whose value consumes all tokens up to the next ``--`` token or the
 #: end of line (multi-word, e.g. ``--feedback fix the bug``).
-_MULTIWORD_FLAGS = {"feedback"}
+_MULTIWORD_FLAGS = {"feedback", "task"}
 
 #: Per-action flags whose value must be all digits (issue #644). A
 #: non-numeric value makes the command malformed (⇒ None).
@@ -300,7 +318,7 @@ def _strip_engine_bookkeeping(text: str) -> str:
 
 
 def _parse_flags(
-    tokens: List[str], action: str, continuation: str = ""
+    tokens: List[str], action: str, continuation: str = "", resource: Optional[str] = None
 ) -> Tuple[Optional[Dict[str, str]], Optional[CommandDetail], Optional[str]]:
     """Parse ``--flag value`` pairs into a dict.
 
@@ -308,7 +326,7 @@ def _parse_flags(
     naming the first grammar violation and the offending token so
     :func:`parse_command` can report it.
     """
-    flags = FLAGS_BY_ACTION[action]
+    flags = FLAGS_BY_RESOURCE.get((action, resource or ""), FLAGS_BY_ACTION[action])
     params: Dict[str, str] = {}
     i = 0
     while i < len(tokens):
@@ -353,11 +371,18 @@ def _parse_flags(
 #: Per-action usage hints surfaced to a human whose command is malformed
 #: (issue #804). Keyed by the invoked action (so the ``clean`` alias keeps its
 #: own spelling) with the grammar action as fallback.
+_USAGE_RUN_WORKFLOW = (
+    "/nebuko run workflow --name <workflow> [--step <step[.step...]>] "
+    "[--config <agent-config>]"
+)
+_USAGE_RUN_AGENT = (
+    "/nebuko run agent --name <agent> [--config <agent-config>] [--task <text>]"
+)
+#: Usage for a ``run`` whose resource token is missing or unrecognized (issue #1573).
+_USAGE_RUN_BOTH = f"{_USAGE_RUN_WORKFLOW} or {_USAGE_RUN_AGENT}"
+
 _USAGE_BY_ACTION: Dict[str, str] = {
-    "run": (
-        "/nebuko run workflow --name <workflow> [--step <step[.step...]>] "
-        "[--config <agent-config>]"
-    ),
+    "run": _USAGE_RUN_WORKFLOW,
     "resume": "/nebuko resume [--feedback <text>]",
     "force-step": "/nebuko force-step step --name <step[.step...]>",
     "delete": "/nebuko delete comments [--issue <number>] [--from <comment-id>]",
@@ -383,8 +408,12 @@ _USAGE_UNKNOWN_COMMAND = (
 )
 
 
-def _usage_for(action: Optional[str], grammar_action: Optional[str]) -> str:
+def _usage_for(
+    action: Optional[str], grammar_action: Optional[str], resource: Optional[str] = None
+) -> str:
     """Best available correction hint for a malformed invocation."""
+    if grammar_action == "run" and resource == "agent":
+        return _USAGE_RUN_AGENT
     return (
         _USAGE_BY_ACTION.get(action or "")
         or _USAGE_BY_ACTION.get(grammar_action or "")
@@ -412,13 +441,16 @@ def _malformed_result(
     action: Optional[str] = None,
     grammar_action: Optional[str] = None,
     offender: Optional[str] = None,
+    resource: Optional[str] = None,
+    usage_override: Optional[str] = None,
 ) -> CommandParseResult:
     """A ``malformed`` parse result carrying its detail + usage hint.
 
     ``offender`` names the offending flag so the reply says which one was
-    rejected, not only the usage line (issue #1553).
+    rejected, not only the usage line (issue #1553). ``resource`` picks the
+    usage of a resource-specific form (issue #1573).
     """
-    usage = _usage_for(action, grammar_action)
+    usage = usage_override or _usage_for(action, grammar_action, resource)
     note = _offender_note(detail, offender) if offender else ""
     if note:
         usage = f"{note}. Usage: {usage}"
@@ -467,32 +499,44 @@ def parse_command(trigger_body: str) -> CommandParseResult:
     if grammar_action not in ACTIONS:
         return _malformed_result("unknown_action", action, grammar_action)
     i = 1
-    expected_resource = RESOURCE_BY_ACTION[grammar_action]
-    if expected_resource is not None:
+    resources = RESOURCES_BY_ACTION[grammar_action]
+    # ``run`` names both of its resources in the hint: the resource is unknown here.
+    run_usage = _USAGE_RUN_BOTH if grammar_action == "run" else None
+    resource: Optional[str] = None
+    if resources:
         if i >= len(tokens):
-            return _malformed_result("unknown_resource", action, grammar_action)
+            return _malformed_result(
+                "unknown_resource", action, grammar_action, usage_override=run_usage
+            )
         # Normalize alias spellings (e.g. ``circuit_breaker``) to the canonical
         # resource token before validating (issue #839).
         resource_token = _RESOURCE_ALIASES.get(tokens[i], tokens[i])
-        if resource_token != expected_resource:
-            return _malformed_result("unknown_resource", action, grammar_action)
+        if resource_token not in resources:
+            return _malformed_result(
+                "unknown_resource", action, grammar_action, usage_override=run_usage
+            )
+        resource = resource_token
         i += 1
-    params, detail, offender = _parse_flags(tokens[i:], grammar_action, source.continuation)
+    params, detail, offender = _parse_flags(
+        tokens[i:], grammar_action, source.continuation, resource
+    )
     if params is None:
         return _malformed_result(
-            detail or "unknown_flag", action, grammar_action, offender
+            detail or "unknown_flag", action, grammar_action, offender, resource
         )
     if not _numeric_flags_valid(params, grammar_action):
-        return _malformed_result("invalid_flag_value", action, grammar_action)
-    required = _REQUIRED_FLAGS.get(grammar_action)
+        return _malformed_result("invalid_flag_value", action, grammar_action, None, resource)
+    required = _REQUIRED_FLAGS_BY_RESOURCE.get(
+        (grammar_action, resource or ""), _REQUIRED_FLAGS.get(grammar_action)
+    )
     if required is not None and required not in params:
         return _malformed_result(
-            "missing_required_flag", action, grammar_action, f"--{required}"
+            "missing_required_flag", action, grammar_action, f"--{required}", resource
         )
     return CommandParseResult(
         status="valid",
         command=WorkflowCommand(
-            action=action, resource=expected_resource, params=params
+            action=action, resource=resource, params=params
         ),
         detail="ok",
         usage=None,
@@ -593,13 +637,6 @@ class CommentIntent:
     detail: Optional[str] = None  # @stub-protected
 
 
-#: Human ``@@mention`` agent triggers. Mirrors the marker grammar owned by
-#: ``features/parse_trigger``; kept local so this domain module has no
-#: dependency on the application layer (issue #679).
-_MENTION_RE = re.compile(
-    r"@@(?:architect|context|dev|review|po)"
-)
-
 #: CI machine-trigger tokens (mirrors ``features/parse_trigger``).
 _MACHINE_TRIGGER_RE = re.compile(
     r"<!--\s*bot-trigger\b"
@@ -608,7 +645,10 @@ _MACHINE_TRIGGER_RE = re.compile(
 
 def _has_agent_trigger(body: str) -> bool:
     """True when ``body`` carries an explicit agent trigger (issue #679)."""
-    return bool(_MENTION_RE.search(body) or _MACHINE_TRIGGER_RE.search(body))
+    # Imported lazily: ``features/parse_trigger`` imports this module.
+    from ...features.parse_trigger.parse_trigger import _mention_re
+
+    return bool(_mention_re().search(body) or _MACHINE_TRIGGER_RE.search(body))
 
 
 def _attempted_action(body: str) -> Optional[str]:

@@ -11,7 +11,7 @@ from nebuko.engine.lib.resolve_config.sub_domains.workflow_command.workflow_comm
     ACTIONS,
     COMMAND_REGISTRY,
     FLAGS_BY_ACTION,
-    RESOURCE_BY_ACTION,
+    RESOURCES_BY_ACTION,
     CommandGrammar,
     CommandParseResult,
     CommentIntent,
@@ -34,15 +34,15 @@ class TestTables:
             "reject",
         )
 
-    def test_resource_by_action(self):
-        assert RESOURCE_BY_ACTION == {
-            "run": "workflow",
-            "force-step": "step",
-            "resume": None,
-            "delete": "comments",
-            "update": "circuit-breaker",
-            "approve": "gate",
-            "reject": "gate",
+    def test_resources_by_action(self):
+        assert RESOURCES_BY_ACTION == {
+            "run": frozenset({"workflow", "agent"}),
+            "force-step": frozenset({"step"}),
+            "resume": frozenset(),
+            "delete": frozenset({"comments"}),
+            "update": frozenset({"circuit-breaker"}),
+            "approve": frozenset({"gate"}),
+            "reject": frozenset({"gate"}),
         }
 
     def test_flags_by_action(self):
@@ -832,3 +832,61 @@ class TestLaneFlags:
 
     def test_project_command_is_unaffected(self):
         assert classify_comment("/nebuko approve gate --project").kind == "command"
+
+
+class TestRunAgent:
+    """``/nebuko run agent --name <agent>`` is a standalone agent run (issue #1573)."""
+
+    def test_run_agent_valid(self):
+        result = parse_command("/nebuko run agent --name dev")
+        assert result.status == "valid"
+        assert result.command == WorkflowCommand(
+            action="run", resource="agent", params={"name": "dev"}
+        )
+
+    def test_run_agent_accepts_task_and_config(self):
+        result = parse_command("/nebuko run agent --name dev --config fast.yaml --task fix the bug")
+        assert result.status == "valid"
+        assert result.command.params == {
+            "name": "dev",
+            "config": "fast.yaml",
+            "task": "fix the bug",
+        }
+
+    def test_run_agent_missing_name(self):
+        result = parse_command("/nebuko run agent")
+        assert result.status == "malformed"
+        assert result.detail == "missing_required_flag"
+
+    def test_run_agent_missing_name_with_flags(self):
+        result = parse_command("/nebuko run agent --config fast.yaml")
+        assert result.detail == "missing_required_flag"
+        assert "/nebuko run agent --name <agent>" in result.usage
+
+    def test_run_agent_rejects_workflow_flags(self):
+        result = parse_command("/nebuko run agent --name dev --step design")
+        assert result.detail == "unknown_flag"
+        assert result.usage.endswith("/nebuko run agent --name <agent> [--config <agent-config>] [--task <text>]")
+
+    def test_run_unknown_resource_lists_both_forms(self):
+        result = parse_command("/nebuko run bogus --name x")
+        assert result.detail == "unknown_resource"
+        assert "/nebuko run workflow --name <workflow>" in result.usage
+        assert "/nebuko run agent --name <agent>" in result.usage
+
+    def test_run_workflow_unchanged(self):
+        result = parse_command("/nebuko run workflow --name default --step design")
+        assert result.status == "valid"
+        assert result.command == WorkflowCommand(
+            action="run", resource="workflow", params={"name": "default", "step": "design"}
+        )
+        bad = parse_command("/nebuko run workflow --bogus x")
+        assert bad.usage.endswith(
+            "/nebuko run workflow --name <workflow> [--step <step[.step...]>] "
+            "[--config <agent-config>]"
+        )
+
+    def test_run_agent_is_a_command_not_a_bot_trigger(self):
+        intent = classify_comment("/nebuko run agent --name dev")
+        assert intent.kind == "command"
+        assert intent.command == "run"
