@@ -509,6 +509,21 @@ def is_fresh_run(env: Mapping[str, str]) -> bool:
     )
 
 
+def is_run_command(env: Mapping[str, str]) -> bool:
+    """True when the trigger is a ``/nebuko run workflow`` with or without ``--step``.
+
+    Only the trigger comment of a run carries the command; the hand-off
+    invocations that follow it do not. A run always starts fresh (issue #1572),
+    so the previous state's routing is reset for this invocation only.
+    """
+    from nebuko.engine.lib.resolve_config.sub_domains.workflow_command.workflow_command import (
+        parse_workflow_command,
+    )
+
+    command = parse_workflow_command(env.get("TRIGGER_COMMENT_HEADER") or "")
+    return command is not None and command.action == "run" and command.resource == "workflow"
+
+
 def credential_owner_from_env(env: Mapping[str, str]) -> Optional[str]:
     """Read the per-user credential owner login from ``CLAUDE_CREDENTIAL_OWNER``.
 

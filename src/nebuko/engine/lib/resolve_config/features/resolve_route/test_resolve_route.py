@@ -333,7 +333,7 @@ class TestWorkflowCommandPrecedence:
         )
         assert config["task"] == "architect"
         assert config["config_workflow"] == "foo"
-        assert config["config_step"] == ""
+        assert config["config_step"] == "one"
 
     def test_run_step_unknown_step_fails_loudly(self, tmp_path):
         from nebuko.engine.lib.resolve_config.features.resolve_route.resolve_route import _resolve_human_path

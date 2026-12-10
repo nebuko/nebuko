@@ -523,6 +523,60 @@ class TestRun19Regression:
         ]
 
 
+class TestIssue1558EpicAfterEpicPlan:
+    """Issue #1572: the #1558 `run --name epic` entries replay with real steps."""
+
+    def _state(self):
+        from pathlib import Path
+
+        import nebuko.engine.lib.default_paths as default_paths
+
+        fixtures = Path(replay.__file__).parent / "fixtures"
+        state = load_state_from_text(
+            (fixtures / "workflow_state_issue1558_epic_after_epic_plan.json").read_text()
+        )
+        assert state is not None
+        shipped, local = default_paths.workflow_dirs()
+        return state, shipped, local
+
+    def test_run_entries_replay_without_empty_steps(self):
+        import nebuko.engine.lib.default_paths as default_paths
+
+        state, shipped, local = self._state()
+        rows = replay_entries(
+            state,
+            workflows_dir=shipped,
+            local_workflows_dir=local,
+            prompt_base=default_paths.config_dir("prompts", "PROMPT_BASE"),
+        )
+        assert all(r.step for r in rows)
+        assert [r.step for r in rows[9:]] == ["init_dashboard", "collect", "sync"]
+
+    def test_run_name_entry_is_modelled_as_run_trigger(self):
+        import nebuko.engine.lib.default_paths as default_paths
+
+        state, shipped, local = self._state()
+        prompt_base = default_paths.config_dir("prompts", "PROMPT_BASE")
+        # Entry 10 follows a finished epic-plan, so only a human run can start it.
+        row = replay.replay_entry(
+            state,
+            10,
+            workflows_dir=shipped,
+            prompt_base=prompt_base,
+            local_workflows_dir=local,
+        )
+        assert row.trigger_kind == "run"
+        assert row.resolved_step == "collect"
+        next_row = replay.replay_entries(
+            state,
+            workflows_dir=shipped,
+            prompt_base=prompt_base,
+            local_workflows_dir=local,
+            entries=[10],
+        )[0]
+        assert next_row.next_step == "sync"
+
+
 class TestIssue1543GateRejectionRerun:
     """Issue #1545: rejected gated plan re-runs were downgraded, and replay skipped them."""
 

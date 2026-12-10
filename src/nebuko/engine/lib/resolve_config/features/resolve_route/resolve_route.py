@@ -2168,8 +2168,12 @@ def _resolve_machine_trigger_path(
 
 
 def _agent_step_entry(step: "WorkflowStep") -> dict:
-    """Step-entry result for a plain ``agent`` step (issue #599)."""
-    return {"task": step.agent, "skip_reason": None}
+    """Step-entry result for a plain ``agent`` step (issue #599).
+
+    Names the step itself so an entry without a requested step still records it
+    (issue #1572).
+    """
+    return {"task": step.agent, "config_step": step.name, "skip_reason": None}
 
 
 def _script_step_entry(step: "WorkflowStep") -> dict:
@@ -2180,6 +2184,7 @@ def _script_step_entry(step: "WorkflowStep") -> dict:
     execution contract and the GHA pipeline runs the step's script directly.
     """
     return {
+        "config_step": step.name,
         "run_script": {
             "command": step.script.command,
             "args": step.script.to_process_env()["SCRIPT_ARGS"],

@@ -32,7 +32,7 @@ from .sub_domains.turn_outcome.turn_outcome import (
 )
 
 # Features
-from .features.build_state.build_state import build_state
+from .features.build_state.build_state import build_state, fresh_start
 from .step_output_record import StepOutputRecord
 from .features.to_json.to_json import state_to_json
 from .features.comment.to_git_comment import format_collapsed_section
@@ -70,6 +70,7 @@ from .workflow_state import (
     lane_binding_from_env,
     dispatch_actor_from_event,
     is_fresh_run,
+    is_run_command,
 )
 
 __all__ = [
@@ -99,6 +100,7 @@ __all__ = [
     "TurnStatus",
     # Features
     "build_state",
+    "fresh_start",
     "state_to_json",
     "format_collapsed_section",
     "extract_latest_state_from_comments",
@@ -123,4 +125,5 @@ __all__ = [
     "lane_binding_from_env",
     "dispatch_actor_from_event",
     "is_fresh_run",
+    "is_run_command",
 ]

@@ -51,7 +51,7 @@ import json
 import os
 import sys
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Iterator, Optional, Sequence
 
 from nebuko.engine.lib.complexity_governor.complexity_governor import (
@@ -112,6 +112,7 @@ _TRIGGER_MARKER = "<!-- bot-workflow-terminal -->"
 #: trigger body is not recorded, so it is reconstructed from the previous
 #: entry's state (see :func:`invocation_trigger`).
 _RESUME_TRIGGER = "/nebuko resume\n"
+_RUN_TRIGGER = "/nebuko run workflow --name {name}\n"
 _GATE_TRIGGERS = {
     "approved": "/nebuko approve gate\n",
     "rejected": "/nebuko reject gate\n",
@@ -460,6 +461,27 @@ class InvocationTrigger:
     note: str = ""
 
 
+def _run_trigger(state: WorkflowState, prev_state: WorkflowState) -> InvocationTrigger:
+    """A human ``/nebuko run workflow --name <wf>`` starting a fresh run.
+
+    The name is the state's latest workflow: a run that started after a
+    finished one is the only invocation a terminal state can be followed by.
+    """
+    return InvocationTrigger(
+        body=_RUN_TRIGGER.format(name=state.workflow)
+        + trigger_body_for(prev_state, bot_marker=False),
+        is_bot=False,
+        kind="run",
+    )
+
+
+def _is_terminal(result: dict[str, Any]) -> bool:
+    return (
+        result.get("SKIP_AGENT") == "true"
+        and result.get("REASON") == "Terminal step reached"
+    )
+
+
 def _is_human_only_halt(prev_state: WorkflowState) -> bool:
     """True when only a human ``/nebuko resume`` can start the next invocation.
 
@@ -673,6 +695,50 @@ def _next_agent(
     return ""
 
 
+def _resolve_trigger(
+    trigger: InvocationTrigger,
+    prompt_base: str,
+    workflows_dir: str,
+    local_workflows_dir: Optional[str],
+) -> dict[str, Any]:
+    with _gate_author_env(trigger.decision), _no_secret_preflight():
+        return resolve_config(
+            trigger.body,
+            prompt_base,
+            workflows_dir,
+            is_bot=trigger.is_bot,
+            local_workflows_dir=local_workflows_dir,
+        )
+
+
+def _recover_step(
+    state: WorkflowState, index: int, row: ReplayRow
+) -> WorkflowState:
+    """``state`` with a legacy empty history step filled from the replay.
+
+    Entries recorded with an empty step (issue #1558) cannot route the next
+    invocation. The replayed step is what the live run executed, so the later
+    entries are replayed against it.
+    """
+    entry = state.history[index]
+    if _entry_step(entry) or not row.resolved_step:
+        return state
+    position = list(entry.position or [])
+    if position:
+        position[-1] = position[-1].model_copy(
+            update={"workflow": state.workflow, "step": row.resolved_step}
+        )
+    recovered = entry.model_copy(
+        update={
+            "step": row.resolved_step,
+            "agent": row.resolved_agent or entry.agent,
+            "position": position,
+        }
+    )
+    history = [*state.history[:index], recovered, *state.history[index + 1 :]]
+    return state.model_copy(update={"history": history})
+
+
 def replay_entry(
     state: WorkflowState,
     index: int,
@@ -722,14 +788,12 @@ def replay_entry(
     assert prev_state is not None  # index > 0
     trigger = invocation_trigger(state, index, workflows_dir, local_workflows_dir)
     assert trigger is not None  # index > 0
-    with _gate_author_env(trigger.decision), _no_secret_preflight():
-        result = resolve_config(
-            trigger.body,
-            prompt_base,
-            workflows_dir,
-            is_bot=trigger.is_bot,
-            local_workflows_dir=local_workflows_dir,
-        )
+    result = _resolve_trigger(trigger, prompt_base, workflows_dir, local_workflows_dir)
+    if trigger.kind == "bot" and _is_terminal(result):
+        # The previous workflow finished, so no bot hop can have started this
+        # invocation: it was a human run command (issue #1572).
+        trigger = _run_trigger(state, prev_state)
+        result = _resolve_trigger(trigger, prompt_base, workflows_dir, local_workflows_dir)
 
     if result.get("SKIP_AGENT") == "true":
         skip_kind = result.get("SKIP_KIND", "")
@@ -752,8 +816,10 @@ def replay_entry(
             trigger="",
             rationale="",
             config_complexity=result.get("CONFIG_COMPLEXITY", ""),
-            next_step=recorded_next_step,
+            next_step=result.get("WORKFLOW_NEXT", "") or recorded_next_step,
             next_agent=recorded_next.agent if recorded_next else "",
+            resolved_step=result.get("WORKFLOW_STEP", ""),
+            resolved_agent=result.get("ROLE_NAME", ""),
             skip_kind=skip_kind,
             trigger_kind=trigger.kind,
             note=note,
@@ -824,16 +890,34 @@ def replay_entries(
     indices = (
         list(range(len(state.history))) if entries is None else list(entries)
     )
-    return [
-        replay_entry(
-            state,
+    # Replay in order so each recovered step feeds the entries after it.
+    # One entry past the last requested is replayed too: a skipped script step
+    # names no successor, so its next step is the following invocation's step.
+    last = min(max(indices, default=-1) + 1, len(state.history) - 1)
+    rows: dict[int, ReplayRow] = {}
+    current = state
+    for index in range(last + 1):
+        row = replay_entry(
+            current,
             index,
             workflows_dir=workflows_dir,
             prompt_base=prompt_base,
             local_workflows_dir=local_workflows_dir,
         )
-        for index in indices
-    ]
+        rows[index] = row
+        current = _recover_step(current, index, row)
+    out = []
+    for index in indices:
+        row = rows[index]
+        if not _entry_step(state.history[index]):
+            row = replace(
+                row,
+                step=row.resolved_step,
+                next_step=row.next_step
+                or (rows[index + 1].resolved_step if index + 1 in rows else ""),
+            )
+        out.append(row)
+    return out
 
 
 # ── Policy provenance ─────────────────────────────────────────────────────
