@@ -97,7 +97,7 @@ agents:
     temperature: 0.3
     prompt_file: "defaults/prompts/session.md"
     skills:
-      - inject: ["call-agent", "planning"]
+      - inject: ["planning"]
       - discover: ["complexity", "posting-contract"]
     tools: ["read", "edit", "write", "think", "finish", "finalize", "complexity_review", "fetch_comment_bodies"]
     history: "full"
