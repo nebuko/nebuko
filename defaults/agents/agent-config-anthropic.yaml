@@ -43,8 +43,12 @@ mcp_servers:
       BRAVE_API_KEY: "BRAVE_API_KEY"
 
 # ── Agents: role → model + prompt + skills + tools ──
-# Claude Code owns its tools; the `tools` lists below only mirror the roles of the
-# other profiles and are ignored by this backend.
+# Claude Code does not own the tool surface: `tools` is enforced. Each declared
+# name maps to a Claude Code built-in (terminal→Bash, read→Read, edit→Edit,
+# write→Write, task_tracker→TodoWrite), exported as the SDK `tools` +
+# `allowed_tools` list; a name outside that map and outside the engine MCP
+# server's tool set is not callable at all (see `harness/claude_code.py`,
+# `_declared_tools`). An agent that does not list `terminal` gets no Bash.
 agents:
   architect:
     backend: "claude-code"
@@ -103,3 +107,21 @@ agents:
     skills:
       - inject: ["call-agent", "issue-refinement", "complexity", "posting-contract"]
     tools: ["think", "finish", "finalize", "complexity_review"]
+
+  session:
+    backend: "claude-code"
+    model: "${llms.claude-sonnet}"
+    role: "Free-form collaborator — reads the whole thread and the repo, edits files and answers in the thread."
+    temperature: 0.3
+    prompt_file: "defaults/prompts/session.md"
+    skills:
+      - inject: ["call-agent", "complexity", "posting-contract"]
+    tools: ["read", "edit", "write", "think", "finish", "finalize", "complexity_review", "fetch_comment_bodies"]
+    history: "full"
+    complexity_overrides:
+      low:
+        model: "${llms.claude-sonnet}"
+        reasoning_effort: "low"
+      high:
+        model: "${llms.claude-opus}"
+        temperature: 0.5

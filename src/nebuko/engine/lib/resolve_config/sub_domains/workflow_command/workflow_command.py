@@ -170,7 +170,7 @@ FLAGS_BY_ACTION: Dict[str, Set[str]] = {
 #: (issue #1573). ``("run", "workflow")`` is the action's own set.
 FLAGS_BY_RESOURCE: Dict[Tuple[str, str], Set[str]] = {
     ("run", "workflow"): FLAGS_BY_ACTION["run"],
-    ("run", "agent"): {"name", "config", "task", "personal", "project"},
+    ("run", "agent"): {"name", "config", "task", "history", "personal", "project"},
 }
 
 #: Valueless lane flags (issue #1479). Accepted only where ``FLAGS_BY_ACTION``
@@ -223,6 +223,12 @@ _REQUIRED_FLAGS_BY_RESOURCE: Dict[Tuple[str, str], str] = {
 #: Flags whose value consumes all tokens up to the next ``--`` token or the
 #: end of line (multi-word, e.g. ``--feedback fix the bug``).
 _MULTIWORD_FLAGS = {"feedback", "task"}
+
+#: Flags whose value must be one of a fixed set; a different value makes the
+#: command malformed (issue #1577: ``--history last|full``).
+_CHOICES_BY_FLAG: Dict[str, FrozenSet[str]] = {
+    "history": frozenset({"last", "full"}),
+}
 
 #: Per-action flags whose value must be all digits (issue #644). A
 #: non-numeric value makes the command malformed (⇒ None).
@@ -376,7 +382,8 @@ _USAGE_RUN_WORKFLOW = (
     "[--config <agent-config>]"
 )
 _USAGE_RUN_AGENT = (
-    "/nebuko run agent --name <agent> [--config <agent-config>] [--task <text>]"
+    "/nebuko run agent --name <agent> [--config <agent-config>] [--task <text>] "
+    "[--history last|full]"
 )
 #: Usage for a ``run`` whose resource token is missing or unrecognized (issue #1573).
 _USAGE_RUN_BOTH = f"{_USAGE_RUN_WORKFLOW} or {_USAGE_RUN_AGENT}"
@@ -526,6 +533,11 @@ def parse_command(trigger_body: str) -> CommandParseResult:
         )
     if not _numeric_flags_valid(params, grammar_action):
         return _malformed_result("invalid_flag_value", action, grammar_action, None, resource)
+    for flag, choices in _CHOICES_BY_FLAG.items():
+        if flag in params and params[flag] not in choices:
+            return _malformed_result(
+                "invalid_flag_value", action, grammar_action, f"--{flag}", resource
+            )
     required = _REQUIRED_FLAGS_BY_RESOURCE.get(
         (grammar_action, resource or ""), _REQUIRED_FLAGS.get(grammar_action)
     )

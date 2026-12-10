@@ -22,9 +22,12 @@ class TriggerCommands:
         workflow_command: Parsed /nebuko <action> <resource> --flag value
             command, or None when the first line does not parse as one.
         debug: True if DEBUG=true was found in the body.
+        history: ``"last"`` / ``"full"`` from an ``@@agent --history`` mention
+            (issue #1577), or None when the body names no mode.
     """
 
     is_bot: bool
     mention_agent: Optional[str]
     workflow_command: Optional[WorkflowCommand]
     debug: bool
+    history: Optional[str] = None

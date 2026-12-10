@@ -44,10 +44,13 @@ __all__ = [
     "StepContextSpec",
     "WorkflowPathEntry",
     "allowed_kinds",
+    "DEFAULT_FULL_HISTORY_CHARS",
+    "DEFAULT_FULL_HISTORY_MAX_ENTRIES",
     "default_inputs",
     "render_unverified_appendix",
     "resolve_selection",
     "select_context",
+    "select_full_history",
 ]
 
 
@@ -77,6 +80,8 @@ class InjectionMode:
     DECLARED = "declared"
     DEFAULT_LAST = "default_last"
     CONDITIONAL = "conditional"
+    #: Single-agent runs with ``history: full`` (issue #1577).
+    FULL = "full_history"
 
 
 @dataclass(frozen=True)
@@ -151,6 +156,8 @@ class SelectionResult:
     mode: str
     entries: list[ContextEntry]
     missing: list[ContextInput] = field(default_factory=list)
+    #: Earlier entries the full-history character budget dropped.
+    omitted: int = 0
 
 
 def allowed_kinds(inputs: Sequence[ContextInput] | None) -> frozenset[str]:
@@ -334,6 +341,72 @@ def resolve_selection(
         ordered = sorted(entries, key=lambda entry: entry.sequence)
         return SelectionResult(InjectionMode.DEFAULT_LAST, _select_default_last(ordered), [])
     return select_context(path, spec, entries)
+
+
+#: Character budget for ``history: full`` (issue #1577). Measured on
+#: ``len(ContextEntry.body)``: a bot comment on this repo is 14-50 KB, so an
+#: entry count cannot bound the prompt. 200k characters is roughly 50k tokens
+#: at 4 chars/token, a quarter of a 200k-token window, which leaves room for
+#: the role prompt, the step prompt and the repo work the agent does.
+DEFAULT_FULL_HISTORY_CHARS = 200_000
+
+#: Secondary guard only: a thread of thousands of tiny entries must still fit
+#: an entry count. The character budget is the real bound.
+DEFAULT_FULL_HISTORY_MAX_ENTRIES = 200
+
+
+def select_full_history(
+    entries: Sequence[ContextEntry],
+    *,
+    char_budget: int = DEFAULT_FULL_HISTORY_CHARS,
+    max_entries: int = DEFAULT_FULL_HISTORY_MAX_ENTRIES,
+) -> SelectionResult:
+    """Every injectable entry, newest-first within a character budget (#1577).
+
+    Engine bookkeeping (``ContextKind.FORBIDDEN``) never appears, a failed
+    answer is skipped, a split answer is injected once (``_dedup``) and an
+    untrusted human row is left to the one-line unverified appendix (#872), as
+    ``_select_default_last`` does. The oldest entries fall out first; the issue
+    body and the latest human comment are always kept, and the count of the
+    dropped entries rides on :attr:`SelectionResult.omitted` so the prompt can
+    say what it left out. Output stays in thread (chronological) order.
+    """
+    ordered = sorted(entries, key=lambda entry: entry.sequence)
+    eligible = _dedup(
+        [
+            entry
+            for entry in ordered
+            if entry.kind in ContextKind.INJECTABLE
+            and entry.kind not in ContextKind.FORBIDDEN
+            and not entry.failed
+            and (entry.trusted or entry.kind == ContextKind.AGENT_OUTPUT)
+        ]
+    )
+    issue_body = next(
+        (entry for entry in reversed(eligible) if entry.kind == ContextKind.ISSUE_BODY),
+        None,
+    )
+    latest_human = next(
+        (entry for entry in reversed(eligible) if entry.kind == ContextKind.HUMAN_COMMENT),
+        None,
+    )
+    mandated = {id(entry) for entry in (issue_body, latest_human) if entry is not None}
+    kept: list[ContextEntry] = []
+    used = 0
+    optional = 0
+    for entry in reversed(eligible):
+        is_mandated = id(entry) in mandated
+        if not is_mandated and (
+            optional >= max_entries or used + len(entry.body) > char_budget
+        ):
+            continue
+        kept.append(entry)
+        used += len(entry.body)
+        if not is_mandated:
+            optional += 1
+    omitted = len(eligible) - len(kept)
+    kept.sort(key=lambda entry: entry.sequence)
+    return SelectionResult(InjectionMode.FULL, kept, [], omitted)
 
 
 def _one_line(text: str, limit: int = 200) -> str:
