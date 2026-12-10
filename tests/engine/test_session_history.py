@@ -177,9 +177,13 @@ def _prompt_dirs(tmp_path):
 
 @pytest.fixture
 def shipped_config(monkeypatch):
+    import nebuko.engine.lib.resolve_config.features.parse_trigger.parse_trigger as parse_trigger
+
+    # The @@ mention regex is cached once from the roster; a roster built by
+    # another test (no `session`) would otherwise stick for the whole run.
+    # Assigned directly, not via monkeypatch, so teardown leaves it None.
+    parse_trigger._mention_re_cache = None
     monkeypatch.setenv("AGENT_CONFIG_PATH", str(ANTHROPIC))
-    # The roster map is fixed at import time, before a test can set the env.
-    # Several modules import the map by name, so patch every holder.
     import nebuko.engine.lib.resolve_workflow as resolve_workflow
     from nebuko.engine.lib.resolve_config.features.build_result import (
         build_result,
@@ -194,6 +198,8 @@ def shipped_config(monkeypatch):
     # A personal snapshot left by another test would replace the shipped config.
     monkeypatch.setattr(agent_config_resolver, "_CURRENT_SNAPSHOT", None)
     monkeypatch.delenv(agent_config_resolver.PERSONAL_SNAPSHOT_ENV, raising=False)
+    yield
+    parse_trigger._mention_re_cache = None
 
 
 class TestPrecedence:

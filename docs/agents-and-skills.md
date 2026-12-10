@@ -28,6 +28,13 @@ no code or prompt edit required.
 | `architect` | Principal software engineer — analysis, architecture, planning, and delegation; never writes code | think, finish | `architect.md` | analyze, plan, architect, spec gates |
 | `context` | Read-only context collector | terminal, file_editor, task_tracker, think, finish | `context.md` | context, context_architect |
 | `dev` | Implementation engineer — writes code, runs tests, manages branches, commits, and PRs | terminal, file_editor, task_tracker, think, finish | `dev.md` | implement, scaffold, sub_clean, final_fix |
+| `session` | Free-form collaborator on the whole thread (Sonnet, Opus on `high`); reads, edits and writes files, no terminal; `history: full` | file_editor, think, finish, finalize | `session.md` | `@@session`, `nebuko run agent --name session` |
+
+`session` edits are committed and pushed by the engine's existing git-session
+guard after the agent phase. With no scaffolded branch (`expected_branch=""`) the
+guard commits and pushes on the current feature branch, and refuses with
+`refusing to push the base branch ...` when the checkout is on the base branch.
+Pass `--history last|full` to override the agent config's `history` value.
 | `review` | Code and plan reviewer — approves/rejects round by round; runs issue retrospectives | think, finish | `review.md` | review, stub_review, final_review |
 | `po` | Product owner — WHEN/IF/THEN specs and issue refinement | think, finish | `po.md` | spec (spec-driven), issue refinement |
 
