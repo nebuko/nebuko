@@ -1,0 +1,161 @@
+# Epic child workflow (phase 2 of #1543): the default chain without the plan gate.
+# The epic's approval covers the plan, which is still posted for the record.
+# Started by the epic `dispatch` step; ends in review approval or a hold, which wakes the epic.
+
+name: epic-task
+description: "Epic child workflow: analyze → context → plan → implement → git_diff → run_tests → review, without the plan gate"
+
+steps:
+  - name: analyze
+    agent: architect
+    complexity: low
+    prompt: |
+      Analysis turn: a human issue or request just arrives. Before writing the
+      context request, think (`think` tool) through:
+      1. Sketch 2–3 candidate approaches, one line each. No plan yet.
+      2. List the external facts each approach depends on (build vs buy,
+         versions, capabilities, limits and pricing).
+      3. Think in opposites: for the preferred approach, state what you would
+         expect to find if it were WRONG, and ask @@cort confirm or refute that.
+      4. Keep only claims whose `if_wrong` would actually change the plan
+         (max 3 at low complexity, 5 medium, 8 high; at least one third must
+         be refuting claims).
+      5. Treat every version, price and limit as unverified until @@context
+         confirms it from a registry or the vendor's official page.
+      - Attach these as `agent_call.verify` (list of {id: "C1", claim, kind:
+        "support"|"refute", category: build_vs_buy|version|capability|
+        limits_pricing|alternatives|compatibility, if_wrong}) on the hand-off.
+        Never include the draft plan in the task — the claims are checked
+        independently of it.
+      - Estimate complexity: `high` for architectural changes or many subsystems, `low` for a narrow change, otherwise omit it (@@context defaults to medium).
+      - Delegate to @@context in the SAME turn, and end with the typed hand-off:
+        finalize(
+          report="…this step's report…",
+          turn_outcome={
+            "appreciation": "approved",
+            "complexity": "low",            # optional: omit to inherit the step's
+            "agent_call": {"agent_name": "context", "task": "…exact files/facts to collect…", "verify": [{"id": "C1", "claim": "…", "kind": "refute", "category": "version", "if_wrong": "…what changes in the plan…"}]},
+          },
+        )
+        Without turn_outcome.agent_call the hand-off is lost: the engine routes typed calls only.
+      - Write the `requirements` field as the ledger table (header `ID | Kind | Statement | Source | Origin`, one R/K/NG/Q row per requirement); a report without ledger rows is refused.
+      - Do not plan yet. The engine's closing turn asks only for this step's report (the context request): the delegate has not run yet, so there is nothing to plan from.
+      - A rejected tool call is a call-shape error, not the delegate's answer — fix the call and retry it.
+    # The full Planning skill is injected on the role prompt's agent config; on
+    # this analysis step it is demoted to a catalog entry so the plan template
+    # cannot be mistaken for this step's artifact (issue #1054).
+    skill:
+      - discover: ["planning"]
+    next: context
+    output:
+      fields:
+        - name: headline
+          title: true
+          description: One-line summary of the request and the analysis.
+        - name: context_request
+          collapsed: true
+          required: true
+          description: What @@context must collect (files, docs, facts). Copy this verbatim into `agent_call.task` of the finalize hand-off.
+        - name: assumptions
+          required: false
+          description: Defaults you will proceed with if context is thin.
+        - name: requirements
+          collapsed: true
+          required: true
+          description: The requirements ledger, a markdown table with the header `ID | Kind | Statement | Source | Origin` (Kind is requirement, constraint, non-goal or quality goal; IDs R, K, NG, Q). Every later step references these IDs.
+
+  - name: context
+    agent: context
+    next: plan
+
+  - name: plan
+    agent: architect
+    inputs:
+      requirements:
+        ref: analyze.requirements
+        required: false
+    prompt: |
+      Planning turn: @@context has returned. Follow the Planning skill: emit the single planning artifact (or revise it if your context carries reviewer feedback), then end with `finalize(turn_outcome={appreciation:'approved', complexity:…})` on the same turn.
+    next: implement
+    conditions:
+      - on_result: approved
+        next: implement
+      - on_result: rejected
+        next: context
+    output:
+      fields:
+        - name: headline
+          title: true
+          description: One-line summary of the plan.
+        - name: decision
+          description: The chosen approach and the key rulings.
+        - name: coverage
+          required: true
+          description: One row per ledger ID → the plan decision/step that covers it and the test or check that will verify it.
+        - name: questions
+          required: false
+          description: Open questions for the reviewer.
+
+  - name: implement
+    agent: dev
+    next: git_diff
+
+  # The engine runs the diff and the repo's tests so review gets evidence the dev
+  # agent did not write. `base_branch` and `test_command` come from
+  # `.nebuko/nebuko.yaml`; see dev-review-loop.yaml for the same steps.
+  - name: git_diff
+    script:
+      command: "sh"
+      env:
+        NEBUKO_MERGE_MAIN: "0"
+      args:
+        - "-c"
+        - >-
+          [ -n "${NEBUKO_BASE_SHA:-}" ] || { echo "base commit of ${NEBUKO_BASE_BRANCH:-main} could not be resolved; no diff was taken" >&2; exit 1; };
+          git --no-pager diff --stat "$NEBUKO_BASE_SHA...HEAD" &&
+          git --no-pager diff "$NEBUKO_BASE_SHA...HEAD"
+    conditions:
+      - on_result: default
+        next: run_tests
+
+  - name: run_tests
+    script:
+      command: "sh"
+      env:
+        NEBUKO_MERGE_MAIN: "0"
+      args:
+        - "-c"
+        - >-
+          case "$(printf '%s' "${NEBUKO_TEST_COMMAND:-}" | tr -d '[:space:]')" in
+          "") if [ -n "${NEBUKO_MANIFEST_NOTE:-}" ]; then echo "$NEBUKO_MANIFEST_NOTE"; else echo "no test_command configured in .nebuko/nebuko.yaml"; fi; exit 0 ;;
+          esac;
+          eval "$NEBUKO_TEST_COMMAND"
+      timeout_minutes: 20
+    conditions:
+      - on_result: default
+        next: review
+
+  - name: review
+    agent: review
+    inputs: [implement, git_diff, run_tests]
+    prompt: |
+      `git_diff` and `run_tests` were run by the engine: trust them over any
+      claim in `implement`, and check that their `head` matches. A failed
+      `run_tests` is a finding. Call a failure pre-existing only with proof: say
+      how you know, by a run of that test on the base branch and its result.
+      If `run_tests` shows no test run ("no test_command configured" or
+      "no test_command was checked"), there is no test evidence: say so, and
+      do not claim the tests passed.
+      Do not run the whole test suite yourself when `run_tests` exists.
+      Long output is truncated in the middle, so read the branch for what's cut.
+
+      Engine facts first: if the previous step's context carries an
+      `engine_failure` entry, a missing diff or missing commits are an ENGINE
+      failure (the run crashed after publishing; the branch was never pushed),
+      not agent fabrication — report it as such and do not route it to `plan`;
+      ask for the step to be re-run instead.
+    conditions:
+      - on_result: approved
+        next: null
+      - on_result: rejected
+        next: implement

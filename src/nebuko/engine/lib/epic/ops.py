@@ -176,8 +176,6 @@ class OpApplier:
         errors.extend(_dependency_errors(tasks, order))
         if errors:
             raise OpRejected(errors)
-        return EpicState(
-            v=state.v,
-            tasks=[tasks[task_id] for task_id in order],
-            dropped=dropped,
+        return state.model_copy(
+            update={"tasks": [tasks[task_id] for task_id in order], "dropped": dropped}
         )

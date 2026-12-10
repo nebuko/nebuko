@@ -79,6 +79,42 @@ guard, not by this workflow. The run then ends without writing the dashboard,
 and the last rejection stays visible in the thread. Fix the ops or the epic
 body, then start the run again.
 
+## Autonomous mode (phase 2)
+
+After the plan approval the engine starts the children itself. A human still
+approves the plan and merges each child PR.
+
+- **`epic-task`** (`defaults/workflows/epic-task.yaml`) is the default chain
+  without the plan gate. The plan is posted for the record.
+- **`dispatch`** (last step of `epic`) does nothing unless `epic.autonomous: true`
+  is set in `.nebuko/nebuko.yaml`. When enabled, it claims each task that is `todo`, has every
+  dependency's PR merged, and fits `max_concurrent`. It writes the task as
+  `in_progress` with a claim, then dispatches the child through the lane. The
+  payload carries `org_repo` and `issue_number`, the task's issue. A failed send
+  releases the claim. A task whose ref is outside the epic's repo is never claimed.
+  A wake id already in `wakes` is skipped. A claim older than
+  `claim_timeout_minutes` (180) is stale: the task is marked `blocked` and the
+  epic posts one ping naming it. Stale claims hold no capacity.
+- **Lanes** (`epic/lane.py`). On a personal repo the dispatch goes through the
+  token broker (`NEBUKO_BROKER_URL`, OIDC from the runner). On a user repo it is
+  `repository_dispatch` on the project repo. Tokens are never logged.
+- **Limits** (`epic:` in `.nebuko/nebuko.yaml`): `max_child_runs` (20) is the
+  only budget that stops dispatch today. `max_child_runs`, `max_concurrent` (2),
+  `max_attempts_per_task` (5) and `max_review_rounds` (4) are configured;
+  `max_agent_turns` (400) and `max_cost_usd` are read but not enforced, because
+  the epic does not record their totals yet. When `max_child_runs` is reached,
+  `dispatch` posts one notice with the totals and starts nothing more.
+
+Not yet wired: the `epic-wake` trigger and per-epic concurrency (a workflow
+patch), the continuation of children that stop mechanically, the blocked ping,
+the `/nebuko stop` action and limit resets on resume, the broker endpoint with
+its refusal checks (token-broker repo), and the epic context in the child's
+prompt (the epic link, architecture section and dependency refs). The child
+run consumer reads the command from `prompt_body`
+(`/nebuko run workflow --name epic-task`), `org_repo`, `issue_number` and `actor`.
+Until these land, a human must still
+start a child that stops or holds, and run `epic` again.
+
 ## Limits
 
 - **Single repo only** until #1407 lands. The broker token covers only the
@@ -88,8 +124,14 @@ body, then start the run again.
   repo is not created. It becomes a text proposal in the step output, and its
   dashboard row has ref `<repo> (proposal)`. `collect` does not read proposal
   rows.
-- **No dispatch.** `epic-plan` does not start child runs. `epic` does not start
-  the `epic-task` workflow. Both are phase 2.
+- **Autonomy is opt-in and incomplete.** `epic` ends with a `dispatch` step that
+  starts the `epic-task` child for each ready task only when `epic.autonomous` is
+  true. Wakes, continuation, the stop command and the broker endpoint are not wired
+  yet (see Autonomous mode). Agent turns and cost are not recorded, so only
+  `max_child_runs` can stop dispatch today. The claim is not atomic: two wakes
+  running at the same moment can both start a task. Sequential wakes are
+  deduplicated by wake id. Serialising wakes per epic needs a `concurrency:`
+  group on the wake path in `nebuko-workflow.yaml`, which is a workflow patch.
 - **No integration branch.** Child PRs do not target `epic/<N>` and there is no
   final review PR. Both are phase 3.
 - **Thread noise.** Each script step posts a start notice and a completion
@@ -105,8 +147,9 @@ body, then start the run again.
 
 - `src/nebuko/engine/lib/epic/`: `state.py`, `region.py`, `ops.py`, `collect.py`,
   `apply.py`, `target.py`, `plan.py`, `issues.py`, `create_issues.py`,
-  `init_dashboard.py`
+  `init_dashboard.py`, `limits.py`, `lane.py`, `dispatch.py`
 - `src/nebuko/engine/lib/plan_artifact.py` (`epic_plan` validator)
 - `defaults/workflows/epic.yaml`
 - `defaults/workflows/epic-plan.yaml`
+- `defaults/workflows/epic-task.yaml`
 - `defaults/skills/epic-tracking.md`
