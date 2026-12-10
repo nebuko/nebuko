@@ -20,7 +20,7 @@ from nebuko.engine.lib.config import (
     WorkflowPosition,
     StepPath,
     StepRef,
-    load_agent_names,
+    load_agent_roster,
 )
 from nebuko.engine.lib.resolve_workflow import (
     resolve_next_from_workflow,
@@ -2461,10 +2461,14 @@ def _resolve_agent_run(agent_name: str) -> tuple[str, Optional[str]]:
     fallback, so both name the same agent the same way (issue #1573).
     """
     canonical = canonical_agent_name(agent_name)
-    roster = load_agent_names()
-    if canonical in roster:
+    roster = load_agent_roster()
+    if canonical in roster.names:
         return canonical, None
-    return "", f"Unknown agent: {agent_name}; available: {', '.join(sorted(roster))}"
+    return (
+        "",
+        f"Unknown agent: {agent_name}; available: {', '.join(sorted(roster.names))} "
+        f"({roster.describe()})",
+    )
 
 
 def _resolve_human_path(
