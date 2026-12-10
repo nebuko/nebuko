@@ -5454,7 +5454,7 @@ class Engine:
         """
         state = self._persisted_state()
         if state is not None and is_run_command(self.env):
-            return fresh_start(state)
+            return fresh_start(state, keep_scaffold_branch=not is_fresh_run(self.env))
         return state
 
     def _persisted_state(self) -> WorkflowState | None:

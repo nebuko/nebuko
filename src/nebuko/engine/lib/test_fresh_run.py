@@ -173,6 +173,20 @@ class TestFreshStartHelper:
         assert fresh.lane == state.lane
         assert fresh.history == state.history
 
+    def test_plain_run_clears_scaffold_branch(self):
+        state = WorkflowState.model_validate({**_issue1558_state(), "scaffold_branch": "feature/x"})
+        assert fresh_start(state).scaffold_branch is None
+
+    def test_run_with_step_keeps_scaffold_branch(self):
+        state = WorkflowState.model_validate({**_issue1558_state(), "scaffold_branch": "feature/x"})
+        assert fresh_start(state, keep_scaffold_branch=True).scaffold_branch == "feature/x"
+
+    def test_stale_turn_outcome_is_kept_but_position_is_empty(self):
+        state = WorkflowState.model_validate(_issue1558_state())
+        fresh = fresh_start(state)
+        assert fresh.turn_outcome == state.turn_outcome
+        assert fresh.position == []
+
     def test_position_base_still_heals_so_callers_must_not_use_it_on_fresh(self):
         state = WorkflowState.model_validate(_issue1558_state())
         assert position_base(fresh_start(state)) != []

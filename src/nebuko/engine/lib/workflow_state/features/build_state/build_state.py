@@ -125,15 +125,19 @@ def script_position(prev_state: Optional[WorkflowState], step: str) -> list[Step
     return [*refs[:-1], refs[-1].model_copy(update={"step": step})]
 
 
-def fresh_start(prev_state: Optional[WorkflowState]) -> Optional[WorkflowState]:
-    """The previous state reset for a plain ``/nebuko run workflow`` (issue #1572).
+def fresh_start(
+    prev_state: Optional[WorkflowState], *, keep_scaffold_branch: bool = False
+) -> Optional[WorkflowState]:
+    """The previous state reset for ``/nebuko run workflow`` (issue #1572).
 
     A ``run`` starts a new run, so the recorded routing (step, position, mount
-    frames, scaffold branch), the script rejection, the gate lock and decision,
-    and the step outputs routed as inputs do not carry over. History stays: it
-    is the audit log and a policy input. Callers must not use
-    :func:`position_base` on the result, because it heals an empty position
-    from history and would revive the previous run's frames.
+    frames), the script rejection, the gate lock and decision, and the step
+    outputs routed as inputs do not carry over. The scaffold branch is cleared
+    unless ``keep_scaffold_branch`` is set: a ``run --step`` keeps the mounted
+    selector fallback (#1553). History stays: it is the audit log and a policy
+    input. Callers must not use :func:`position_base` on the result, because it
+    heals an empty position from history and would revive the previous run's
+    frames.
     """
     if prev_state is None:
         return None
@@ -150,7 +154,7 @@ def fresh_start(prev_state: Optional[WorkflowState]) -> Optional[WorkflowState]:
             "position": [],
             "parent_workflow": None,
             "parent_workflow_step": None,
-            "scaffold_branch": None,
+            "scaffold_branch": prev_state.scaffold_branch if keep_scaffold_branch else None,
             "gate": None,
             "gate_decision": None,
             "current_context": context,
