@@ -63,6 +63,7 @@ _FALLBACK_TASK_TO_PROMPT = {
     "dev": "dev.md",
     "review": "review.md",
     "po": "po.md",
+    "session": "session.md",
 }
 
 

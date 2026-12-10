@@ -103,6 +103,7 @@ adapter, then prints its answer. The run state lives in a temporary directory.
 ```bash
 nebuko run agent --name dev --task "Summarise the open PRs"
 nebuko run agent --name dev --complexity high --temperature 0.2 --config agent-config.yaml
+nebuko run agent --name session --history full --task "Tidy docs/design.md"
 ```
 
 | Flag | Effect |
@@ -111,6 +112,7 @@ nebuko run agent --name dev --complexity high --temperature 0.2 --config agent-c
 | `--config <file>` | Agent config to use; maps to `AGENT_CONFIG_PATH`. |
 | `--complexity low\|medium\|high` | Complexity tier of the step; maps to `CONFIG_COMPLEXITY`. Defaults to `medium`. |
 | `--temperature <float>` | Sampling override; maps to `CONFIG_TEMPERATURE`. |
+| `--history last\|full` | Thread history injected into the prompt; maps to `CONFIG_HISTORY`. Overrides the agent's `history:` field; default `last` (issue #1577). |
 | `--task <text>` | Step prompt for the agent. Defaults to `Run as the <agent> agent.` |
 
 Exit codes: `0` success, `1` run failure, `2` usage error.
@@ -484,6 +486,7 @@ Variables the orchestrator sets/consumes per run:
 | `WORKFLOW_NEXT` | `resolve_config` / `resolve_workflow` | Next step name after the current one. |
 | `STEP_PROMPT_FILE` | `resolve_config` / `resolve_workflow` | Path to the step's standing instruction file (`steps[].prompt`). Empty when the step has no prompt. |
 | `CONFIG_COMPLEXITY` | `resolve_config` | Effective tier for this run (`low`/`medium`/`high`): an explicit dispatch `complexity`, else the step's `steps[].complexity`, else `medium`. Drives `agents.<name>.complexity_overrides.<tier>` and the tier temperature floor (issue #787). |
+| `CONFIG_HISTORY` | `resolve_config` | Thread-history mode (`last`/`full`): the `--history` flag (CLI, `/nebuko run agent` or `@@<agent> --history`) wins, else `agents.<name>.history`, else `last`. `full` injects the whole discussion — every human comment and agent output in order plus the issue body, under a character budget — for a run whose step declares no `inputs` (issue #1577). |
 | `RUN_SCRIPT` | `resolve_config` | `"true"` when the resolved step is a deterministic `script` step (no agent runs). |
 | `SCRIPT_PATH` | `resolve_config` | The step's `script.command` verbatim (executable or repo-relative script). |
 | `SCRIPT_ARGS` | `resolve_config` | JSON array of the step's `script.args` argv entries (empty array when none); decoded with `json.loads` at spawn. |

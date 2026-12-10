@@ -28,6 +28,7 @@ from .features.parse_trigger.parse_trigger import (
     extract_mention_agent,
     normalize_resume_input,
     extract_debug_flag,
+    extract_history_flag,
     extract_machine_trigger,
     is_answer_continuation,
     _parse_trigger_body,
@@ -848,10 +849,39 @@ def resolve_config(
     if command_parse.status == "malformed" and not is_bot:
         config["config_command_error"] = command_parse.usage or ""
 
+    # Thread-history mode for this run (issue #1577). The flag wins over the
+    # agent config, which ``_build_result`` reads; the CLI's ``--history``
+    # arrives through the per-invocation env contract (``CONFIG_HISTORY``) and
+    # is honoured the same way.
+    if not is_bot:
+        config["config_history_flag"] = _history_flag(
+            trigger_body, wf_cmd, os.environ.get("CONFIG_HISTORY")
+        )
+
     result = _build_result(config, prompt_base, workflows_dir, local_workflows_dir=local_workflows_dir)
     if os.environ.get("DEBUG") or debug:
         print(f"DEBUG _build_result: {result}", file=sys.stderr)
     return result
+
+
+def _history_flag(
+    trigger_body: str, wf_cmd: Optional[WorkflowCommand], env_value: Optional[str]
+) -> str:
+    """The ``--history`` flag of this invocation, or ``""`` when unset (#1577).
+
+    Three entry routes carry it: ``/nebuko run agent --history`` through the
+    command params, the ``@@agent --history`` mention through the free-text
+    parser, and ``nebuko run agent --history`` through ``CONFIG_HISTORY``.
+    """
+    if wf_cmd is not None and wf_cmd.action == "run" and wf_cmd.resource == "agent":
+        value = (wf_cmd.params.get("history") or "").strip().lower()
+        if value in ("last", "full"):
+            return value
+    mention_value = extract_history_flag(trigger_body or "")
+    if mention_value:
+        return mention_value
+    env = (env_value or "").strip().lower()
+    return env if env in ("last", "full") else ""
 
 
 def main():

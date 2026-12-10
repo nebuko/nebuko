@@ -38,6 +38,7 @@ __all__ = [
     "is_routable_agent_answer",
     "is_machine_comment",
     "extract_debug_flag",
+    "extract_history_flag",
     "_parse_trigger_body",
     "build_trigger_commands",
 ]
@@ -351,6 +352,24 @@ def extract_debug_flag(trigger_body: str) -> bool:
 
 
 
+def extract_history_flag(trigger_body: str) -> Optional[str]:
+    """The ``--history last|full`` flag of an ``@@agent`` mention (#1577).
+
+    The ``@@`` shortcut is free text, not the slash grammar, so the flag is
+    matched anywhere in the body. The slash form of the same flag for
+    ``/nebuko run agent`` is parsed from ``WorkflowCommand.params`` instead.
+
+    Returns:
+        ``"last"``, ``"full"``, or ``None`` when the flag is absent or carries
+        any other value.
+    """
+    match = re.search(r"--history\s+(\S+)", trigger_body)
+    if match is None:
+        return None
+    value = match.group(1).strip().lower()
+    return value if value in ("last", "full") else None
+
+
 def _parse_trigger_body(trigger_body: str) -> tuple:
     """Extract workflow state and its turn outcome from the trigger body.
 
@@ -382,5 +401,6 @@ def build_trigger_commands(body: str) -> TriggerCommands:
         mention_agent=extract_mention_agent(body),
         workflow_command=parse_workflow_command(body),
         debug=extract_debug_flag(body),
+        history=extract_history_flag(body),
     )
 

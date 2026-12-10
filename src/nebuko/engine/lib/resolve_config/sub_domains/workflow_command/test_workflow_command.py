@@ -866,7 +866,10 @@ class TestRunAgent:
     def test_run_agent_rejects_workflow_flags(self):
         result = parse_command("/nebuko run agent --name dev --step design")
         assert result.detail == "unknown_flag"
-        assert result.usage.endswith("/nebuko run agent --name <agent> [--config <agent-config>] [--task <text>]")
+        assert result.usage.endswith(
+            "/nebuko run agent --name <agent> [--config <agent-config>] "
+            "[--task <text>] [--history last|full]"
+        )
 
     def test_run_unknown_resource_lists_both_forms(self):
         result = parse_command("/nebuko run bogus --name x")

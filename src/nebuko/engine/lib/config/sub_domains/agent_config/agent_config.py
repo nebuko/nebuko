@@ -48,3 +48,8 @@ class AgentConfig(BaseModel):
     stop_sequences: Optional[list[str]] = None
     # Per-complexity-tier overrides (complexity -> partial agent override)
     complexity_overrides: dict[Literal["low", "medium", "high"], AgentComplexityOverride] = Field(default_factory=dict)  # @stub-protected
+    # Thread history injected into this role's prompt (issue #1577): ``last``
+    # is the default-last rule, ``full`` injects the whole discussion under a
+    # character budget. Only single-agent runs (no declared step inputs) honour
+    # it; ``--history`` overrides it per invocation.
+    history: Literal["last", "full"] = "last"  # @stub-protected

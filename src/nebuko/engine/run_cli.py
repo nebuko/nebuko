@@ -1,9 +1,9 @@
 """``nebuko run agent --name <agent>`` — start one named agent from a terminal (issue #838).
 
 The grammar and overrides are translated to the existing per-invocation env contract
-(``AGENT_CONFIG_PATH``, ``CONFIG_COMPLEXITY``, ``CONFIG_TEMPERATURE``) so the ``@@``
-shortcut can reuse :class:`AgentRunRequest`. Exit codes: ``0`` success, ``1`` run
-failure, ``2`` usage (unknown agent, bad arguments).
+(``AGENT_CONFIG_PATH``, ``CONFIG_COMPLEXITY``, ``CONFIG_TEMPERATURE``,
+``CONFIG_HISTORY``) so the ``@@`` shortcut can reuse :class:`AgentRunRequest`. Exit
+codes: ``0`` success, ``1`` run failure, ``2`` usage (unknown agent, bad arguments).
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ EXIT_FAILED = 1
 EXIT_USAGE = 2
 
 Complexity = Literal["low", "medium", "high"]
+History = Literal["last", "full"]
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ class AgentRunRequest:
     complexity: Complexity | None = None
     temperature: float | None = None
     task: str | None = None
+    history: History | None = None
 
     def __post_init__(self) -> None:
         # Enforced here, not only by argparse: ``workflow_yaml`` interpolates the tier and
@@ -52,6 +54,8 @@ class AgentRunRequest:
             env["CONFIG_COMPLEXITY"] = self.complexity
         if self.temperature is not None:
             env["CONFIG_TEMPERATURE"] = str(self.temperature)
+        if self.history:
+            env["CONFIG_HISTORY"] = self.history
         return env
 
     def workflow_yaml(self) -> str:
@@ -144,6 +148,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--temperature", type=float, default=None, help="Override temperature.")
     parser.add_argument("--task", default=None, help="Task text for the agent.")
+    parser.add_argument(
+        "--history", choices=("last", "full"), default=None,
+        help="Thread history injected into the prompt (overrides the agent config).",
+    )
     return parser
 
 
@@ -177,6 +185,7 @@ def main(argv: Sequence[str]) -> int:
         complexity=args.complexity,
         temperature=args.temperature,
         task=args.task,
+        history=args.history,
     )
     error = validate_agent_name(request.name, request.config)
     if error:

@@ -64,6 +64,7 @@ from nebuko.engine.context_selection import (
     allowed_kinds,
     default_inputs,
     resolve_selection,
+    select_full_history,
 )
 from nebuko.engine.input_wiring import (
     MAX_CALL_FRAMES,
@@ -3202,7 +3203,12 @@ class Engine:
         path = self._workflow_path()
         if spec is None:
             spec = StepContextSpec(step="", inputs=None)
-        selection = resolve_selection(path, spec, entries)
+        if self._history_mode(resolved) == "full" and not self._step_declares_inputs(
+            resolved
+        ):
+            selection = select_full_history(entries)
+        else:
+            selection = resolve_selection(path, spec, entries)
         if selection.missing:
             log.warning(
                 "[phase:prompt] step %s is missing context: %s",
@@ -3212,6 +3218,31 @@ class Engine:
                 ),
             )
         return selection
+
+    def _history_mode(self, resolved: Any) -> str:
+        """The run's ``history`` mode (issue #1577): the resolver's value, else env.
+
+        The resolver already applied flag > agent config > ``last``; the env
+        fallback covers a hand-off that predates the field.
+        """
+        value = str(self._get(resolved, "CONFIG_HISTORY") or "").strip().lower()
+        if not value:
+            value = (self.env.get("CONFIG_HISTORY") or "").strip().lower()
+        return "full" if value == "full" else "last"
+
+    def _step_declares_inputs(self, resolved: Any) -> bool:
+        """True when the current step declares thread inputs of its own (#1577).
+
+        Tested on ``_declared_context_inputs``, not on the defaulted spec: inside
+        a workflow ``spec.inputs`` is always defaulted by :func:`default_inputs`.
+        """
+        step_name = str(self._get(resolved, "WORKFLOW_STEP") or "")
+        if not step_name:
+            return False
+        declared = self._declared_step(
+            self._get(resolved, "WORKFLOW_NAME"), step_name
+        )
+        return bool(self._declared_context_inputs(declared))
 
     def _step_output_scope(
         self, history: Sequence[CommentEntry]
@@ -5190,6 +5221,7 @@ class Engine:
                 self.render_limit,
                 self._context_bodies(),
                 self._context_entries() or (),
+                context.omitted,
             )
         return _render_history(history)
 
@@ -5633,6 +5665,7 @@ def _render_context_entries(
     limit: int | None,
     bodies: Mapping[str, str] | None = None,
     thread: Sequence[Any] = (),
+    omitted: int = 0,
 ) -> str:
     """Render the selected entries as ``## Recent thread`` (#889).
 
@@ -5645,6 +5678,9 @@ def _render_context_entries(
     A split answer is one entry (issue #913): its first comment is rendered as
     the body and ``bodies`` supplies the continuation rows, in thread order.
     Without ``bodies`` the first comment renders alone, as before.
+
+    ``omitted`` counts the earlier entries a full-history character budget left
+    out (issue #1577); the prompt says so instead of silently starting midway.
     """
     selected = [entry for entry in entries if getattr(entry, "trusted", True)]
     if limit is not None and limit > 0:
@@ -5662,8 +5698,15 @@ def _render_context_entries(
             blocks.append(
                 "\n\n".join(f"### {heading}\n\n{text}" for text in rendered)
             )
+    note = ""
+    if omitted > 0:
+        note = (
+            f"_({omitted} earlier thread entr{'y' if omitted == 1 else 'ies'} "
+            "omitted to stay within the prompt budget.)_\n\n"
+        )
     return (
-        ("\n\n".join(blocks) if blocks else "_(no prior thread)_")
+        note
+        + ("\n\n".join(blocks) if blocks else "_(no prior thread)_")
         + _render_context_appendix(thread)
     )
 
