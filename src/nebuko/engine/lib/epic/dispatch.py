@@ -286,8 +286,9 @@ def main(argv: list[str] | None = None) -> int:
             newly = _block_stale(epic, plan.stale, limits.claim_timeout_minutes)
             if newly:
                 post_comment(repo, number, neutralise(
-                    f"Child run for {', '.join(newly)} did not report back within "
-                    f"{limits.claim_timeout_minutes} minutes. The task is blocked; set it back to "
+                    f"Claim for {', '.join(newly)} is stale: no report from the child run within "
+                    f"{limits.claim_timeout_minutes} minutes. The child may still be running, so this is "
+                    "not a confirmed failure. The task is blocked; check the run, then set it back to "
                     "`todo` on the dashboard to retry."
                 ))
         if plan.start:
