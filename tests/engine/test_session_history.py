@@ -179,11 +179,21 @@ def _prompt_dirs(tmp_path):
 def shipped_config(monkeypatch):
     monkeypatch.setenv("AGENT_CONFIG_PATH", str(ANTHROPIC))
     # The roster map is fixed at import time, before a test can set the env.
+    # Several modules import the map by name, so patch every holder.
     import nebuko.engine.lib.resolve_workflow as resolve_workflow
-
-    monkeypatch.setitem(
-        resolve_workflow.TASK_TO_PROMPT, "session", "session.md"
+    from nebuko.engine.lib.resolve_config.features.build_result import (
+        build_result,
     )
+    from nebuko.engine.lib.resolve_config.features.resolve_route import (
+        agent_config_resolver,
+        resolve_route,
+    )
+
+    for holder in (resolve_workflow, build_result, resolve_route):
+        monkeypatch.setitem(holder.TASK_TO_PROMPT, "session", "session.md")
+    # A personal snapshot left by another test would replace the shipped config.
+    monkeypatch.setattr(agent_config_resolver, "_CURRENT_SNAPSHOT", None)
+    monkeypatch.delenv(agent_config_resolver.PERSONAL_SNAPSHOT_ENV, raising=False)
 
 
 class TestPrecedence:
@@ -194,12 +204,14 @@ class TestPrecedence:
             monkeypatch.delenv("CONFIG_HISTORY", raising=False)
         else:
             monkeypatch.setenv("CONFIG_HISTORY", env_history)
-        return resolve_config(
+        result = resolve_config(
             body,
             _prompt_dirs(tmp_path),
             str(default_paths.checkout_root() / "defaults" / "workflows"),
             is_bot=False,
         )
+        assert result.get("SKIP_AGENT") == "false", result.get("REASON")
+        return result
 
     def test_session_config_ships_full(self, tmp_path, monkeypatch, shipped_config):
         result = self._resolve(tmp_path, "@@session tidy the ADR", monkeypatch)
