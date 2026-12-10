@@ -46,6 +46,24 @@ mcp_servers:
 # Claude Code owns its tools; the `tools` lists below only mirror the roles of the
 # other profiles and are ignored by this backend.
 agents:
+  session:
+    backend: "claude-code"
+    model: "${llms.claude-sonnet}"
+    role: "Free-form collaborator — reads the whole thread and the repo, edits files and answers in the thread."
+    temperature: 0.3
+    prompt_file: "defaults/prompts/session.md"
+    skills:
+      - inject: ["complexity", "posting-contract"]
+    tools: ["read", "edit", "write", "think", "finish", "finalize", "complexity_review", "fetch_comment_bodies"]
+    history: "full"
+    complexity_overrides:
+      low:
+        model: "${llms.claude-sonnet}"
+        reasoning_effort: "low"
+      high:
+        model: "${llms.claude-opus}"
+        temperature: 0.5
+
   architect:
     backend: "claude-code"
     model: "${llms.claude-sonnet}"
