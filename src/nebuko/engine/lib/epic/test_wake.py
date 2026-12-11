@@ -254,6 +254,50 @@ def test_maybe_send_wake_reads_the_body_when_the_trigger_carried_none(fake_epic)
     assert lane.sent[0][1]["issue_number"] == 7
 
 
+def test_maybe_send_wake_resolves_the_lane_when_none_is_given(fake_epic, monkeypatch):
+    store = fake_epic(EpicState())
+    lane = FakeLane()
+    seen = []
+
+    def fake_resolve(env):
+        seen.append(env)
+        return lane
+
+    monkeypatch.setattr(wake_mod, "resolve_lane", fake_resolve)
+    sent = wake_mod.maybe_send_wake(
+        _outcome(ExitCode.TERMINAL, _approved()),
+        workflow="epic-task",
+        repo="owner/project",
+        issue_number=42,
+        issue_body=_child_body(),
+        env={"GITHUB_RUN_ID": "run-77"},
+    )
+    assert sent is True
+    assert seen == [{"GITHUB_RUN_ID": "run-77"}]
+    assert lane.sent[0][1]["wake_reason"] == "approved"
+    assert store.state().wakes == ["owner/project#7:approved:run-77"]
+
+
+def test_a_lane_that_cannot_be_resolved_never_raises_out_of_the_choke_point(
+    fake_epic, monkeypatch
+):
+    store = fake_epic(EpicState())
+
+    def refusing_resolve(_env):
+        raise LaneError("no token")
+
+    monkeypatch.setattr(wake_mod, "resolve_lane", refusing_resolve)
+    assert wake_mod.maybe_send_wake(
+        _outcome(ExitCode.TERMINAL, _approved()),
+        workflow="epic-task",
+        repo="owner/project",
+        issue_number=42,
+        issue_body=_child_body(),
+        env={"GITHUB_RUN_ID": "run-77"},
+    ) is False
+    assert store.state().wakes == []
+
+
 def test_a_refused_wake_never_raises_out_of_the_choke_point(fake_epic):
     fake_epic(EpicState())
 

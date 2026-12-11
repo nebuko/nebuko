@@ -29,7 +29,7 @@ from nebuko.engine.lib.epic import region
 from nebuko.engine.lib.epic.apply import EpicWriteError
 from nebuko.engine.lib.epic.dispatch import CHILD_EVENT, CHILD_WORKFLOW
 from nebuko.engine.lib.epic.issues import MARKER_PATTERN
-from nebuko.engine.lib.epic.lane import Lane, LaneError
+from nebuko.engine.lib.epic.lane import Lane, LaneError, resolve_lane
 from nebuko.engine.lib.epic.state import EpicState
 from nebuko.engine.lib.epic.target import EpicRef
 from nebuko.engine.lib.github_client import get_issue, update_issue_body
