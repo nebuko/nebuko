@@ -1,0 +1,94 @@
+diff --git a/.github/workflows/nebuko-epic-safety-net.yaml b/.github/workflows/nebuko-epic-safety-net.yaml
+new file mode 100644
+index 0000000..5589656
+--- /dev/null
++++ b/.github/workflows/nebuko-epic-safety-net.yaml
+@@ -0,0 +1,50 @@
++# Safety net for a lost epic wake (issue #1568 §3).
++#
++# A terminal `epic-task` run sends an `epic-wake` dispatch; this schedule is
++# only the fallback when that dispatch is lost. It is opt-in and dispatches the
++# existing `epic` workflow for one issue; it never runs the engine itself on a
++# schedule (ADR-0017 Guard 3 refuses a schedule actor).
++name: Nebuko epic safety net
++
++on:
++  schedule:
++    # Every six hours; GitHub may delay a scheduled run.
++    - cron: "0 */6 * * *"
++  workflow_dispatch:
++
++permissions:
++  contents: write
++
++concurrency:
++  group: nebuko-epic-safety-net
++  cancel-in-progress: false
++
++jobs:
++  wake:
++    # Opt-in: nothing runs until the repository sets the issue (and, on a personal
++    # repo, the project repo) as repository variables.
++    if: >-
++      vars.NEBUKO_EPIC_CRON_ENABLED == 'true' &&
++      vars.NEBUKO_EPIC_ISSUE != ''
++    runs-on: ubuntu-latest
++    steps:
++      - name: Dispatch the epic run
++        env:
++          GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
++          EPIC_ISSUE: ${{ vars.NEBUKO_EPIC_ISSUE }}
++          EPIC_REPO: ${{ vars.NEBUKO_EPIC_REPO || github.repository }}
++        run: |
++          # The payload mirrors an `epic-wake`: the run consumer reads the
++          # command from prompt_body and the target from org_repo/issue_number.
++          jq -n --arg issue "$EPIC_ISSUE" --arg repo "$EPIC_REPO" --arg run "$GITHUB_RUN_ID" '{
++            event_type: "nebuko-run",
++            client_payload: {
++              prompt_body: "/nebuko run workflow --name epic",
++              actor: ($repo | split("/")[0]),
++              org_repo: $repo,
++              issue_number: ($issue | tonumber),
++              wake: "epic",
++              wake_reason: "scheduled",
++              child_run: $run
++            }
++          }' | gh api --method POST "repos/$GITHUB_REPOSITORY/dispatches" --input -
+diff --git a/.github/workflows/nebuko-workflow.yaml b/.github/workflows/nebuko-workflow.yaml
+index f61744c..058b92b 100644
+--- a/.github/workflows/nebuko-workflow.yaml
++++ b/.github/workflows/nebuko-workflow.yaml
+@@ -48,6 +48,21 @@ on:
+         required: false
+         type: string
+         default: ''
++      wake:
++        description: 'Wake kind forwarded by a machine dispatch. Only "epic" is recognised: it serialises this run in the epic issue''s concurrency group (issue #1568). Never set on an issue_comment run.'
++        required: false
++        type: string
++        default: ''
++      wake_reason:
++        description: 'Why an epic was woken: approved, held or failed (issue #1568). Diagnostic only.'
++        required: false
++        type: string
++        default: ''
++      child_run:
++        description: 'The terminal epic-task run that sent this wake (issue #1568). Diagnostic only.'
++        required: false
++        type: string
++        default: ''
+       checkout_ref:
+         description: 'Explicit ref (SHA, tag, or branch) for the workspace checkout. When empty, the checkout follows the workflow''s own commit if the workflow is checking out its own repository; otherwise the event default.'
+         required: false
+@@ -184,7 +199,10 @@ permissions:
+     id-token: write
+ 
+ concurrency:
+-  group: ${{ github.workflow }}-${{ github.event_name == 'issues' && format('-issue-{0}', github.event.issue.number) || format('-run-{0}', github.run_id) }}
++  # An `epic` wake is serialised per epic (issue #1568): the wake fields only
++  # exist on the repository_dispatch and workflow_call paths, so a comment can
++  # never select this group. Everything else keeps the per-issue/per-run group.
++  group: ${{ github.workflow }}-${{ (inputs.wake || github.event.client_payload.wake) == 'epic' && format('-issue-{0}', inputs.issue_number || github.event.client_payload.issue_number) || (github.event_name == 'issues' && format('-issue-{0}', github.event.issue.number) || format('-run-{0}', github.run_id)) }}
+   cancel-in-progress: false
+ 
+ jobs:
