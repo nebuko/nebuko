@@ -15,6 +15,7 @@ import os
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from nebuko.engine.harness.credentials import (
     USER_REPO_LANE,
@@ -240,6 +241,36 @@ class TestPersonalCheckoutAndSecrets:
         )
         assert "project-only" not in str(out.get("agent_config_path", ""))
         assert "config_command_error" in out or out.get("agent_config_layer") != "project"
+
+    def test_personal_lane_roster_never_reads_project_agents_dir(self, workspace, monkeypatch):
+        from nebuko.engine.lib.config import load_agent_roster
+        from nebuko.engine.lib.resolve_config.features.resolve_route.agent_config_resolver import (
+            personal_snapshot_scope,
+        )
+
+        personal_agents = workspace / ".nebuko-personal" / ".nebuko" / "agents"
+        project_agents = workspace / ".nebuko" / "agents"
+        _personal_run(monkeypatch, workspace, owner="alice", actor="alice")
+        for agents_dir, names in ((personal_agents, ["po", "session"]), (project_agents, ["po"])):
+            agents_dir.mkdir(parents=True, exist_ok=True)
+            agent = {"model": "${llms.m}", "prompt_file": f"prompts/{agents_dir.name}.md"}
+            (agents_dir / "agent-config-lane.yaml").write_text(
+                yaml.safe_dump(
+                    {
+                        "providers": {"p": {"api_url": "https://x", "api_token_env": "TOKEN"}},
+                        "llms": {"m": {"model_path": "p/m", "provider": "${providers.p}"}},
+                        "agents": {name: agent for name in names},
+                    }
+                )
+            )
+        monkeypatch.setenv("AGENT_CONFIG_PATH", "agent-config-lane.yaml")
+
+        with personal_snapshot_scope(workspace):
+            roster = load_agent_roster()
+
+        assert roster.layer == "personal"
+        assert roster.names == frozenset({"po", "session"})
+        assert str(workspace / ".nebuko" / "agents") not in roster.config_file
 
 
 class TestHandoffToTheRun:

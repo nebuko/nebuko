@@ -112,6 +112,41 @@ class TestExtractMentionAgent:
         for agent in sorted(load_agent_names()):
             assert extract_mention_agent(f"@@{agent} go") == agent
 
+    def test_personal_lane_session_mentionable_from_the_personal_layer(self, tmp_path, monkeypatch):
+        import yaml
+
+        import nebuko.engine.lib.resolve_config.features.parse_trigger.parse_trigger as parse_trigger
+        from nebuko.engine.lib.resolve_config.features.resolve_route.agent_config_resolver import (
+            personal_snapshot_scope,
+        )
+
+        workspace = tmp_path / "ws"
+        personal_agents = workspace / ".nebuko-personal" / ".nebuko" / "agents"
+        project_agents = workspace / ".nebuko" / "agents"
+        for agents_dir, names in ((personal_agents, ["po", "session"]), (project_agents, ["po"])):
+            agents_dir.mkdir(parents=True, exist_ok=True)
+            (agents_dir / "agent-config-lane.yaml").write_text(
+                yaml.safe_dump(
+                    {
+                        "providers": {"p": {"api_url": "https://x", "api_token_env": "TOKEN"}},
+                        "llms": {"m": {"model_path": "p/m", "provider": "${providers.p}"}},
+                        "agents": {
+                            name: {"model": "${llms.m}", "prompt_file": f"prompts/{name}.md"}
+                            for name in names
+                        },
+                    }
+                )
+            )
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(workspace))
+        monkeypatch.setenv("GITHUB_REPOSITORY", "alice/nebuko-personal")
+        monkeypatch.setenv("AGENT_CONFIG_PATH", "agent-config-lane.yaml")
+        parse_trigger._mention_re_cache = None
+        try:
+            with personal_snapshot_scope(workspace):
+                assert extract_mention_agent("@@session go") == "session"
+        finally:
+            parse_trigger._mention_re_cache = None
+
     def test_unknown_mention_ignored(self):
         assert extract_mention_agent("@@nobody please help") is None
 

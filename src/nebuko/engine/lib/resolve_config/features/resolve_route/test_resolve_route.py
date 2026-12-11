@@ -1498,3 +1498,24 @@ class TestRunAgentRouting:
         assert config["SKIP_AGENT"] == "true"
         assert config["REASON"].startswith("Unknown agent: nope; available: ")
         assert "dev" in config["REASON"]
+
+    def test_unknown_agent_reason_names_file_and_layer(self, tmp_path, monkeypatch):
+        from nebuko.engine.lib.default_paths import checkout_root
+        from nebuko.engine.lib.resolve_config.features.resolve_route.resolve_route import _resolve_human_path
+
+        config_file = tmp_path / ".nebuko" / "agents" / "agent-config-anthropic.yaml"
+        config_file.parent.mkdir(parents=True)
+        config_file.write_text(
+            (Path(checkout_root()) / "defaults" / "agents" / "agent-config-anthropic.yaml").read_text()
+        )
+        monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path))
+        monkeypatch.setenv("AGENT_CONFIG_PATH", "agent-config-anthropic.yaml")
+
+        body = "/nebuko run agent --name nope"
+        config = _resolve_human_path(
+            body, None, None, str(tmp_path), workflow_command=self._agent_cmd(body)
+        )
+
+        assert config["SKIP_AGENT"] == "true"
+        assert f"roster from {config_file}" in config["REASON"]
+        assert "layer project" in config["REASON"]
