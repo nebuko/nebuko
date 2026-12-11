@@ -1,4 +1,4 @@
-# ADR-0018: Trigger Layers and the No-Hosted-Execution Rule
+# ADR-0019: Trigger Layers and the No-Hosted-Execution Rule
 
 **Status:** Accepted — 2026-12-01.
 **Decider:** Olivier Norture

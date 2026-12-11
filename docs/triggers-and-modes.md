@@ -2,7 +2,7 @@
 
 How Nebuko is started, where the engine runs, and what credential it needs.
 The rule behind this page is recorded in
-[ADR-0018](adr/0018-trigger-layers-and-no-hosted-execution.md).
+[ADR-0019](adr/0019-trigger-layers-and-no-hosted-execution.md).
 
 ## The rule: no hosted execution
 
@@ -15,7 +15,7 @@ user's LLM credential. The credential lives where the engine runs:
 
 The project's broker holds only the GitHub App's private key and the webhook
 secret, per the design in [ADR-0017](adr/0017-claude-code-subscription-credential-strategies.md)
-and [adoption.md](adoption.md). Changing this rule needs a new ADR (see ADR-0018).
+and [adoption.md](adoption.md). Changing this rule needs a new ADR (see ADR-0019).
 
 ## Layers
 
