@@ -48,7 +48,7 @@ def test_failed_post_posts_a_short_notice_that_keeps_the_state_block(tmp_path):
     state = _state()
     result = SimpleNamespace(ok=True, branch="", head_sha="")
 
-    saved = engine._post_script_output(state, lambda limit, note: "x" * 200_000, 200_000, result)
+    saved = engine._post_script_output(state, lambda limit, note: ["x" * 200_000], 200_000, result)
 
     assert len(adapter.bodies) == 2
     notice = adapter.bodies[1]
@@ -67,7 +67,7 @@ def test_failed_notice_raises_a_clear_publish_error_naming_the_step(tmp_path):
     result = SimpleNamespace(ok=False, branch="", head_sha="")
 
     with pytest.raises(PublishError, match="step git_diff: its report could not be posted"):
-        engine._post_script_output(state, lambda limit, note: "body", 4, result)
+        engine._post_script_output(state, lambda limit, note: ["body"], 4, result)
 
     assert len(adapter.bodies) == 2
 
@@ -110,7 +110,7 @@ def test_1407_shape_posts_the_whole_output_in_one_comment(tmp_path):
     result = SimpleNamespace(ok=True, branch="", head_sha="")
 
     saved = engine._post_script_output(
-        state, lambda limit, note: report.render(output_limit=limit, evidence_note=note),
+        state, lambda limit, note: report.render_parts(output_limit=limit, evidence_note=note),
         len(output), result,
     )
 
@@ -123,16 +123,16 @@ def test_1407_shape_posts_the_whole_output_in_one_comment(tmp_path):
 def test_state_comment_failure_after_separate_output_raises_and_posts_nothing_more(tmp_path):
     adapter = _SizedAdapter(limit=8_000 + 1_000, fail_on="did not fit beside")
     engine = _engine(tmp_path, adapter)
-    # A 2 KB state keeps the whole comment over the limit even at the floor.
+    # A 5 KB state keeps the state comment over the limit even at the floor.
     state = WorkflowState(
         workflow="default", step="git_diff", agent="script",
-        current_context={"pad": "p" * 2_000},
+        current_context={"pad": "p" * 5_000},
     )
     result = SimpleNamespace(ok=True, branch="", head_sha="")
 
     with pytest.raises(StatePublishError, match="workflow state comment could not be posted"):
         engine._post_script_output(
-            state, lambda limit, note: "r" * min(limit, 40_000), 40_000, result
+            state, lambda limit, note: ["r" * min(limit, 40_000)], 40_000, result
         )
 
     assert "did not fit beside" in adapter.bodies[-1]

@@ -4,7 +4,10 @@ import sys
 from pathlib import Path
 
 from nebuko.engine.lib.config import ScriptStepReport, brand
-from nebuko.engine.lib.config.sub_domains.script_step_report.script_step_report import MAX_OUTPUT_CHARS
+from nebuko.engine.lib.config.sub_domains.script_step_report.script_step_report import (
+    MAX_OUTPUT_CHARS,
+    MAX_OUTPUT_PARTS,
+)
 
 
 class TestScriptStepReport:
@@ -133,4 +136,71 @@ class TestScriptStepReport:
         body = report.render(output_limit=0)
         assert "1000 characters omitted" in body
         assert "aaa" not in body
+
+
+class TestRenderParts:
+    """Issue #1595: oversized output is posted as ordered part comments, not cut."""
+
+    def test_output_that_fits_is_the_single_render_body(self):
+        report = ScriptStepReport(step="git_diff", ok=True, exit_code=0, output="short")
+
+        assert report.render_parts(output_limit=100) == [report.render(output_limit=100)]
+
+    def test_oversized_output_spans_several_self_contained_parts(self):
+        output = "line\n" * 8_000
+        report = ScriptStepReport(step="git_diff", ok=True, exit_code=0, output=output)
+
+        parts = report.render_parts(output_limit=20_000)
+
+        assert 1 < len(parts) <= MAX_OUTPUT_PARTS
+        assert "**git_diff command succeeded**" in parts[0]
+        for index, part in enumerate(parts, start=1):
+            assert f"*(Part {index}/{len(parts)})*" in part
+            assert "<summary>command output</summary>" in part
+        # Every output line survives across the parts: nothing is dropped.
+        assert sum(part.count("line\n") for part in parts) == 8_000
+        assert "characters omitted" not in "".join(parts)
+
+    def test_a_new_line_never_straddles_two_parts(self):
+        output = "\n".join(f"diff-line-{index}" for index in range(2_000))
+        report = ScriptStepReport(step="git_diff", ok=True, exit_code=0, output=output)
+
+        parts = report.render_parts(output_limit=10_000)
+        joined = "".join(part.split("```\n", 1)[1].rsplit("\n```", 1)[0] for part in parts)
+
+        assert 1 < len(parts) < MAX_OUTPUT_PARTS
+        assert joined.count("diff-line-") == 2_000
+
+    def test_output_past_the_part_ceiling_is_folded_with_a_marker(self):
+        output = "tail-marker\n" + "x" * (MAX_OUTPUT_CHARS * 5)
+        report = ScriptStepReport(step="git_diff", ok=True, exit_code=0, output=output)
+
+        parts = report.render_parts()
+
+        assert len(parts) == MAX_OUTPUT_PARTS
+        assert "characters omitted to fit the comment size limit" in parts[-1]
+
+    def test_the_evidence_note_rides_on_the_first_part_only(self):
+        output = "y" * (MAX_OUTPUT_CHARS + 5_000)
+        report = ScriptStepReport(step="git_diff", ok=True, exit_code=0, output=output)
+
+        parts = report.render_parts(evidence_note="evidence truncated: 1 of 2 characters kept")
+
+        assert parts[0].startswith("evidence truncated: 1 of 2 characters kept")
+        assert all("evidence truncated" not in part for part in parts[1:])
+
+    def test_the_commit_line_rides_on_the_first_part_only(self):
+        output = "z" * (MAX_OUTPUT_CHARS + 5_000)
+        report = ScriptStepReport(
+            step="git_diff",
+            ok=True,
+            output=output,
+            branch="feature/x",
+            head_sha="0123456789abcdef",
+        )
+
+        parts = report.render_parts()
+
+        assert "branch: `feature/x`" in parts[0]
+        assert all("branch:" not in part for part in parts[1:])
 

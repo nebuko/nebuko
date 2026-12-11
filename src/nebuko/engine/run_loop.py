@@ -913,7 +913,7 @@ class Engine:
         )
         state = self._post_script_output(
             state,
-            lambda limit, note: report.render(output_limit=limit, evidence_note=note),
+            lambda limit, note: report.render_parts(output_limit=limit, evidence_note=note),
             len(result.output),
             result,
         )
@@ -3290,11 +3290,20 @@ class Engine:
             if previous is not None
             else {}
         )
+        # The whole thread in posting order, raw: a split script output's
+        # continuation parts are separate comments the locator cannot name.
+        ordered_bodies: dict[str, str] = dict(ledger[1]) if ledger is not None else {}
+        for entry in history:
+            if entry.comment_id is not None:
+                ordered_bodies.setdefault(str(entry.comment_id), entry.body)
         scope: dict[str, str] = {}
         for step in records:
             result = resolve_step_output(records, comment_index, step)
             if result.ok and result.body is not None:
-                scope[step] = result.body
+                continuations = _script_output_continuations(
+                    step, records[step].comment_id or "", ordered_bodies
+                )
+                scope[step] = f"{result.body}\n\n{continuations}" if continuations else result.body
         for entry in reversed(history):
             state = extract_state_from_body(entry.body)
             if state and state.step and state.step not in scope:
@@ -5658,6 +5667,34 @@ def _render_gate_decision(raw: Any) -> str:
     if payload.get("comment_id"):
         lines.append(f"**Comment:** #{payload['comment_id']}")
     return "\n\n".join(lines)
+
+
+def _script_output_continuations(
+    step: str, comment_id: str, bodies: Mapping[str, str]
+) -> str:
+    """The state-less parts posted right after a split script step's comment.
+
+    An output larger than one comment is posted as ordered parts (issue #1595):
+    only part 1 carries the step-output locator, so a downstream
+    ``inputs: [step]`` must append the continuation rows or it sees only the
+    head of the output. The parts are posted contiguously, so the scan stops at
+    the first comment that is not a continuation of this step.
+    """
+    from nebuko.engine.lib.workflow_state.features.comment.to_git_comment import (
+        script_evidence_step,
+        strip_state_section,
+    )
+
+    ids = list(bodies)
+    if comment_id not in ids:
+        return ""
+    parts: list[str] = []
+    for cid in ids[ids.index(comment_id) + 1 :]:
+        raw = bodies.get(cid) or ""
+        if script_evidence_step(raw) != step:
+            break
+        parts.append(strip_state_section(raw))
+    return "\n\n".join(parts)
 
 
 def _render_context_entries(
