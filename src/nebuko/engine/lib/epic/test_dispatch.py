@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -57,10 +58,16 @@ class FakeLane:
 
 @pytest.fixture
 def fake_epic(monkeypatch):
-    def install(state):
+    def install(state, *, context=None):
         fake = FakeEpic(state)
         monkeypatch.setattr(dispatch_mod, "get_issue", fake.get_issue)
         monkeypatch.setattr(dispatch_mod, "update_issue_body", fake.update_issue_body)
+        # The epic's workflow state lives in its comment thread; the tests keep it offline.
+        monkeypatch.setattr(
+            dispatch_mod,
+            "load_state_from_issue",
+            lambda *_a, **_k: SimpleNamespace(current_context=dict(context or {})),
+        )
         return fake
 
     return install
@@ -124,6 +131,8 @@ def test_claim_and_send_starts_each_task_once_with_a_note(fake_epic):
         "task": "a",
         "org_repo": "owner/repo",
         "issue_number": ord("a"),
+        "plan_link": "not recorded on the epic",
+        "dep_refs": [],
     })]
     state = store.state()
     task = next(t for t in state.tasks if t.id == "a")
@@ -164,6 +173,35 @@ def test_failed_send_releases_the_claim(fake_epic):
     assert task.claim is None
     assert task.attempts == 0
     assert store.state().counters.child_runs == 0
+
+
+def test_payload_carries_the_plan_link_and_the_dependency_refs(fake_epic):
+    fake_epic(
+        EpicState(tasks=[_task("a"), _task("d", depends_on=["a"])]),
+        context={"step_outputs": [{"step": "plan", "comment_id": "4242"}]},
+    )
+    lane = FakeLane()
+    assert claim_and_send(EPIC, DispatchPlan(start=["d"]), lane, "wake-1") == ["d"]
+    payload = lane.sent[0][1]
+    assert payload["prompt_body"] == "/nebuko run workflow --name epic-task"
+    assert payload["plan_link"] == "https://github.com/owner/repo/issues/7#issuecomment-4242"
+    assert payload["dep_refs"] == ["owner/repo#97"]
+
+
+def test_missing_plan_record_is_noted_and_the_child_is_still_dispatched(fake_epic):
+    fake_epic(EpicState(tasks=[_task("a")]))
+    lane = FakeLane()
+    assert claim_and_send(EPIC, DispatchPlan(start=["a"]), lane, "wake-1") == ["a"]
+    assert lane.sent[0][1]["plan_link"] == "not recorded on the epic"
+
+
+def test_uncreated_dependency_renders_as_a_proposal_note(fake_epic):
+    dep = _task("d")
+    dep.ref = "other/repo (proposal)"
+    fake_epic(EpicState(tasks=[_task("a", depends_on=["d"]), dep]))
+    lane = FakeLane()
+    claim_and_send(EPIC, DispatchPlan(start=["a"]), lane, "wake-1")
+    assert lane.sent[0][1]["dep_refs"] == ["d (other/repo, proposal, not created)"]
 
 
 def test_task_outside_the_epic_repo_is_not_claimed(fake_epic):
