@@ -1,0 +1,72 @@
+"""The epic context a dispatched child prompt carries (#1583, follow-up from #1568).
+
+The dispatch payload already names the epic and the task; this module turns that
+payload into the four facts the child needs: a link to the epic, the task ID,
+the approved architecture (the recorded ``plan`` comment) and the dependency
+refs. ``run_loop`` renders ``{{ epic_context }}`` from the trigger payload, the
+same way it renders ``{{ target_facts }}``; a non-epic run renders nothing.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Mapping, Sequence
+
+#: Prompt token the epic child workflow writes where its epic context belongs.
+EPIC_CONTEXT_TOKEN = "{{ epic_context }}"
+
+#: The payload's ``plan_link`` when no ``plan`` output was recorded on the epic (K2).
+PLAN_NOT_RECORDED = "not recorded on the epic"
+
+
+def _epic_url(epic: str) -> str | None:
+    """``https://github.com/owner/repo/issues/N`` for ``owner/repo#N``, else None."""
+    repo, separator, number = epic.partition("#")
+    if not separator or not repo or not number:
+        return None
+    return f"https://github.com/{repo}/issues/{number}"
+
+
+def _dep_line(dep_refs: Sequence[str]) -> str:
+    if not dep_refs:
+        return "none"
+    return ", ".join(f"`{ref}`" for ref in dep_refs)
+
+
+def block(epic: str, task: str, plan_link: str | None, dep_refs: Sequence[str]) -> str:
+    """The epic-context bullet list: epic link, task ID, plan link and deps."""
+    url = _epic_url(epic)
+    epic_line = f"- Epic: `{epic}`" + (f" ({url})" if url else "")
+    plan = plan_link or PLAN_NOT_RECORDED
+    return "\n".join(
+        [
+            "Epic context:",
+            epic_line,
+            f"- Task: `{task}`",
+            f"- Approved architecture (plan): {plan}",
+            f"- Depends on: {_dep_line(dep_refs)}",
+        ]
+    )
+
+
+def from_payload(payload: Mapping[str, Any]) -> str:
+    """Render the epic context of a ``repository_dispatch`` payload, or ``""``.
+
+    Reads the dispatch fields from ``client_payload``; a payload without both an
+    ``epic`` and a ``task`` is not an epic child dispatch and renders to empty,
+    so the token stays safe in any workflow.
+    """
+    client = payload.get("client_payload")
+    if not isinstance(client, Mapping):
+        client = payload
+    epic = str(client.get("epic") or "").strip()
+    task = str(client.get("task") or "").strip()
+    if not epic or not task:
+        return ""
+    raw_deps = client.get("dep_refs") or ()
+    dep_refs = (
+        [str(dep) for dep in raw_deps]
+        if isinstance(raw_deps, Sequence) and not isinstance(raw_deps, str)
+        else []
+    )
+    plan_link = client.get("plan_link")
+    return block(epic, task, str(plan_link) if plan_link else None, dep_refs)

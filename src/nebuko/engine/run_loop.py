@@ -30,6 +30,7 @@ from nebuko.engine.finalize import (
     SectionExtractionError,
     step_output_contract,
 )
+from nebuko.engine.lib.epic.prompt_context import EPIC_CONTEXT_TOKEN, from_payload as render_epic_context
 from nebuko.engine.lib.loop_step import handed_over_state
 from nebuko.engine.lib.repo_resolution import resolve_repo
 from nebuko.engine.lib.run_context import RunContext
@@ -2855,6 +2856,7 @@ class Engine:
         is the referenced step's state-stripped comment.
         """
         step_prompt = self._render_target_facts(self._step_prompt(resolved))
+        step_prompt = self._render_epic_context(resolved, step_prompt)
         step_prompt = self._render_step_prompt(step_prompt, step_scope)
         replacing = bool(step_prompt) and self._step_prompt_replaces(resolved)
         sections = [] if replacing else [self._base_prompt(resolved)]
@@ -2890,6 +2892,19 @@ class Engine:
         return step_prompt.replace(
             TARGET_FACTS_TOKEN, RunContext.from_env(self.env).facts_block()
         )
+
+    def _render_epic_context(self, resolved: Any, step_prompt: str) -> str:
+        """Fill ``{{ epic_context }}`` from the dispatch payload (#1583).
+
+        An epic child dispatch carries the epic, its task, the plan link and the
+        dependency refs in ``client_payload``; any other run renders the token
+        to empty, so the workflow stays usable outside the epic.
+        """
+        if EPIC_CONTEXT_TOKEN not in step_prompt:
+            return step_prompt
+        trigger = self._get(resolved, _TRIGGER_KEY)
+        payload = trigger.payload if isinstance(trigger, Trigger) else {}
+        return step_prompt.replace(EPIC_CONTEXT_TOKEN, render_epic_context(payload))
 
     def _render_step_output(self, resolved: Any) -> str:
         """The declared step-output section prompt block (issue #973).

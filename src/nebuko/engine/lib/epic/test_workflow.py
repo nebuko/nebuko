@@ -49,3 +49,14 @@ def test_epic_task_workflow_has_no_plan_gate():
     assert data["name"] == "epic-task"
     assert steps["plan"].get("human_gate") is not True
     assert "review" in steps
+
+
+def test_epic_task_prompts_carry_the_epic_context_token():
+    path = Path(checkout_root()) / "defaults" / "workflows" / "epic-task.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    sites = [
+        step["name"]
+        for step in data["steps"]
+        if "{{ epic_context }}" in (step.get("prompt") or "")
+    ]
+    assert sites == ["analyze", "plan", "review"]

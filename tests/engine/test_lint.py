@@ -166,3 +166,9 @@ class TestRuleScenarios:
         ):
             for issue in _lint(fixture):
                 assert issue.severity == RULE_SEVERITY[issue.rule]
+
+    def test_runtime_tokens_are_not_flagged_as_step_refs(self):
+        issues = _lint("runtime_tokens.yaml")
+
+        assert not any(issue.step == "analyze" for issue in issues)
+        assert ("L11-prompt-ref", "warning", "review") in _tuples(issues)

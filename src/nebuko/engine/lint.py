@@ -46,6 +46,10 @@ _RULE_INPUT_REF = "L10-input-ref"
 # Step-output references (issue #756, ADR-0013): L11 is a warning.
 _RULE_PROMPT_REF = "L11-prompt-ref"
 
+# Run-time tokens the engine fills itself (not step references): the run's
+# target facts (#1559) and the epic context of a dispatched child (#1583).
+_RUNTIME_PROMPT_TOKENS = frozenset({"target_facts", "epic_context"})
+
 
 # @stub-protected: signature defined by architect — do not modify
 @dataclass(frozen=True)
@@ -489,6 +493,8 @@ class WorkflowLinter:
             for ref in pattern.findall(step.prompt or ""):
                 if ref.startswith("input."):
                     continue  # the input-wiring rules own this namespace
+                if ref in _RUNTIME_PROMPT_TOKENS:
+                    continue  # an engine-filled run-time token, not a step ref
                 if _ref_in_scope(ref, {}, steps):
                     continue
                 issues.append(

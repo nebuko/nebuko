@@ -12,6 +12,9 @@ steps:
     prompt: |
       Analysis turn: a human issue or request just arrives. Before writing the
       context request, think (`think` tool) through:
+
+      {{ epic_context }}
+
       1. Sketch 2–3 candidate approaches, one line each. No plan yet.
       2. List the external facts each approach depends on (build vs buy,
          versions, capabilities, limits and pricing).
@@ -76,6 +79,8 @@ steps:
         required: false
     prompt: |
       Planning turn: @@context has returned. Follow the Planning skill: emit the single planning artifact (or revise it if your context carries reviewer feedback), then end with `finalize(turn_outcome={appreciation:'approved', complexity:…})` on the same turn.
+
+      {{ epic_context }}
     next: implement
     conditions:
       - on_result: approved
@@ -143,6 +148,8 @@ steps:
       claim in `implement`, and check that their `head` matches. A failed
       `run_tests` is a finding. Call a failure pre-existing only with proof: say
       how you know, by a run of that test on the base branch and its result.
+
+      {{ epic_context }}
       If `run_tests` shows no test run ("no test_command configured" or
       "no test_command was checked"), there is no test evidence: say so, and
       do not claim the tests passed.

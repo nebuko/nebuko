@@ -6608,3 +6608,54 @@ class TestScriptRejectionReplan:
         assert outcome.exit_code == ExitCode.ADVANCE
         assert outcome.turn_outcome.appreciation == Appreciation.REJECTED
         assert outcome.state.current_context[CONTEXT_KEY]["step"] == "create_issues"
+
+
+class TestEpicContextToken:
+    """``{{ epic_context }}`` renders the dispatch payload's epic facts (#1583)."""
+
+    def _resolved(self, tmp_path) -> dict:
+        base = tmp_path / "plan.md"
+        base.write_text("ROLE PLAN", encoding="utf-8")
+        step = tmp_path / "step.md"
+        step.write_text("PLAN STEP {{ epic_context }}", encoding="utf-8")
+        return {"PROMPT_LOCATION": str(base), "STEP_PROMPT_FILE": str(step), "STEP_PROMPT_REPLACE": ""}
+
+    def _engine_with_payload(self, tmp_path, client_payload: dict):
+        trigger = Trigger(
+            author="owner",
+            body="/nebuko run workflow --name epic-task",
+            type="repository_dispatch",
+            number=42,
+            payload={"client_payload": client_payload},
+        )
+        engine = _engine(tmp_path, trigger=trigger)
+        resolved = self._resolved(tmp_path)
+        resolved["ENGINE_TRIGGER"] = trigger
+        return engine, resolved
+
+    def test_renders_the_epic_task_plan_link_and_dependencies(self, tmp_path):
+        engine, resolved = self._engine_with_payload(
+            tmp_path,
+            {
+                "epic": "owner/repo#7",
+                "task": "T2",
+                "plan_link": "https://github.com/owner/repo/issues/7#issuecomment-4242",
+                "dep_refs": ["owner/repo#12"],
+            },
+        )
+
+        prompt = engine.build_prompt(resolved, [])
+
+        assert "{{ epic_context }}" not in prompt
+        assert "`owner/repo#7`" in prompt
+        assert "https://github.com/owner/repo/issues/7#issuecomment-4242" in prompt
+        assert "`T2`" in prompt
+        assert "`owner/repo#12`" in prompt
+
+    def test_renders_empty_without_an_epic_payload(self, tmp_path):
+        engine = _engine(tmp_path)
+
+        prompt = engine.build_prompt(self._resolved(tmp_path), [])
+
+        assert "{{ epic_context }}" not in prompt
+        assert "Epic context" not in prompt

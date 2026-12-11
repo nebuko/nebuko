@@ -30,13 +30,19 @@ from nebuko.engine.lib.epic.apply import EpicWriteError
 from nebuko.engine.lib.epic.issues import neutralise
 from nebuko.engine.lib.epic.lane import Lane, LaneError, resolve_lane
 from nebuko.engine.lib.epic.limits import EpicLimits, Totals, reached
+from nebuko.engine.lib.epic.prompt_context import PLAN_NOT_RECORDED
 from nebuko.engine.lib.epic.state import EpicState, EpicTask
 from nebuko.engine.lib.epic.target import EpicRef, add_target_args, resolve_target
 from nebuko.engine.lib.github_client import get_issue, post_comment, update_issue_body
+from nebuko.engine.lib.replay import load_state_from_issue
+from nebuko.engine.lib.workflow_state.step_output_record import StepOutputRecord
 from nebuko.engine.models import NebukoManifest
 
 CHILD_EVENT = "nebuko-run"
 CHILD_WORKFLOW = "epic-task"
+#: The step whose recorded comment is the approved architecture (R3).
+PLAN_STEP = "plan"
+_CREATED_REF = re.compile(r"([^#\s]+)#(\d+)")
 
 
 class DispatchPlan(BaseModel):
@@ -132,6 +138,45 @@ def _child_issue(task: EpicTask, repo: str) -> int | None:
     return int(match.group(2))
 
 
+def _plan_link(epic: EpicRef, context: dict) -> str:
+    """Link to the epic's recorded ``plan`` comment, or the explicit not-recorded note (R3, K2)."""
+    record = StepOutputRecord.index(context).get(PLAN_STEP)
+    if record is None or not record.comment_id:
+        return PLAN_NOT_RECORDED
+    return f"https://github.com/{epic.repo}/issues/{epic.number}#issuecomment-{record.comment_id}"
+
+
+def _dep_ref(state: EpicState, dep_id: str) -> str:
+    """A dependency as the child reads it: its created ref, or the proposal/unknown note (R4)."""
+    dep = _task(state, dep_id)
+    if dep is None:
+        return f"{dep_id} (unknown task)"
+    match = _CREATED_REF.fullmatch(dep.ref.strip())
+    if match is not None:
+        return f"{match.group(1)}#{match.group(2)}"
+    repo = dep.ref.split(" ", 1)[0]
+    return f"{dep_id} ({repo}, proposal, not created)"
+
+
+def _context_fields(
+    context: dict, state: EpicState, epic: EpicRef, task: EpicTask
+) -> dict[str, object]:
+    """The epic-context payload fields of ``task``: the plan link and its dependency refs."""
+    return {
+        "plan_link": _plan_link(epic, context),
+        "dep_refs": [_dep_ref(state, dep) for dep in task.depends_on],
+    }
+
+
+def _workflow_context(epic: EpicRef) -> dict:
+    """The epic's latest workflow state context; empty when none is recorded (K2)."""
+    try:
+        state = load_state_from_issue(epic.number, epic.repo)
+    except (LookupError, ValueError):
+        return {}
+    return dict(state.current_context) if state is not None else {}
+
+
 def _claim(epic: EpicRef, task_id: str, wake_id: str) -> EpicTask | None:
     """Mark the task ``in_progress`` for ``wake_id``; return it, or None when it cannot start.
 
@@ -218,19 +263,25 @@ def _note(epic: EpicRef, task_id: str, text: str) -> None:
 def claim_and_send(epic: EpicRef, plan: DispatchPlan, lane: Lane, wake_id: str) -> list[str]:
     """Claim each planned task, dispatch its child, and note the run link. Returns started ids."""
     started: list[str] = []
+    if not plan.start:
+        return started
+    context = _workflow_context(epic)
+    _, state = _read(epic)
     for task_id in plan.start:
         task = _claim(epic, task_id, wake_id)
         if task is None:
             continue
         payload = {
             # The run consumer reads the command from ``prompt_body``, the target from
-            # ``org_repo``/``issue_number`` and the lane owner from ``actor``.
+            # ``org_repo``/``issue_number`` and the lane owner from ``actor``. The
+            # epic context rides these fields, never ``prompt_body`` (K1).
             "prompt_body": f"/nebuko run workflow --name {CHILD_WORKFLOW}",
             "actor": epic.repo.split("/", 1)[0],
             "epic": str(epic),
             "task": task_id,
             "org_repo": epic.repo,
             "issue_number": _child_issue(task, epic.repo),
+            **_context_fields(context, state, epic, task),
         }
         try:
             link = lane.send(CHILD_EVENT, payload)
