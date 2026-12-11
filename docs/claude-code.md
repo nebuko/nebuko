@@ -143,7 +143,8 @@ without the `<!-- workflow-continue -->` token (only `<!-- bot-workflow-terminal
 The loop stops at the first of:
 
 - a gate or hold, a failed step, a refusal, or the terminal step (the engine posts
-  its own notice);
+  its own notice) — a standalone `run agent` / `@@agent` turn also ends here,
+  unless the agent hands off (issue #1594);
 - a new human comment on the issue (it is left in the thread, not acted on);
 - the step cap `WORKFLOW_MAX_STEPS` (default 6);
 - the wall-clock budget `WORKFLOW_WALL_CLOCK_S` (default 3000 s): a step starts only

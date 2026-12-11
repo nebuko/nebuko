@@ -24,6 +24,7 @@ from nebuko.engine.step_driver import (
 from nebuko.engine.lib.github_client import BOT_MARKER
 from nebuko.engine.lib.prepare_comment import CONTINUE_TOKEN
 from nebuko.engine.lib.workflow_state.sub_domains.gate_lock.gate_lock import GateLock
+from nebuko.engine.lib.workflow_state.sub_domains.function_call.function_call import FunctionCall
 from nebuko.engine.lib.workflow_state.sub_domains.turn_outcome.turn_outcome import TurnOutcome
 from nebuko.engine.lib.agent_script.features.run_agent.run_outcome import OutcomeStatus
 from nebuko.engine.lib.workflow_state.workflow_state import WorkflowState
@@ -143,6 +144,36 @@ class TestStopPolicy:
         )
 
 
+class TestStandaloneTurnPolicy:
+    """A run with no workflow is one turn; an explicit hand-off advances once (#1594)."""
+
+    @staticmethod
+    def _state(*, function_call=None) -> WorkflowState:
+        return WorkflowState(
+            workflow="", step="", agent="dev", lane="user-repo", function_call=function_call
+        )
+
+    def test_standalone_advance_stops_terminally(self):
+        outcome = replace(_outcome(ExitCode.ADVANCE), state=self._state())
+        assert StopPolicy(_cfg()).decide(outcome, _ctx()) is StopReason.TERMINAL
+
+    def test_standalone_hand_off_still_continues(self):
+        call = FunctionCall(function="call_agent", agent_name="context")
+        outcome = replace(
+            _outcome(ExitCode.ADVANCE), state=self._state(function_call=call)
+        )
+        assert StopPolicy(_cfg()).decide(outcome, _ctx()) is None
+
+    def test_workflow_turn_keeps_advancing(self):
+        state = WorkflowState(workflow="default", step="analyze", agent="analyze")
+        outcome = replace(_outcome(ExitCode.ADVANCE), state=state)
+        assert StopPolicy(_cfg()).decide(outcome, _ctx()) is None
+
+    def test_standalone_hold_keeps_the_hold_reason(self):
+        outcome = replace(_outcome(ExitCode.HOLD), state=self._state())
+        assert StopPolicy(_cfg()).decide(outcome, _ctx()) is StopReason.HOLD
+
+
 class TestClockOrigin:
     def test_budget_is_measured_from_the_job_start_not_the_driver_start(self):
         # The token was minted before the driver existed: 1900s of job life are gone.
@@ -217,7 +248,55 @@ def loop(tmp_path, monkeypatch, mocker):
 @pytest.fixture
 def real_loop(tmp_path, monkeypatch, mocker):
     """Dispatch run through the real ``Engine.run``; only the agent is stubbed."""
-    return _loop_handle(tmp_path, monkeypatch, mocker, real_steps=True)
+    return _loop_handle(tmp_path, monkeypatch, mocker, real_steps=True, step=None)
+
+
+@pytest.fixture
+def standalone_loop(tmp_path, monkeypatch, mocker):
+    """Dispatcher run of a standalone ``/nebuko run agent`` trigger (issue #1594)."""
+    return _loop_handle(
+        tmp_path,
+        monkeypatch,
+        mocker,
+        real_steps=True,
+        prompt_body="/nebuko run agent --name dev",
+        step=None,
+    )
+
+
+@pytest.fixture
+def mention_loop(tmp_path, monkeypatch, mocker):
+    """Dispatcher run of an ``@@<agent>`` mention trigger (issue #1594)."""
+    return _loop_handle(
+        tmp_path,
+        monkeypatch,
+        mocker,
+        real_steps=True,
+        prompt_body="@@dev, fix the failing test",
+        step=None,
+    )
+
+
+def _standalone_payload(appreciation: str, *, agent: str = "dev", function_call=None) -> dict:
+    """A standalone agent turn: no workflow, no step, no gate (issue #1594)."""
+    payload = _agent_turn(appreciation, "")
+    payload["state"] = payload["state"].model_copy(
+        update={
+            "workflow": "",
+            "step": "",
+            "position": [],
+            "gate": None,
+            "agent": agent,
+            "function_call": function_call,
+        }
+    )
+    return payload
+
+
+def _standalone_turns(loop, payloads):
+    """Serve one standalone payload per agent run, in order."""
+    loop.state["agent_state_for"] = lambda n, _payload: payloads[n]
+    loop.state["agent_turns"] = ["approved"] * len(payloads)
 
 
 def _init_checkout(path: Path) -> None:
@@ -228,7 +307,15 @@ def _init_checkout(path: Path) -> None:
         subprocess.run(["git", *args], cwd=path, check=True)
 
 
-def _loop_handle(tmp_path, monkeypatch, mocker, *, real_steps: bool):
+def _loop_handle(
+    tmp_path,
+    monkeypatch,
+    mocker,
+    *,
+    real_steps: bool,
+    prompt_body: str = "/nebuko run workflow",
+    step: str | None = "context",
+):
     import nebuko.engine.run_loop as run_loop
     from nebuko.engine.lib.git import pr_finalize
 
@@ -267,11 +354,11 @@ def _loop_handle(tmp_path, monkeypatch, mocker, *, real_steps: bool):
     event = tmp_path / "event.json"
     payload = {
         "actor": "olivier-norture",
-        "prompt_body": "/nebuko run workflow",
+        "prompt_body": prompt_body,
         "issue_number": 1457,
         "org_repo": "olivier-norture/git-flow-ai",
         # The real path starts at the workflow's first step, so it runs all three.
-        **({} if real_steps else {"step": "context"}),
+        **({} if step is None else {"step": step}),
     }
     event.write_text(json.dumps({"client_payload": payload}), encoding="utf-8")
     monkeypatch.chdir(tmp_path)
@@ -289,7 +376,6 @@ def _loop_handle(tmp_path, monkeypatch, mocker, *, real_steps: bool):
     seen_prev: list[WorkflowState | None] = []
     agent_calls: list[str] = []
     engines: list[object] = []
-
     def fake_run(self):
         triggers.append((self.adapter.read_trigger().body, self.adapter.read_trigger().step))
         markers.append(os.environ.get("WORKFLOW_NO_CONTINUE", ""))
@@ -322,8 +408,10 @@ def _loop_handle(tmp_path, monkeypatch, mocker, *, real_steps: bool):
             appreciation = turns.pop(0) if turns else "approved"
             if state["on_step"] is not None:
                 state["on_step"](n + 1, thread)
+            payload = _agent_turn(appreciation, _REAL_STEPS[min(n, len(_REAL_STEPS) - 1)])
+            hook = state.get("agent_state_for")
             agent_calls.append(prompt)
-            return _agent_turn(appreciation, _REAL_STEPS[min(n, len(_REAL_STEPS) - 1)])
+            return hook(n, payload) if hook is not None else payload
 
         # No network: the PR finalize and the actor lookup are the only gh calls a step makes.
         mocker.patch.object(GitHubAdapter, "engine_actor", return_value=(1, "nebuko[bot]"))
@@ -506,6 +594,42 @@ class TestSingleJobLoop:
 
         assert loop.run.call_count == 1
         assert loop.thread.posted == []
+
+
+class TestStandaloneAgentRun:
+    """A standalone ``run agent`` / ``@@agent`` job is one turn, not a loop (#1594)."""
+
+    def test_run_agent_trigger_stops_after_step_one(self, standalone_loop):
+        _standalone_turns(standalone_loop, [_standalone_payload("approved")])
+
+        assert standalone_loop.main() == 0
+
+        assert len(standalone_loop.agent_calls) == 1
+        assert not any("step cap" in body for body in standalone_loop.thread.posted)
+
+    def test_mention_trigger_stops_after_step_one(self, mention_loop):
+        _standalone_turns(mention_loop, [_standalone_payload("approved")])
+
+        assert mention_loop.main() == 0
+
+        assert len(mention_loop.agent_calls) == 1
+        assert not any("step cap" in body for body in mention_loop.thread.posted)
+
+    def test_hand_off_runs_the_callee_once_then_stops(self, standalone_loop):
+        call = FunctionCall(function="call_agent", agent_name="context")
+        _standalone_turns(
+            standalone_loop,
+            [
+                _standalone_payload("approved", function_call=call),
+                _standalone_payload("approved", agent="context"),
+            ],
+        )
+
+        assert standalone_loop.main() == 0
+
+        assert len(standalone_loop.agent_calls) == 2
+        assert "Context Collection Agent" in standalone_loop.agent_calls[1]
+        assert not any("step cap" in body for body in standalone_loop.thread.posted)
 
 
 class TestContinueTokenOutsideTheLoop:

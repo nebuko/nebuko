@@ -117,6 +117,12 @@ nebuko run agent --name session --history full --task "Tidy docs/design.md"
 
 Exit codes: `0` success, `1` run failure, `2` usage error.
 
+A standalone run is a **single turn**: with no workflow there is no next step, so
+its job ends as terminal after the agent answers (`/nebuko run agent` and the
+`@@<agent>` mention behave alike). The one exception is an explicit hand-off
+(`finalize` with `agent_call`/`dispatch_next`): the job advances once to that
+agent, whose own turn then ends it (issue #1594).
+
 ## Workflow YAML Grammar
 
 Workflows are first-class YAML definitions in `workflows/` (local) or fetched

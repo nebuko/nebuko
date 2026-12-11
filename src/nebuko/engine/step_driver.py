@@ -147,6 +147,10 @@ class StopPolicy:
         if outcome.skip_kind is not None or code is not ExitCode.ADVANCE:
             # Any other skip ran no agent (e.g. an inert gate command): stop, the engine said why.
             return StopReason.NOT_ADVANCING
+        if _is_standalone_turn(outcome):
+            # No workflow and no pending hand-off: a standalone agent run is one
+            # turn, so re-resolving the same trigger would only re-run it (#1594).
+            return StopReason.TERMINAL
         if ctx.new_human_comments:
             return StopReason.HUMAN_COMMENT
         if ctx.step_index >= self._cfg.max_steps:
@@ -207,7 +211,8 @@ class StepDriver:
             outcome = self._run_step(1, looping=True)
             # Gates, holds and failures stop with their own handling; only a step that
             # would have continued needs the notice explaining why the loop did not.
-            if _continues(outcome):
+            if _continues(outcome) and not _is_standalone_turn(outcome):
+                # A standalone run ends regardless; the notice would only mislead.
                 reason = (
                     StopReason.TOKEN_EXPIRED if _is_auth_error(exc) else StopReason.PROBE_FAILED
                 )
@@ -339,6 +344,16 @@ _NOTICE_TEXT: dict[StopReason, str] = {
 def _continues(outcome: RunOutcome) -> bool:
     """True for a step that completed and may hand over to the next one."""
     return ExitCode(outcome.exit_code) is ExitCode.ADVANCE and outcome.skip_kind is None
+
+
+def _is_standalone_turn(outcome: RunOutcome) -> bool:
+    """True for a turn of a run with no workflow and no pending hand-off (issue #1594)."""
+    state = outcome.state
+    return (
+        state is not None
+        and (state.workflow or "").strip() == ""
+        and state.function_call is None
+    )
 
 
 def _outcome_lane(outcome: RunOutcome) -> str | None:
