@@ -4,7 +4,8 @@ The `epic` workflow turns a GitHub issue into an epic manager. The epic issue
 tracks several issues and PRs and keeps a dashboard of their state in its body.
 
 Run it manually, or on a schedule: `/nebuko run workflow --name epic --personal`. The
-epic is the triggering issue. Changes in other repos do not wake it up.
+epic is the triggering issue. Changes in other repos do not wake it up; a
+terminal `epic-task` child does (see Waking the epic).
 
 ## `epic-plan` → `epic`
 
@@ -105,15 +106,39 @@ approves the plan and merges each child PR.
   the epic does not record their totals yet. When `max_child_runs` is reached,
   `dispatch` posts one notice with the totals and starts nothing more.
 
-Not yet wired: the `epic-wake` trigger and per-epic concurrency (a workflow
-patch), the continuation of children that stop mechanically, the blocked ping,
-the `/nebuko stop` action and limit resets on resume, the broker endpoint with
-its refusal checks (token-broker repo), and the epic context in the child's
+Not yet wired: the continuation of children that stop mechanically, the blocked
+ping, the `/nebuko stop` action and limit resets on resume, the broker endpoint
+with its refusal checks (token-broker repo), and the epic context in the child's
 prompt (the epic link, architecture section and dependency refs). The child
 run consumer reads the command from `prompt_body`
 (`/nebuko run workflow --name epic-task`), `org_repo`, `issue_number` and `actor`.
-Until these land, a human must still
-start a child that stops or holds, and run `epic` again.
+
+## Waking the epic (`epic-wake`)
+
+When an `epic-task` run reaches a terminal state — review approved, held for
+input, or failed after the soft-retry budget — the engine wakes the epic
+(`epic/wake.py`, one choke point in `Engine.run`). The child finds its epic from
+the marker in its own issue body (`<!-- nebuko:epic:<repo>#<N> task:<id> -->`),
+then sends a `nebuko-run` dispatch for that epic through the same lane as
+`dispatch`; the `epic` pipeline (collect → sync → apply → dispatch) then runs.
+
+- **Same channel as `dispatch`.** `lane.send("nebuko-run", payload)`, with
+  `prompt_body: "/nebuko run workflow --name epic"` and the epic issue as
+  `issue_number`. It is a machine dispatch, never a comment: the human-only
+  `/nebuko` comment guard is untouched and out of scope.
+- **Idempotent and serialised per epic.** The key `(epic, reason, child_run)` is
+  written to `EpicState.wakes` before the dispatch (and released when the lane
+  refuses), so a repeat of the same wake sends nothing. Wake dispatches share the
+  per-epic `concurrency:` group (`…-issue-<epic#>`, `cancel-in-progress: false`)
+  on the `repository_dispatch` / `workflow_call` paths; an `issue_comment` run
+  never selects that group because it carries no `wake` field.
+- **Safety net.** `.github/workflows/nebuko-epic-safety-net.yaml` is an opt-in
+  cron (repository variables `NEBUKO_EPIC_CRON_ENABLED=true`, `NEBUKO_EPIC_ISSUE`,
+  optional `NEBUKO_EPIC_REPO`) that only *dispatches* the `epic` wake; it never
+  runs the engine on schedule (ADR-0017 Guard 3).
+- **Reasons.** `approved`, `held`, `failed`; the scheduled net sends
+  `scheduled`. An advancing step, a non-`epic-task` workflow and an `ERROR` exit
+  send nothing.
 
 ## Limits
 
@@ -126,12 +151,12 @@ start a child that stops or holds, and run `epic` again.
   rows.
 - **Autonomy is opt-in and incomplete.** `epic` ends with a `dispatch` step that
   starts the `epic-task` child for each ready task only when `epic.autonomous` is
-  true. Wakes, continuation, the stop command and the broker endpoint are not wired
-  yet (see Autonomous mode). Agent turns and cost are not recorded, so only
-  `max_child_runs` can stop dispatch today. The claim is not atomic: two wakes
-  running at the same moment can both start a task. Sequential wakes are
-  deduplicated by wake id. Serialising wakes per epic needs a `concurrency:`
-  group on the wake path in `nebuko-workflow.yaml`, which is a workflow patch.
+  true. A terminal child wakes the epic again (see Waking the epic); continuation,
+  the stop command and the broker endpoint are not wired yet. Agent turns and cost
+  are not recorded, so only `max_child_runs` can stop dispatch today. A wake is
+  deduplicated by `(epic, reason, child_run)` and serialised per epic by the wake
+  concurrency group, but the task claim itself is still a write plus read-back, so
+  a wake is not a hard lock on the dashboard.
 - **No integration branch.** Child PRs do not target `epic/<N>` and there is no
   final review PR. Both are phase 3.
 - **Thread noise.** Each script step posts a start notice and a completion
@@ -147,7 +172,7 @@ start a child that stops or holds, and run `epic` again.
 
 - `src/nebuko/engine/lib/epic/`: `state.py`, `region.py`, `ops.py`, `collect.py`,
   `apply.py`, `target.py`, `plan.py`, `issues.py`, `create_issues.py`,
-  `init_dashboard.py`, `limits.py`, `lane.py`, `dispatch.py`
+  `init_dashboard.py`, `limits.py`, `lane.py`, `dispatch.py`, `wake.py`
 - `src/nebuko/engine/lib/plan_artifact.py` (`epic_plan` validator)
 - `defaults/workflows/epic.yaml`
 - `defaults/workflows/epic-plan.yaml`

@@ -1308,7 +1308,55 @@ class Engine:
         if timings:
             log.info("[timings] %s", _format_timings(timings))
         self._stage_timings({**timings, **_agent_timings(outcome.state)})
-        return replace(outcome, timings=timings)
+        final = replace(outcome, timings=timings)
+        self._maybe_wake_epic(final)
+        return final
+
+    def _maybe_wake_epic(self, outcome: RunOutcome) -> None:
+        """Wake the epic of a finished ``epic-task`` run (#1568 §3).
+
+        The single choke point: :mod:`nebuko.engine.lib.epic.wake` decides which
+        workflows and outcomes send anything, and a lost wake is never allowed to
+        change this run's outcome (the scheduled ``epic`` run is the safety net).
+        """
+        from nebuko.engine.lib.epic.wake import maybe_send_wake
+
+        workflow = str(self._get(self._resolved_config(), "WORKFLOW_NAME") or "")
+        if not workflow:
+            workflow = str(getattr(outcome.state, "workflow", "") or "")
+        try:
+            trigger = self._active_trigger()
+        except Exception:  # noqa: BLE001 - a missing trigger just means no marker
+            trigger = None
+        number = (
+            int(self.env.get("TARGET_NUMBER") or 0)
+            or int(getattr(trigger, "number", 0) or 0)
+        )
+        try:
+            maybe_send_wake(
+                outcome,
+                workflow=workflow,
+                repo=str(self.env.get("REPO_NAME") or self._repo(trigger) or ""),
+                issue_number=number or None,
+                issue_body=str(getattr(trigger, "issue_body", "") or ""),
+                terminal=self._finished_workflow(outcome),
+                env=self.env,
+            )
+        except Exception:  # noqa: BLE001 - a lost wake is the safety net's job
+            log.warning("[epic-wake] wake failed", exc_info=True)
+
+    def _finished_workflow(self, outcome: RunOutcome) -> bool:
+        """True when the run executed a declared workflow finish (#1568).
+
+        Reuses the router's verdict, the same one the human-action notice
+        reads, so `epic-task`'s ``review`` with ``next: null`` counts as the
+        workflow end and an advancing step does not.
+        """
+        if outcome.skip_kind in (SkipKind.NO_NEXT_AGENT, SkipKind.TERMINAL):
+            return True
+        turn_outcome = outcome.turn_outcome
+        route_key = turn_outcome.route_key if turn_outcome is not None else None
+        return self._step_is_terminal(self._resolved_config(), route_key)
 
     def _run_phases(self) -> RunOutcome:
         """The phase pipeline behind :meth:`run`; always returns an outcome."""
