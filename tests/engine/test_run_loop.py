@@ -4146,6 +4146,55 @@ class TestStepOutputScope:
     def test_empty_history_yields_an_empty_scope(self, tmp_path):
         assert _engine(tmp_path)._step_output_scope([]) == {}
 
+    def test_a_split_script_output_resolves_to_all_its_parts(self, tmp_path, monkeypatch):
+        """Only part 1 carries the locator; the continuations follow it (#1595)."""
+        from nebuko.engine.lib.config import ScriptStepReport
+        from nebuko.engine.lib.workflow_state import WorkflowState
+        from nebuko.engine.lib.workflow_state.features.comment.to_git_comment import (
+            script_evidence_marker,
+            wrap_script_comment,
+        )
+        from nebuko.engine.lib.workflow_state.step_output_record import StepOutputRecord
+        from nebuko.engine.models import CommentEntry
+
+        engine = _engine(tmp_path)
+        output = "HEAD\n" + "x" * 40_000 + "\nTAIL"
+        parts = ScriptStepReport(
+            step="git_diff", ok=True, exit_code=0, output=output
+        ).render_parts(output_limit=20_000)
+        assert len(parts) > 1
+        state = WorkflowState(workflow="w", step="git_diff", agent="script")
+        context: dict = {}
+        StepOutputRecord(step="git_diff", comment_id="1").upsert_into(context)
+        monkeypatch.setattr(
+            Engine,
+            "_previous_state",
+            lambda self: state.model_copy(update={"current_context": context}),
+        )
+        history = [
+            CommentEntry(
+                author="bot",
+                body=wrap_script_comment("git_diff", state, parts[0]),
+                created_at="2026-10-01T07:47:47Z",
+                comment_id="1",
+            )
+        ]
+        for index, part in enumerate(parts[1:], start=2):
+            history.append(
+                CommentEntry(
+                    author="bot",
+                    body=f"{script_evidence_marker('git_diff')}\n{part}",
+                    created_at="2026-10-01T07:47:48Z",
+                    comment_id=str(index),
+                )
+            )
+
+        scope = engine._step_output_scope(history)
+
+        assert "HEAD" in scope["git_diff"]
+        assert "TAIL" in scope["git_diff"]
+        assert "*(Part 2/" in scope["git_diff"]
+
     def test_render_step_prompt_substitutes_a_known_step(self, tmp_path):
         engine = _engine(tmp_path)
         rendered = engine._render_step_prompt("plan: {{ plan }}", {"plan": "P"})
