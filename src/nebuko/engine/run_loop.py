@@ -913,7 +913,7 @@ class Engine:
         )
         state = self._post_script_output(
             state,
-            lambda limit, note: report.render(output_limit=limit, evidence_note=note),
+            lambda limit, note: report.render_parts(output_limit=limit, evidence_note=note),
             len(result.output),
             result,
         )
