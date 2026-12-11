@@ -25,7 +25,7 @@ For the high-level pitch and quick overview, see the root
 | [replay.md](./replay.md) | Contributors | Deterministic, no-LLM replay of per-invocation routing and complexity decisions from a workflow state (issue or state file). |
 | [agents-and-skills.md](./agents-and-skills.md) | Users & contributors | The 5 agents, the 5 skills, and the tool permission model. |
 | [configuration.md](./configuration.md) | Operators | Layered `agent-config.yaml`: providers → llms → agents, `${ref}` resolution. |
-| [subscription-plans.md](./subscription-plans.md) | Operators | Run agents on a subscription plan (CommandCode today; OpenCode Go planned). |
+| [subscription-plans.md](./subscription-plans.md) | Operators | Run agents on a subscription plan (CommandCode today; OpenCode Go planned; Mistral Vibe ruled out — console key only). |
 | [claude-code.md](./claude-code.md) | Operators | Run roles through Claude Code (`backend: "claude-code"`): hosted quick start, per-role switch, what the harness does and does not support. |
 | [features.md](./features.md) | Contributors | Deep dives: human commands, task decomposition, safety, metrics, execution layer, zero-copy. |
 | [reference.md](./reference.md) | Contributors | Machine contracts: dispatch sentinel, workflow grammar, state schema, env vars, markers. |

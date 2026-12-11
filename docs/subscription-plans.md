@@ -1,4 +1,4 @@
-# Subscription Plans (CommandCode, OpenCode Go)
+# Subscription Plans (CommandCode, OpenCode Go, Mistral Vibe)
 
 Run nebuko on a **subscription plan** instead of a metered API key. If you
 already pay for a coding subscription, pointing the agents at it lowers the
@@ -12,6 +12,8 @@ This page documents:
   template.
 - **OpenCode Go** — **not wired yet**; documented so the same pattern is ready
   when it lands.
+- **Mistral Vibe** — **not supported**: a personal subscription is restricted to
+  Mistral's own `vibe` client; use a console `MISTRAL_API_KEY` instead (see below).
 
 > **Claude Code is different.** It is a harness (`backend: "claude-code"`),
 > not an OpenAI-compatible endpoint: Claude Code brings its own tools and model
@@ -164,6 +166,31 @@ Once a subscription's limits are reached, the metered **OpenCode Zen** provider
 
 ---
 
+## Mistral Vibe (personal subscription — not supported)
+
+Mistral restricts a **personal subscription** to its own official client (`vibe`),
+the same shape of rule Anthropic applies to Claude Code (ADR-0017). A
+third-party tool that authenticates with your subscription credentials and calls
+`api.mistral.ai` directly is outside that carve-out, and impersonating `vibe`
+(client ID, user agent, scraped session cookies) is circumvention, not compliance.
+Nebuko therefore has **no vibe backend**: there is no sanctioned way to bill a
+personal Mistral subscription from a third-party harness, and none is planned.
+
+What fits Mistral's terms is the **console API key** (`MISTRAL_API_KEY`,
+usage-billed) — today the only Mistral credential Nebuko supports
+([`agent-config-mistral.yaml`](../defaults/agents/agent-config-mistral.yaml)).
+The `nebuko-personal` pattern is provider-agnostic infrastructure (private
+per-user repo holding the secret, `--personal` flag, owner-assert guard,
+single-job 30 min / 6 step loop — see [claude-code.md](./claude-code.md)), so it
+carries a Mistral **console key** unchanged: store `MISTRAL_API_KEY` as the
+personal repo's secret (the reusable workflow already declares and forwards it)
+and point the personal repo's caller at `agent-config-mistral.yaml` instead of
+`agent-config-anthropic.yaml`. Unlike the Claude subscription token, the
+console key needs no binary-only guard — it is metered, so any backend may use
+it.
+
+---
+
 ## Limitations
 
 - **Subscriptions are not unlimited.** CommandCode and OpenCode both apply
@@ -181,6 +208,9 @@ Once a subscription's limits are reached, the metered **OpenCode Zen** provider
   the config nor the service knows the model. See
   [features.md — Metrics](./features.md#metrics).
 - **OpenCode Go is not wired yet** — see the client-identity requirement above.
+- **Mistral Vibe personal subscriptions are not supported** — the subscription
+  is restricted to Mistral's own `vibe` client; use `MISTRAL_API_KEY` (console,
+  usage-billed) instead.
 
 ---
 
