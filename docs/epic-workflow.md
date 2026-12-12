@@ -96,18 +96,31 @@ approves the plan and merges each child PR.
   A wake id already in `wakes` is skipped. A claim older than
   `claim_timeout_minutes` (180) is stale: the task is marked `blocked` and the
   epic posts one ping naming it. Stale claims hold no capacity.
+- **Blocked on a child wake.** The wake that starts an `epic` run names the child
+  issue, the reason and the child's note in its `client_payload`; `dispatch` maps
+  that back to the task and, before planning, marks it `blocked` with a note in
+  three cases: the child **held for input** (the note carries the child's
+  question); the child **failed** at `max_attempts_per_task`; or its **review kept
+  rejecting** for `max_review_rounds` rounds. One ping per task (deduped in
+  `EpicState.pinged`, like the stale path) names the task and the question. A
+  failed child below both caps goes back to `todo` with the attempt spent, so the
+  next dispatch retries it. `approved` and `scheduled` wakes change nothing.
+  Because a blocked task is no longer `in_progress`, it frees its concurrency slot
+  and the other ready tasks still start in the same dispatch.
 - **Lanes** (`epic/lane.py`). On a personal repo the dispatch goes through the
   token broker (`NEBUKO_BROKER_URL`, OIDC from the runner). On a user repo it is
   `repository_dispatch` on the project repo. Tokens are never logged.
 - **Limits** (`epic:` in `.nebuko/nebuko.yaml`): `max_child_runs` (20) is the
   only budget that stops dispatch today. `max_child_runs`, `max_concurrent` (2),
   `max_attempts_per_task` (5) and `max_review_rounds` (4) are configured;
+  `max_attempts_per_task` and `max_review_rounds` are enforced on a child wake
+  (they block the task, see above);
   `max_agent_turns` (400) and `max_cost_usd` are read but not enforced, because
   the epic does not record their totals yet. When `max_child_runs` is reached,
   `dispatch` posts one notice with the totals and starts nothing more.
 
-Not yet wired: the continuation of children that stop mechanically, the blocked
-ping, the `/nebuko stop` action and limit resets on resume, the broker endpoint
+Not yet wired: the continuation of children that stop mechanically, the
+`/nebuko stop` action and limit resets on resume, the broker endpoint
 with its refusal checks (token-broker repo), and the epic context in the child's
 prompt (the epic link, architecture section and dependency refs). The child
 run consumer reads the command from `prompt_body`
