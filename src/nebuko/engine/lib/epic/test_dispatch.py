@@ -272,3 +272,151 @@ def test_stale_claim_is_blocked_and_pinged_once(fake_epic):
     assert task.claim is None and task.claimed_at is None
     assert state.pinged == ["a"]
     assert dispatch_mod._block_stale(EPIC, ["a"], 180) == []
+
+
+# ── wake-driven blocking (issue #1580) ──────────────────────────────────
+
+
+def _claimed(task_id, attempts=1, state="in_progress"):
+    task = _task(task_id, state=state)
+    task.attempts = attempts
+    if state == "in_progress":
+        task.claim = "wake-1"
+        task.claimed_at = NOW.isoformat()
+    return task
+
+
+def test_held_wake_marks_task_blocked_with_note(fake_epic):
+    store = fake_epic(EpicState(tasks=[_claimed("a")]))
+    ping = dispatch_mod.handle_wake(EPIC, "held", ord("a"), "which database?", 0, EpicLimits())
+    state = store.state()
+    task = state.tasks[0]
+    assert task.state == "blocked"
+    assert task.claim is None and task.claimed_at is None
+    assert "child held for input: which database?" in task.notes
+    assert state.pinged == ["a"]
+    assert "`a`" in ping and "which database?" in ping
+
+
+def test_failed_wake_beyond_cap_blocks(fake_epic):
+    store = fake_epic(EpicState(tasks=[_claimed("a", attempts=5)]))
+    ping = dispatch_mod.handle_wake(EPIC, "failed", ord("a"), "retry budget exhausted", 0, EpicLimits())
+    task = store.state().tasks[0]
+    assert task.state == "blocked"
+    assert "attempt cap" in task.notes[-1]
+    assert "cap 5" in ping
+
+
+def test_failed_wake_below_cap_releases_to_todo(fake_epic):
+    store = fake_epic(EpicState(tasks=[_claimed("a", attempts=2)], counters=Totals(child_runs=2)))
+    assert dispatch_mod.handle_wake(EPIC, "failed", ord("a"), "flaky step", 0, EpicLimits()) is None
+    state = store.state()
+    task = state.tasks[0]
+    assert task.state == "todo"
+    assert task.claim is None and task.claimed_at is None
+    assert task.attempts == 2  # the attempt budget is spent, not refunded
+    assert state.counters.child_runs == 2
+    assert "flaky step" in task.notes[-1]
+
+
+def test_review_rounds_at_cap_blocks_task(fake_epic):
+    store = fake_epic(EpicState(tasks=[_claimed("a", attempts=2)]))
+    ping = dispatch_mod.handle_wake(EPIC, "failed", ord("a"), "changes requested", 4, EpicLimits())
+    task = store.state().tasks[0]
+    assert task.state == "blocked"
+    assert "review cap reached (4/4)" in task.notes[-1]
+    assert "cap 4" in ping
+
+
+def test_review_cap_uses_limits_default_and_override(fake_epic):
+    store = fake_epic(EpicState(tasks=[_claimed("a", attempts=1)]))
+    assert dispatch_mod.handle_wake(EPIC, "failed", ord("a"), "n", 3, EpicLimits()) is None
+    assert store.state().tasks[0].state == "todo"
+    store = fake_epic(EpicState(tasks=[_claimed("a", attempts=1)]))
+    dispatch_mod.handle_wake(EPIC, "failed", ord("a"), "n", 2, EpicLimits(max_review_rounds=2))
+    assert store.state().tasks[0].state == "blocked"
+
+
+def test_second_wake_for_same_task_does_not_ping_again(fake_epic):
+    store = fake_epic(EpicState(tasks=[_claimed("a")]))
+    first = dispatch_mod.handle_wake(EPIC, "held", ord("a"), "q", 0, EpicLimits())
+    second = dispatch_mod.handle_wake(EPIC, "held", ord("a"), "q", 0, EpicLimits())
+    assert first and second is None
+    assert store.state().pinged == ["a"]
+
+
+def test_approved_and_unrelated_wakes_change_nothing(fake_epic):
+    store = fake_epic(EpicState(tasks=[_claimed("a")]))
+    assert dispatch_mod.handle_wake(EPIC, "approved", ord("a"), "", 0, EpicLimits()) is None
+    assert dispatch_mod.handle_wake(EPIC, "scheduled", None, "", 0, EpicLimits()) is None
+    assert store.state().tasks[0].state == "in_progress"
+
+
+def _wire_main(monkeypatch, lane, comments):
+    monkeypatch.setattr(dispatch_mod, "_load_limits", lambda *_a, **_k: EpicLimits(autonomous=True))
+    monkeypatch.setattr(dispatch_mod, "collect_status", lambda *_a, **_k: {"refs": []})
+    monkeypatch.setattr(dispatch_mod, "resolve_lane", lambda _env: lane)
+    monkeypatch.setattr(
+        dispatch_mod, "post_comment",
+        lambda repo, number, body, *a, **k: comments.append(body),
+    )
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+
+
+def test_main_pings_once_naming_task_and_question(fake_epic, monkeypatch):
+    fake_epic(EpicState(tasks=[_claimed("a")]))
+    comments: list[str] = []
+    _wire_main(monkeypatch, FakeLane(), comments)
+    argv = ["--epic", "7", "--repo", "owner/repo", "--child-issue", str(ord("a"))]
+    first = [*argv, "--wake-id", "w1", "--wake-reason", "held", "--wake-note", "which db?"]
+    second = [*argv, "--wake-id", "w2", "--wake-reason", "held", "--wake-note", "which db?"]
+    assert dispatch_mod.main(first) == 0
+    assert dispatch_mod.main(second) == 0
+    assert len(comments) == 1
+    assert "`a`" in comments[0] and "which db?" in comments[0]
+
+
+def test_blocked_sibling_does_not_stop_ready_tasks(fake_epic, monkeypatch):
+    store = fake_epic(EpicState(tasks=[_claimed("a"), _task("b")]))
+    lane = FakeLane()
+    _wire_main(monkeypatch, lane, [])
+    assert dispatch_mod.main([
+        "--epic", "7", "--repo", "owner/repo", "--wake-id", "w1",
+        "--wake-reason", "held", "--child-issue", str(ord("a")),
+    ]) == 0
+    state = store.state()
+    assert state.tasks[0].state == "blocked"
+    assert state.tasks[1].state == "in_progress"
+    assert len(lane.sent) == 1 and lane.sent[0][1]["task"] == "b"
+
+
+def test_wake_payload_fields_are_read_from_the_dispatch_event(fake_epic, monkeypatch, tmp_path):
+    store = fake_epic(EpicState(tasks=[_claimed("a")]))
+    _wire_main(monkeypatch, FakeLane(), [])
+    event = tmp_path / "event.json"
+    event.write_text(
+        '{"client_payload": {"wake_reason": "held", "child_issue": %d, '
+        '"wake_note": "pick a lane", "review_rounds": 0}}' % ord("a"),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    assert dispatch_mod.main(["--epic", "7", "--repo", "owner/repo", "--wake-id", "w1"]) == 0
+    task = store.state().tasks[0]
+    assert task.state == "blocked"
+    assert "pick a lane" in task.notes[-1]
+
+
+def test_wake_payload_fields_are_read_from_the_call_inputs(fake_epic, monkeypatch, tmp_path):
+    # The personal lane starts the epic through workflow_call, which carries the
+    # same wake fields under ``inputs`` rather than ``client_payload``.
+    store = fake_epic(EpicState(tasks=[_claimed("a")]))
+    _wire_main(monkeypatch, FakeLane(), [])
+    event = tmp_path / "event.json"
+    event.write_text(
+        '{"inputs": {"wake_reason": "held", "child_issue": "%d", '
+        '"wake_note": "pick a lane", "review_rounds": "0"}}' % ord("a"),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    assert dispatch_mod.main(["--epic", "7", "--repo", "owner/repo", "--wake-id", "w1"]) == 0
+    assert store.state().tasks[0].state == "blocked"

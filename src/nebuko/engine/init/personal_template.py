@@ -104,6 +104,9 @@ jobs:
       wake: ${{{{ github.event.client_payload.wake }}}}
       wake_reason: ${{{{ github.event.client_payload.wake_reason }}}}
       child_run: ${{{{ github.event.client_payload.child_run }}}}
+      child_issue: ${{{{ github.event.client_payload.child_issue }}}}
+      wake_note: ${{{{ github.event.client_payload.wake_note }}}}
+      review_rounds: ${{{{ github.event.client_payload.review_rounds }}}}
     secrets:
 {forwarded}      GH_PAT: ${{{{ github.event.client_payload.gh_token }}}}
       NEBUKO_CREDENTIALS: ${{{{ toJSON(github.event.client_payload.credentials) }}}}

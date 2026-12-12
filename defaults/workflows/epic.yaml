@@ -53,6 +53,8 @@ steps:
 
   # Starts the child run of every ready task (deps merged, under the cap). Engine-only and
   # opt-in: nothing is dispatched unless `epic.autonomous: true` in `.nebuko/nebuko.yaml`.
+  # It also handles the wake that started this run: `client_payload` names the child
+  # issue, reason and note, so a held or capped child blocks its task (issue #1580).
   - name: dispatch
     script:
       command: python

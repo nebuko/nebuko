@@ -55,12 +55,22 @@ def wake_key(epic: EpicRef, reason: str, child_run: str) -> str:
     return f"{epic}:{reason}:{child_run}"
 
 
-def payload(epic: EpicRef, reason: str, child_run: str) -> dict[str, object]:
+def payload(
+    epic: EpicRef,
+    reason: str,
+    child_run: str,
+    *,
+    child_issue: int | None = None,
+    wake_note: str = "",
+    review_rounds: int = 0,
+) -> dict[str, object]:
     """The ``nebuko-run`` payload that starts the epic pipeline.
 
     Shaped like ``claim_and_send``'s: the run consumer reads the command from
     ``prompt_body`` and the target from ``org_repo``/``issue_number``. The
-    ``wake`` fields select the per-epic concurrency group and name the reason.
+    ``wake`` fields select the per-epic concurrency group and name the reason;
+    ``child_issue``, ``wake_note`` and ``review_rounds`` tell ``dispatch`` which
+    task ended, why, and after how many review rounds (issue #1580).
     """
     return {
         "prompt_body": f"/nebuko run workflow --name {EPIC_WORKFLOW}",
@@ -70,6 +80,9 @@ def payload(epic: EpicRef, reason: str, child_run: str) -> dict[str, object]:
         "wake": "epic",
         "wake_reason": reason,
         "child_run": child_run,
+        "child_issue": child_issue,
+        "wake_note": wake_note,
+        "review_rounds": review_rounds,
     }
 
 
@@ -106,6 +119,22 @@ def _appreciation(outcome: object) -> str:
     """The turn outcome's appreciation value, or ``""`` when it has none."""
     value = getattr(outcome, "appreciation", None)
     return str(getattr(value, "value", value) or "")
+
+
+def _turn_outcome(outcome: RunOutcome):
+    """This run's turn outcome, falling back to the recorded one on its state."""
+    return outcome.turn_outcome or getattr(outcome.state, "turn_outcome", None)
+
+
+def _wake_note(outcome: RunOutcome) -> str:
+    """The child's hold/failure note, empty when it recorded none."""
+    return str(getattr(_turn_outcome(outcome), "note", "") or "").strip()
+
+
+def _review_rounds(outcome: RunOutcome) -> int:
+    """How many ``review`` steps the child run recorded in its history."""
+    history = getattr(outcome.state, "history", None) or []
+    return sum(1 for entry in history if str(getattr(entry, "step", "")) == "review")
 
 
 def _read(epic: EpicRef) -> tuple[str, EpicState]:
@@ -199,13 +228,30 @@ def maybe_send_wake(
     child_run = run_id or f"local-{uuid.uuid4().hex}"
     try:
         chosen = lane or resolve_lane(env or os.environ)
-        return send_wake(epic, reason, child_run, chosen)
+        return send_wake(
+            epic,
+            reason,
+            child_run,
+            chosen,
+            child_issue=issue_number,
+            wake_note=_wake_note(outcome),
+            review_rounds=_review_rounds(outcome),
+        )
     except (LaneError, EpicWriteError, LookupError, ValueError) as exc:
         log.warning("[epic-wake] could not wake %s (%s): %s", epic, reason, exc)
         return False
 
 
-def send_wake(epic: EpicRef, reason: str, child_run: str, lane: Lane) -> bool:
+def send_wake(
+    epic: EpicRef,
+    reason: str,
+    child_run: str,
+    lane: Lane,
+    *,
+    child_issue: int | None = None,
+    wake_note: str = "",
+    review_rounds: int = 0,
+) -> bool:
     """Wake ``epic`` once for ``(reason, child_run)``; return False when already woken.
 
     The key is claimed before the dispatch and released when the lane refuses,
@@ -216,7 +262,14 @@ def send_wake(epic: EpicRef, reason: str, child_run: str, lane: Lane) -> bool:
     if not _claim(epic, key):
         return False
     try:
-        lane.send(CHILD_EVENT, payload(epic, reason, child_run))
+        lane.send(CHILD_EVENT, payload(
+            epic,
+            reason,
+            child_run,
+            child_issue=child_issue,
+            wake_note=wake_note,
+            review_rounds=review_rounds,
+        ))
     except LaneError:
         _release(epic, key)
         raise

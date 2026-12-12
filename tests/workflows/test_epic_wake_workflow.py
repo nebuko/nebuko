@@ -13,21 +13,24 @@ import pytest
 import yaml
 
 from nebuko.engine.init import personal_template as template
+from tests.workflows.pending_patch import effective_text
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REUSABLE_PATH = REPO_ROOT / ".github" / "workflows" / "nebuko-workflow.yaml"
 SAFETY_NET_PATH = REPO_ROOT / ".github" / "workflows" / "nebuko-epic-safety-net.yaml"
+#: Fields the epic wake payload carries (issue #1580 added the last three).
+WAKE_FIELDS = ("wake", "wake_reason", "child_run", "child_issue", "wake_note", "review_rounds")
 
 def _reusable() -> dict:
     # PyYAML reads the bare ``on`` key as a boolean True.
-    return yaml.safe_load(REUSABLE_PATH.read_text(encoding="utf-8"))
+    return yaml.safe_load(effective_text(REUSABLE_PATH))
 
 
 def test_wake_fields_are_optional_string_inputs() -> None:
     inputs = _reusable()[True]["workflow_call"]["inputs"]
 
-    assert {"wake", "wake_reason", "child_run"} <= set(inputs)
-    for name in ("wake", "wake_reason", "child_run"):
+    assert set(WAKE_FIELDS) <= set(inputs)
+    for name in WAKE_FIELDS:
         assert inputs[name]["required"] is False
         assert inputs[name]["type"] == "string"
         assert inputs[name]["default"] == ""
@@ -48,7 +51,7 @@ def test_the_personal_caller_forwards_the_wake_fields() -> None:
     caller = yaml.safe_load(template.render_workflow("a" * 40))
     agent = caller["jobs"]["agent"]
 
-    for name in ("wake", "wake_reason", "child_run"):
+    for name in WAKE_FIELDS:
         assert agent["with"][name] == "${{ github.event.client_payload.%s }}" % name
 
 

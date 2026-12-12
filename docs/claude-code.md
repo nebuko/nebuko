@@ -206,6 +206,8 @@ in #1388 and #1099). Until the bridge is deployed, every run is started by hand.
 | `with:` `org_repo` | `client_payload.org_repo` |
 | `with:` `issue_number` | `client_payload.issue_number` |
 | `with:` `agent_config_path` | `agent-config-anthropic.yaml` |
+| `with:` `wake`, `wake_reason`, `child_run` | `client_payload.<field>` (per-epic serialisation) |
+| `with:` `child_issue`, `wake_note`, `review_rounds` | `client_payload.<field>` (which epic task the wake blocks, issue #1580) |
 | `secrets:` `CLAUDE_CODE_OAUTH_TOKEN` | the user repo's own secret |
 | `secrets:` `GH_PAT` | `client_payload.gh_token` (org-repo token, see below) |
 

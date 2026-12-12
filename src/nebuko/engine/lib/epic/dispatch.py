@@ -5,14 +5,17 @@ Usage: ``python -m nebuko.engine.lib.epic.dispatch [--epic N] [--repo owner/repo
 A task is ready when it is ``todo``, every dependency's PR is merged, and the
 concurrency cap has room. Each start is claimed in the epic body before the
 child is dispatched through the lane. A claim older than ``claim_timeout_minutes``
-is stale: its task is marked ``blocked`` and the human is pinged once. Wakes are
-recorded by id and a repeated wake is skipped; two wakes running at the same
-moment can still both start a task (see ``_claim``).
+is stale: its task is marked ``blocked`` and the human is pinged once. A child
+wake that reports a hold, or a failure at the attempt or review-round cap, also
+blocks its task and pings once (issue #1580). Wakes are recorded by id and a
+repeated wake is skipped; two wakes running at the same moment can still both
+start a task (see ``_claim``).
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -251,6 +254,53 @@ def _block_stale(epic: EpicRef, task_ids: list[str], timeout_minutes: int) -> li
     return newly
 
 
+def _block(epic: EpicRef, task_id: str, note: str) -> bool:
+    """Mark ``task_id`` ``blocked`` with ``note``; True when it is newly pinged.
+
+    Same one-ping-per-task dedupe as ``_block_stale`` (``EpicState.pinged``): a
+    task that is already blocked is left untouched, so a repeated wake neither
+    rewrites the note nor pings again (K2).
+    """
+    newly: list[str] = []
+
+    def block(current: EpicState) -> EpicState:
+        task = _task(current, task_id)
+        if task is None or task.state == "blocked":
+            return current
+
+        def change(t: EpicTask) -> None:
+            t.state = "blocked"
+            t.claim = None
+            t.claimed_at = None
+            t.notes.append(note)
+
+        updated = _with_task(current, task_id, change)
+        if task_id not in current.pinged:
+            newly.append(task_id)
+        return updated.model_copy(update={"pinged": [*updated.pinged, *newly]})
+
+    _write(epic, block)
+    return bool(newly)
+
+
+def _requeue(epic: EpicRef, task_id: str, note: str = "") -> None:
+    """Hand a claimed task back to ``todo`` after its child failed below the caps.
+
+    Unlike ``_release`` the attempt and child-run counters are kept: the child
+    did run, so this attempt is spent and counts against ``max_attempts_per_task``.
+    """
+    def change_state(current: EpicState) -> EpicState:
+        def change(t: EpicTask) -> None:
+            t.state = "todo"
+            t.claim = None
+            t.claimed_at = None
+            if note:
+                t.notes.append(note)
+        return _with_task(current, task_id, change)
+
+    _write(epic, change_state)
+
+
 def _note(epic: EpicRef, task_id: str, text: str) -> None:
     def change_state(current: EpicState) -> EpicState:
         def change(t: EpicTask) -> None:
@@ -294,6 +344,132 @@ def claim_and_send(epic: EpicRef, plan: DispatchPlan, lane: Lane, wake_id: str) 
     return started
 
 
+def _child_task(state: EpicState, repo: str, child_issue: int | None) -> EpicTask | None:
+    """The in-progress task whose child issue is ``child_issue``, if any."""
+    if child_issue is None:
+        return None
+    return next(
+        (
+            task
+            for task in state.tasks
+            if task.state == "in_progress" and _child_issue(task, repo) == child_issue
+        ),
+        None,
+    )
+
+
+def _review_capped(task: EpicTask, review_rounds: int, limits: EpicLimits) -> bool:
+    """True when the child's review rounds reached the epic's cap (K1)."""
+    return review_rounds >= limits.max_review_rounds
+
+
+def _ping(reason: str, task: EpicTask, limits: EpicLimits, note: str, review_rounds: int) -> str:
+    """The one epic comment a newly blocked task gets: its name and the question."""
+    if reason == "held":
+        question = note or "the child is waiting for an answer"
+        body = (
+            f"Task `{task.id}` is blocked: the child run held for input \u2014 {question}"
+        )
+        follow_up = "Answer on the child issue, then set the task back to `todo`"
+    elif task.attempts >= limits.max_attempts_per_task:
+        body = (
+            f"Task `{task.id}` is blocked: its child run failed after {task.attempts} "
+            f"attempts (cap {limits.max_attempts_per_task})"
+        )
+        follow_up = "Check the child run, then set the task back to `todo`"
+    else:
+        body = (
+            f"Task `{task.id}` is blocked: its review kept rejecting after "
+            f"{review_rounds} rounds (cap {limits.max_review_rounds})"
+        )
+        follow_up = "Check the child run, then set the task back to `todo`"
+    return neutralise(f"{body}.\n\n{follow_up} on the dashboard to retry.")
+
+
+def handle_wake(
+    epic: EpicRef,
+    reason: str | None,
+    child_issue: int | None,
+    note: str,
+    review_rounds: int,
+    limits: EpicLimits,
+) -> str | None:
+    """Block, requeue or ignore the task a child wake names; return its ping.
+
+    A ``held`` child blocks its task with the child's note; a ``failed`` child
+    blocks it once the attempt or review-round cap is reached, and is requeued
+    to ``todo`` below both caps. ``approved``, a `scheduled` wake and a wake
+    whose task is no longer in progress change nothing, as does a wake for a
+    task already blocked (one ping per task, K2). Returns the comment to post
+    for a newly blocked task, else None.
+    """
+    if reason not in ("held", "failed") or child_issue is None:
+        return None
+    _, state = _read(epic)
+    task = _child_task(state, epic.repo, child_issue)
+    if task is None:
+        return None
+    if reason == "failed" and not (
+        task.attempts >= limits.max_attempts_per_task
+        or _review_capped(task, review_rounds, limits)
+    ):
+        # Below both caps the attempt budget still has room: the next dispatch retries.
+        _requeue(epic, task.id, neutralise(note or "child run failed; next dispatch retries"))
+        return None
+    block_note = (
+        f"child held for input: {note}" if reason == "held"
+        else _failed_note(task, note, review_rounds, limits)
+    )
+    if not _block(epic, task.id, block_note):
+        return None
+    return _ping(reason, task, limits, note, review_rounds)
+
+
+def _failed_note(task: EpicTask, note: str, review_rounds: int, limits: EpicLimits) -> str:
+    """The dashboard note naming why a failed child's task is blocked."""
+    if task.attempts >= limits.max_attempts_per_task:
+        return (
+            f"child failed: attempt cap reached "
+            f"({task.attempts}/{limits.max_attempts_per_task})"
+        )
+    detail = f": {note}" if note else ""
+    return (
+        f"child failed: review cap reached ({review_rounds}/{limits.max_review_rounds}){detail}"
+    )
+
+
+def _wake_fields() -> dict[str, object]:
+    """This run's wake fields, from the dispatch payload or the call inputs.
+
+    A ``repository_dispatch`` wake carries them in ``client_payload``; the
+    personal lane's ``workflow_call`` carries the same values in ``inputs``. Any
+    other trigger (a comment, a scheduled safety-net run) has no fields, and
+    ``handle_wake`` then changes nothing (K2).
+    """
+    from nebuko.engine.step_driver import read_dispatch_payload
+
+    payload = read_dispatch_payload(os.environ)
+    if payload:
+        return payload
+    path = (os.environ.get("GITHUB_EVENT_PATH") or "").strip()
+    if not path:
+        return {}
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    inputs = raw.get("inputs") if isinstance(raw, dict) else None
+    return dict(inputs) if isinstance(inputs, dict) else {}
+
+
+def _as_int(value: object) -> int | None:
+    """An integer payload field, or None when absent or malformed."""
+    try:
+        return int(str(value))
+    except (TypeError, ValueError):
+        return None
+
+
 def _load_limits(root: Path = Path(".")) -> EpicLimits:
     """``epic:`` limits from ``.nebuko/nebuko.yaml`` in the checkout; defaults when absent."""
     path = root / ".nebuko" / "nebuko.yaml"
@@ -316,6 +492,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     add_target_args(parser)
     parser.add_argument("--wake-id", default=None, help="Dedupe id of this dispatch (default: GITHUB_RUN_ID)")
+    # The wake that triggered this run (``epic.yaml`` forwards the dispatch payload).
+    parser.add_argument("--wake-reason", default=None, help="Why the epic was woken: held, approved or failed")
+    parser.add_argument("--child-issue", type=int, default=None, help="The child issue of the run that woke the epic")
+    parser.add_argument("--wake-note", default="", help="The child's hold/failure note")
+    parser.add_argument("--review-rounds", type=int, default=0, help="Review rounds the child run recorded")
     args = parser.parse_args(argv)
     try:
         repo, number = resolve_target(args)
@@ -329,6 +510,22 @@ def main(argv: list[str] | None = None) -> int:
         if wake_id in state.wakes:
             print(f"epic dispatch: wake {wake_id} already handled")
             return 0
+        # The wake that triggered this run. The engine reads it from the dispatch
+        # payload (``client_payload`` of GITHUB_EVENT_PATH); the flags are for a
+        # direct run and win when given.
+        wake = _wake_fields()
+        wake_reason = args.wake_reason or wake.get("wake_reason") or None
+        child_issue = args.child_issue if args.child_issue is not None else _as_int(wake.get("child_issue"))
+        wake_note = args.wake_note or str(wake.get("wake_note") or "")
+        review_rounds = args.review_rounds or _as_int(wake.get("review_rounds")) or 0
+        # Block the task this wake reports on *before* planning, so a blocked task
+        # frees its slot and its ready siblings still start in this dispatch (R5).
+        ping = handle_wake(epic, wake_reason, child_issue, wake_note, review_rounds, limits)
+        if ping:
+            post_comment(repo, number, ping)
+        # Re-read: a task blocked above is no longer ``in_progress``, so it frees
+        # its concurrency slot and its ready siblings start in this same dispatch.
+        _, state = _read(epic)
         status = collect_status(repo, number)
         merged = {row["id"] for row in status["refs"] if row.get("status") == "merged"}
         plan = plan_dispatch(state, merged, limits, state.counters, datetime.now(timezone.utc))
