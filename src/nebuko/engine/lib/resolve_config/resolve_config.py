@@ -28,6 +28,7 @@ from .features.parse_trigger.parse_trigger import (
     extract_mention_agent,
     normalize_resume_input,
     extract_debug_flag,
+    extract_history_flag,
     extract_machine_trigger,
     is_answer_continuation,
     _parse_trigger_body,
@@ -57,6 +58,7 @@ from .features.resolve_route.resolve_route import (
     _resolve_human_path,
     _resolve_bot_fallback_path,
     _resolve_workflow_next_step,
+    _is_nested_selector,
 )
 from nebuko.engine.harness.credentials import (
     SHARED_LANE,
@@ -66,6 +68,7 @@ from nebuko.engine.harness.credentials import (
 )
 from nebuko.engine.lib.config import WorkflowPosition, is_self_function_call
 from nebuko.engine.lib.workflow_state import Appreciation, IncompleteReason, TurnOutcome
+from nebuko.engine.lib.workflow_state.features.build_state.build_state import position_base
 
 
 def _is_resumable_outcome(outcome: Optional[TurnOutcome]) -> bool:
@@ -289,7 +292,7 @@ def _agent_config_selection(
     if personal_lane:
         for key in ignored:
             print(
-                f"Warning: ignoring '{key}' in the personal manifest; only agent_config is read there",
+                f"Warning: ignoring '{key}' in the personal manifest; only agent_config and access are read there",
                 file=sys.stderr,
             )
     personal_present = personal_lane and (snapshot is not None or personal_root.is_dir())
@@ -787,16 +790,27 @@ def resolve_config(
     # Branch-mounted child fetch-on-miss (issue #604): carry the state's
     # scaffold_branch into result-building so sub-workflow entry resolution
     # can fetch children absent from the local (default-branch) checkout.
-    if prev_state is not None and prev_state.scaffold_branch:
-        config["config_scaffold_branch"] = prev_state.scaffold_branch
+    # A human ``run`` starts a new run (issue #1572): the previous state's
+    # routing does not carry into it. Only a mounted ``--step`` selector keeps
+    # the scaffold branch, to descend the branch-mounted child (issue #1553).
+    fresh_run = wf_cmd is not None and wf_cmd.action == "run" and not is_bot
+    scaffold_source = prev_state
+    if fresh_run and not _is_nested_selector(wf_cmd.params.get("step") or ""):
+        scaffold_source = None
+    if scaffold_source is not None and scaffold_source.scaffold_branch:
+        config["config_scaffold_branch"] = scaffold_source.scaffold_branch
 
     # Carry-forward position (issue #812): the previous run's full mount
     # chain is the authoritative base every transition mutates — an
     # intra-workflow step move replaces its leaf, a mount boundary splices or
     # pops. Without it, emission would rebuild the stack from the lossy flat
     # parent pair and truncate the ancestors of a nested run.
-    if prev_state is not None and prev_state.position:
-        config["config_position"] = WorkflowPosition(refs=list(prev_state.position))
+    # A state written with an empty position (a script hop before #1543) is
+    # healed from history, so the mount root frame is not lost to the flat pair.
+    # A fresh run has no base: healing would revive the previous run's frames.
+    base_position = [] if fresh_run else position_base(prev_state)
+    if base_position:
+        config["config_position"] = WorkflowPosition(refs=base_position)
 
     # Complexity governance (issue #869): resolve the run's policy once, pin the
     # snapshot for auditability, and evaluate a boundary drift adjustment over
@@ -811,7 +825,12 @@ def resolve_config(
         policy = resolve_run_policy()
         config["config_complexity_policy"] = policy.model_dump_json()
         if prev_state is not None:
-            adjustment = compute_boundary_adjustment(prev_state, policy)
+            # A human gate rejection re-runs the step that just ran; the human's
+            # verdict floors the drift check (issue #1545).
+            human_rerun = wf_cmd is not None and wf_cmd.action == "reject"
+            adjustment = compute_boundary_adjustment(
+                prev_state, policy, human_rerun=human_rerun
+            )
             if adjustment is not None:
                 config["config_complexity_adjustment"] = adjustment
     except Exception as exc:  # noqa: BLE001 - governance must not break routing
@@ -830,10 +849,39 @@ def resolve_config(
     if command_parse.status == "malformed" and not is_bot:
         config["config_command_error"] = command_parse.usage or ""
 
+    # Thread-history mode for this run (issue #1577). The flag wins over the
+    # agent config, which ``_build_result`` reads; the CLI's ``--history``
+    # arrives through the per-invocation env contract (``CONFIG_HISTORY``) and
+    # is honoured the same way.
+    if not is_bot:
+        config["config_history_flag"] = _history_flag(
+            trigger_body, wf_cmd, os.environ.get("CONFIG_HISTORY")
+        )
+
     result = _build_result(config, prompt_base, workflows_dir, local_workflows_dir=local_workflows_dir)
     if os.environ.get("DEBUG") or debug:
         print(f"DEBUG _build_result: {result}", file=sys.stderr)
     return result
+
+
+def _history_flag(
+    trigger_body: str, wf_cmd: Optional[WorkflowCommand], env_value: Optional[str]
+) -> str:
+    """The ``--history`` flag of this invocation, or ``""`` when unset (#1577).
+
+    Three entry routes carry it: ``/nebuko run agent --history`` through the
+    command params, the ``@@agent --history`` mention through the free-text
+    parser, and ``nebuko run agent --history`` through ``CONFIG_HISTORY``.
+    """
+    if wf_cmd is not None and wf_cmd.action == "run" and wf_cmd.resource == "agent":
+        value = (wf_cmd.params.get("history") or "").strip().lower()
+        if value in ("last", "full"):
+            return value
+    mention_value = extract_history_flag(trigger_body or "")
+    if mention_value:
+        return mention_value
+    env = (env_value or "").strip().lower()
+    return env if env in ("last", "full") else ""
 
 
 def main():

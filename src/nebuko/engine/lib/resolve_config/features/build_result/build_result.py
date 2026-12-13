@@ -182,6 +182,31 @@ def _agent_skill_specs(role_name: str, config_path: Optional[str] = None) -> lis
     return list(agent.skills) if agent is not None else []
 
 
+def _agent_config_role(role_name: str, config_path: Optional[str] = None) -> Optional[object]:
+    """The role's entry from the run's agent config, or ``None``.
+
+    ``config_path`` is the config this run selected (issue #1389); it outranks
+    the ambient ``AGENT_CONFIG_PATH``, as for :func:`_agent_skill_specs`.
+    """
+    from nebuko.engine.lib.config import load_config
+
+    path = config_path or os.environ.get("AGENT_CONFIG_PATH", "agent-config.yaml")
+    try:
+        return load_config(path).agents.get(role_name)
+    except Exception:  # noqa: BLE001 - a bad roster must not break resolution
+        return None
+
+
+def _effective_history(role_name: str, config: dict) -> str:
+    """The run's history mode: flag > agent config > ``last`` (issue #1577)."""
+    flagged = str(config.get("config_history_flag") or "").strip().lower()
+    if flagged in ("last", "full"):
+        return flagged
+    agent = _agent_config_role(role_name, config.get("agent_config_path"))
+    configured = str(getattr(agent, "history", "") or "").strip().lower()
+    return configured if configured in ("last", "full") else "last"
+
+
 def _skills_dir() -> str:
     """Absolute skills directory for this run (layered, env-pinnable).
 
@@ -385,6 +410,9 @@ def _build_result(
         # gate; an undeclared step keeps the legacy finish/dispatch_next path.
         "STEP_OUTPUT": wf_result.get("STEP_OUTPUT", ""),
         "CONFIG_MODEL": config.get("config_model", ""),
+        # Thread history mode (issue #1577): ``full`` injects the whole
+        # discussion for a single-agent run with no declared step inputs.
+        "CONFIG_HISTORY": _effective_history(role_name, config),
         "CONFIG_TEMPERATURE": config.get("config_temperature", ""),
         "CONFIG_TOP_P": config.get("config_top_p", ""),
         "CONFIG_TOP_K": config.get("config_top_k", ""),

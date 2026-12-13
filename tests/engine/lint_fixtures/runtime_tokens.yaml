@@ -1,0 +1,13 @@
+name: runtime-tokens
+description: "L11: engine-filled run-time tokens are not step references"
+steps:
+  - name: analyze
+    agent: architect
+    prompt: |
+      Target: {{ target_facts }}
+      Epic: {{ epic_context }}
+    next: review
+  - name: review
+    agent: review
+    prompt: "Unknown ref: {{ not_a_step }}"
+    next: null

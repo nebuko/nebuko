@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from nebuko.engine.models import NebukoManifest
+from nebuko.engine.models import NebukoManifest, PersonalManifest
 from nebuko.engine.paths import load_manifest, repo_root
 
 
@@ -357,3 +357,54 @@ class TestBaseBranchValidation:
         manifest = NebukoManifest.model_validate({"base_branch": "  "})
 
         assert "NEBUKO_BASE_BRANCH" not in manifest.env_defaults()
+
+
+def test_nebuko_manifest_reads_access_list():
+    assert NebukoManifest.model_validate({"access": ["acme/app"]}).access == ["acme/app"]
+    assert NebukoManifest().access == []
+
+
+@pytest.mark.parametrize("model", [NebukoManifest, PersonalManifest])
+class TestAccessIsLenient:
+    """A malformed ``access:`` drops its bad entries with a warning and never stops the run."""
+
+    def test_a_string_is_dropped(self, model, caplog):
+        with caplog.at_level("WARNING"):
+            assert model.model_validate({"access": "acme/docs"}).access == []
+        assert "acme/docs" in caplog.text
+
+    def test_a_non_string_entry_is_dropped_and_valid_ones_kept(self, model, caplog):
+        with caplog.at_level("WARNING"):
+            manifest = model.model_validate({"access": ["acme/app", 42, "acme/docs"]})
+        assert manifest.access == ["acme/app", "acme/docs"]
+        assert "42" in caplog.text
+
+    def test_a_bad_name_is_dropped(self, model, caplog):
+        with caplog.at_level("WARNING"):
+            manifest = model.model_validate({"access": ["acme/app", "acme", "a/b/c", "acme/ok repo"]})
+        assert manifest.access == ["acme/app"]
+        assert "acme/ok repo" in caplog.text
+
+    def test_dot_segments_are_dropped(self, model, caplog):
+        with caplog.at_level("WARNING"):
+            manifest = model.model_validate({"access": ["../..", "acme/..", "./x", "acme/app"]})
+        assert manifest.access == ["acme/app"]
+
+    def test_a_valid_list_is_kept_without_warning(self, model, caplog):
+        with caplog.at_level("WARNING"):
+            assert model.model_validate({"access": ["acme/app", "org.x/y_z-1"]}).access == [
+                "acme/app",
+                "org.x/y_z-1",
+            ]
+        assert caplog.text == ""
+
+
+def test_personal_manifest_load_survives_a_malformed_access(tmp_path):
+    path = tmp_path / "nebuko.yaml"
+    path.write_text("access: acme/docs\nagent_config: dev\n", encoding="utf-8")
+
+    manifest, ignored = PersonalManifest.load(path)
+
+    assert manifest.access == []
+    assert manifest.agent_config == "dev"
+    assert ignored == []

@@ -20,6 +20,7 @@ from nebuko.engine.init.personal_template import (
     render_template_files,
     render_workflow,
 )
+from tests.workflows.pending_patch import effective_text
 
 REUSABLE_PATH = Path(__file__).resolve().parents[3] / ".github/workflows/nebuko-workflow.yaml"
 SHA = "a" * 40
@@ -28,7 +29,7 @@ SECRET_SHAPES = re.compile(r"sk-ant-|ghp_|github_pat_|-----BEGIN")
 
 
 def _reusable_call() -> dict:
-    doc = yaml.safe_load(REUSABLE_PATH.read_text(encoding="utf-8"))
+    doc = yaml.safe_load(effective_text(REUSABLE_PATH))
     # PyYAML reads the bare ``on`` key as a boolean True.
     return (doc.get(True) or doc["on"])["workflow_call"]
 
@@ -94,7 +95,8 @@ def test_template_render_pins_latest_and_nothing_else_moves(tmp_path: Path) -> N
 
 def test_caller_forwards_every_provider_secret() -> None:
     expected = {TOKEN_SECRET, *PROVIDER_SECRETS}
-    forwarded = set(_caller()["secrets"]) - {"GH_PAT"}
+    # NEBUKO_CREDENTIALS is a token-broker map, not a provider secret.
+    forwarded = set(_caller()["secrets"]) - {"GH_PAT", "NEBUKO_CREDENTIALS"}
     assert forwarded == expected
     assert expected <= set(_reusable_call()["secrets"])
 

@@ -51,7 +51,7 @@ import json
 import os
 import sys
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Iterator, Optional, Sequence
 
 from nebuko.engine.lib.complexity_governor.complexity_governor import (
@@ -112,6 +112,7 @@ _TRIGGER_MARKER = "<!-- bot-workflow-terminal -->"
 #: trigger body is not recorded, so it is reconstructed from the previous
 #: entry's state (see :func:`invocation_trigger`).
 _RESUME_TRIGGER = "/nebuko resume\n"
+_RUN_TRIGGER = "/nebuko run workflow --name {name}\n"
 _GATE_TRIGGERS = {
     "approved": "/nebuko approve gate\n",
     "rejected": "/nebuko reject gate\n",
@@ -225,6 +226,7 @@ def _gate_before(
     position: list,
     workflows_dir: str,
     local_workflows_dir: Optional[str],
+    consumed: Sequence[GateDecision] = (),
 ) -> _GateState:
     """The root gate lock as it stood before the invocation that followed ``entry``.
 
@@ -263,6 +265,7 @@ def _gate_before(
         decision
         for decision in (state.gate_history or [])
         if decision.is_for(workflow, step, position)
+        and not any(decision is done for done in consumed)
     ]
     pending = _pending_decision(
         decisions,
@@ -295,6 +298,23 @@ def rebuild_prev_state(
     return None if rebuilt is None else rebuilt[0]
 
 
+def _decisions_before_trigger(
+    gate_history: Sequence[GateDecision], trigger: Optional[GateDecision]
+) -> list[GateDecision]:
+    """The decisions recorded before invocation's own gate trigger.
+
+    ``gate_history`` is append-only, so every decision after the trigger was
+    recorded later. Keeping those would show the resolver a hold that the live
+    run never saw: the single-shot guard then skips a re-run that the live run
+    applied (the entry-3 mismatch on #1543). With no gate trigger there is no
+    cut point, so the whole history is kept.
+    """
+    for index, decision in enumerate(gate_history):
+        if decision is trigger:
+            return list(gate_history[:index])
+    return list(gate_history)
+
+
 def _rebuild(
     state: WorkflowState,
     index: int,
@@ -302,6 +322,45 @@ def _rebuild(
     local_workflows_dir: Optional[str],
 ) -> Optional[tuple[WorkflowState, _GateState]]:
     """``(prev_state, gate)`` for invocation ``index``; ``None`` for the seed."""
+    return _rebuild_after(
+        state,
+        index,
+        workflows_dir,
+        local_workflows_dir,
+        _consumed_decisions(state, index, workflows_dir, local_workflows_dir),
+    )
+
+
+def _consumed_decisions(
+    state: WorkflowState,
+    index: int,
+    workflows_dir: str,
+    local_workflows_dir: Optional[str],
+) -> list[GateDecision]:
+    """Decisions that triggered invocations before ``index``.
+
+    A decision triggers exactly one invocation. Legacy decisions carry no
+    comment id, so the replay pairs each invocation with the first decision no
+    earlier invocation consumed, in the order the history recorded them.
+    """
+    consumed: list[GateDecision] = []
+    for earlier in range(1, index):
+        rebuilt = _rebuild_after(
+            state, earlier, workflows_dir, local_workflows_dir, consumed
+        )
+        if rebuilt is not None and rebuilt[1].decision is not None:
+            consumed.append(rebuilt[1].decision)
+    return consumed
+
+
+def _rebuild_after(
+    state: WorkflowState,
+    index: int,
+    workflows_dir: str,
+    local_workflows_dir: Optional[str],
+    consumed: Sequence[GateDecision],
+) -> Optional[tuple[WorkflowState, _GateState]]:
+    """The body of :func:`_rebuild`, given the decisions earlier invocations used."""
     if index <= 0:
         return None
     history = list(state.history)
@@ -319,6 +378,10 @@ def _rebuild(
         for earlier in reversed(prior[:-1]):
             if earlier.position:
                 position = list(earlier.position)
+                # A script entry (#1543) ran a step of the innermost frame's
+                # workflow, so its step replaces the leaf's step.
+                if last.step and last.agent == "script":
+                    position[-1] = position[-1].model_copy(update={"step": last.step})
                 break
     workflow = position[-1].workflow if position else state.workflow
     # A legacy entry can carry an empty scalar step while its position still
@@ -335,6 +398,7 @@ def _rebuild(
         position,
         workflows_dir,
         local_workflows_dir,
+        consumed=consumed,
     )
     prev_state = WorkflowState(
         run_id=index,
@@ -354,11 +418,8 @@ def _rebuild(
         # when the live run resolved it (build_state appends it afterwards), so
         # it must not appear in the state the resolver sees — the gate path
         # refuses a hold that already carries a decision (single-shot).
-        gate_history=[
-            decision
-            for decision in (state.gate_history or [])
-            if decision is not gate.decision
-        ],        scaffold_branch=state.scaffold_branch,
+        gate_history=_decisions_before_trigger(state.gate_history or [], gate.decision),
+        scaffold_branch=state.scaffold_branch,
         issue=state.issue,
         pull_request=state.pull_request,
         started_by=state.started_by,
@@ -398,6 +459,27 @@ class InvocationTrigger:
     #: The recorded gate decision, when ``kind == "gate"``.
     decision: Optional[GateDecision] = None
     note: str = ""
+
+
+def _run_trigger(state: WorkflowState, prev_state: WorkflowState) -> InvocationTrigger:
+    """A human ``/nebuko run workflow --name <wf>`` starting a fresh run.
+
+    The name is the state's latest workflow: a run that started after a
+    finished one is the only invocation a terminal state can be followed by.
+    """
+    return InvocationTrigger(
+        body=_RUN_TRIGGER.format(name=state.workflow)
+        + trigger_body_for(prev_state, bot_marker=False),
+        is_bot=False,
+        kind="run",
+    )
+
+
+def _is_terminal(result: dict[str, Any]) -> bool:
+    return (
+        result.get("SKIP_AGENT") == "true"
+        and result.get("REASON") == "Terminal step reached"
+    )
 
 
 def _is_human_only_halt(prev_state: WorkflowState) -> bool:
@@ -457,6 +539,26 @@ def invocation_trigger(
         kind="bot",
         note=gate.note,
     )
+
+
+@contextmanager
+def _no_secret_preflight() -> Iterator[None]:
+    """Skip the personal-lane secret preflight for the duration of a replay.
+
+    The preflight refuses a config whose secret the replaying machine lacks,
+    but a replay calls no LLM and needs no secret. Without this, a replay of a
+    personal run is skipped on any machine that lacks the run's secret.
+    """
+    import importlib
+    from unittest import mock
+
+    # ``resolve_config`` is re-exported as a function, shadowing the submodule
+    # on the package, so the module is looked up through ``sys.modules``.
+    module = importlib.import_module(
+        "nebuko.engine.lib.resolve_config.resolve_config"
+    )
+    with mock.patch.object(module, "check_personal_secrets", return_value=None):
+        yield
 
 
 @contextmanager
@@ -593,6 +695,50 @@ def _next_agent(
     return ""
 
 
+def _resolve_trigger(
+    trigger: InvocationTrigger,
+    prompt_base: str,
+    workflows_dir: str,
+    local_workflows_dir: Optional[str],
+) -> dict[str, Any]:
+    with _gate_author_env(trigger.decision), _no_secret_preflight():
+        return resolve_config(
+            trigger.body,
+            prompt_base,
+            workflows_dir,
+            is_bot=trigger.is_bot,
+            local_workflows_dir=local_workflows_dir,
+        )
+
+
+def _recover_step(
+    state: WorkflowState, index: int, row: ReplayRow
+) -> WorkflowState:
+    """``state`` with a legacy empty history step filled from the replay.
+
+    Entries recorded with an empty step (issue #1558) cannot route the next
+    invocation. The replayed step is what the live run executed, so the later
+    entries are replayed against it.
+    """
+    entry = state.history[index]
+    if _entry_step(entry) or not row.resolved_step:
+        return state
+    position = list(entry.position or [])
+    if position:
+        position[-1] = position[-1].model_copy(
+            update={"workflow": state.workflow, "step": row.resolved_step}
+        )
+    recovered = entry.model_copy(
+        update={
+            "step": row.resolved_step,
+            "agent": row.resolved_agent or entry.agent,
+            "position": position,
+        }
+    )
+    history = [*state.history[:index], recovered, *state.history[index + 1 :]]
+    return state.model_copy(update={"history": history})
+
+
 def replay_entry(
     state: WorkflowState,
     index: int,
@@ -642,14 +788,12 @@ def replay_entry(
     assert prev_state is not None  # index > 0
     trigger = invocation_trigger(state, index, workflows_dir, local_workflows_dir)
     assert trigger is not None  # index > 0
-    with _gate_author_env(trigger.decision):
-        result = resolve_config(
-            trigger.body,
-            prompt_base,
-            workflows_dir,
-            is_bot=trigger.is_bot,
-            local_workflows_dir=local_workflows_dir,
-        )
+    result = _resolve_trigger(trigger, prompt_base, workflows_dir, local_workflows_dir)
+    if trigger.kind == "bot" and _is_terminal(result):
+        # The previous workflow finished, so no bot hop can have started this
+        # invocation: it was a human run command (issue #1572).
+        trigger = _run_trigger(state, prev_state)
+        result = _resolve_trigger(trigger, prompt_base, workflows_dir, local_workflows_dir)
 
     if result.get("SKIP_AGENT") == "true":
         skip_kind = result.get("SKIP_KIND", "")
@@ -672,8 +816,10 @@ def replay_entry(
             trigger="",
             rationale="",
             config_complexity=result.get("CONFIG_COMPLEXITY", ""),
-            next_step=recorded_next_step,
+            next_step=result.get("WORKFLOW_NEXT", "") or recorded_next_step,
             next_agent=recorded_next.agent if recorded_next else "",
+            resolved_step=result.get("WORKFLOW_STEP", ""),
+            resolved_agent=result.get("ROLE_NAME", ""),
             skip_kind=skip_kind,
             trigger_kind=trigger.kind,
             note=note,
@@ -744,16 +890,34 @@ def replay_entries(
     indices = (
         list(range(len(state.history))) if entries is None else list(entries)
     )
-    return [
-        replay_entry(
-            state,
+    # Replay in order so each recovered step feeds the entries after it.
+    # One entry past the last requested is replayed too: a skipped script step
+    # names no successor, so its next step is the following invocation's step.
+    last = min(max(indices, default=-1) + 1, len(state.history) - 1)
+    rows: dict[int, ReplayRow] = {}
+    current = state
+    for index in range(last + 1):
+        row = replay_entry(
+            current,
             index,
             workflows_dir=workflows_dir,
             prompt_base=prompt_base,
             local_workflows_dir=local_workflows_dir,
         )
-        for index in indices
-    ]
+        rows[index] = row
+        current = _recover_step(current, index, row)
+    out = []
+    for index in indices:
+        row = rows[index]
+        if not _entry_step(state.history[index]):
+            row = replace(
+                row,
+                step=row.resolved_step,
+                next_step=row.next_step
+                or (rows[index + 1].resolved_step if index + 1 in rows else ""),
+            )
+        out.append(row)
+    return out
 
 
 # ── Policy provenance ─────────────────────────────────────────────────────

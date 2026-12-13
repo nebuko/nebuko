@@ -60,7 +60,9 @@ from .features.resolve_refs.resolve_refs import resolve_refs, REF_PATTERN
 from .features.load_config.load_config import load_config
 from .features.load_agent_names.load_agent_names import (
     DEFAULT_AGENT_NAMES,
+    AgentRoster,
     load_agent_names,
+    load_agent_roster,
 )
 from .features.load_workflow.load_workflow import (
     is_path_like_reference,
@@ -127,6 +129,8 @@ __all__ = [
     "REF_PATTERN",
     "load_config",
     "load_agent_names",
+    "load_agent_roster",
+    "AgentRoster",
     "DEFAULT_AGENT_NAMES",
     "load_workflow",
     "load_workflow_with_dirs",

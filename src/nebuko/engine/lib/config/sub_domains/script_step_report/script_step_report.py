@@ -4,25 +4,39 @@ A deterministic ``script`` step's output *is* the comment it posts (ADR-0013),
 exactly like an agent step's. This value object renders that comment body from
 one execution's captured result: a succeeded/failed banner plus a collapsed,
 fenced copy of the command output. It never echoes the command line — script
-args/env may carry secrets and the repo has no redaction utility — and it
-truncates oversized output to stay under GitHub's comment-size limit.
+args/env may carry secrets and the repo has no redaction utility. Output that
+does not fit one comment is chunked across up to ``MAX_OUTPUT_PARTS`` comments
+(issue #1595); each part still truncates head+tail when it alone is oversized.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 from pydantic import BaseModel, ConfigDict
 
 from ..brand import brand
 
-# The output cap for the first post. It is not a GitHub limit: the output is
-# posted in full and shrinks only when GitHub rejects the body as too long
-# (``ScriptCommentPoster``). Head+tail is kept (with a marker) because a
-# failure's cause is often at either end.
+# The per-comment output budget. It is not a GitHub limit: an output that does
+# not fit is posted in more comments (``render_parts``), and the whole set
+# shrinks only when GitHub rejects a body as too long (``ScriptCommentPoster``).
+# A single part still truncates head+tail (with a marker) because a failure's
+# cause is often at either end.
 MAX_OUTPUT_CHARS = 30_000
 
+#: Total comments one script step's output may span (the state-bearing part
+#: included). Beyond it the tail is folded into the last part with a marker.
+MAX_OUTPUT_PARTS = 4
+
 _EMPTY_OUTPUT = "_(no output)_"
+
+_OMITTED_CHARS_RE = re.compile(r"\[(\d+) characters omitted")
+
+
+def omitted_chars(bodies: Iterable[str]) -> int:
+    """Characters the rendered bodies report as omitted (0 when nothing was cut)."""
+    return sum(int(match) for body in bodies for match in _OMITTED_CHARS_RE.findall(body))
 
 
 def _truncate_output(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
@@ -43,6 +57,50 @@ def _code_fence(text: str) -> str:
     """A backtick fence longer than any run inside ``text`` (collision-proof)."""
     longest = max((len(match) for match in re.findall(r"`+", text)), default=0)
     return "`" * max(3, longest + 1)
+
+
+#: Room reserved for the omitted-characters marker when the last part is filled.
+_FOLD_MARKER_RESERVE = 120
+
+
+def _chunk_output(text: str, limit: int, max_parts: int) -> list[str]:
+    """Split ``text`` into at most ``max_parts`` chunks of ``limit`` chars each.
+
+    Chunks break on a line boundary when one is available, so a diff never
+    loses a line's denotation. Output past the last part's budget is folded
+    into the last chunk with an omitted-characters marker (head kept).
+    """
+    if limit <= 0:
+        return [text]
+    chunks: list[str] = []
+    remaining = text
+    while remaining and len(chunks) < max_parts:
+        if len(remaining) <= limit:
+            chunks.append(remaining)
+            remaining = ""
+            break
+        if len(chunks) == max_parts - 1:
+            room = max(1, limit - _FOLD_MARKER_RESERVE)
+            kept = remaining[:room]
+            break_at = kept.rfind("\n")
+            if break_at > 0:
+                kept = kept[: break_at + 1]
+            chunks.append(kept)
+            remaining = remaining[len(kept) :]
+            break
+        cut = remaining.rfind("\n", 0, limit) + 1
+        if cut < limit // 2:
+            # No usable line boundary near the budget (a long single line): hard cut.
+            cut = limit
+        chunks.append(remaining[:cut])
+        remaining = remaining[cut:]
+    if remaining:
+        omitted = len(remaining)
+        chunks[-1] = (
+            f"{chunks[-1]}\n"
+            f"… [{omitted} characters omitted to fit the comment size limit] …"
+        )
+    return chunks
 
 
 class ScriptStepReport(BaseModel):
@@ -72,6 +130,53 @@ class ScriptStepReport(BaseModel):
     # Frozen: a report describes one already-finished execution (functional-first
     # value object).
     model_config = ConfigDict(frozen=True)
+
+    def render_parts(
+        self,
+        *,
+        output_limit: int = MAX_OUTPUT_CHARS,
+        evidence_note: str | None = None,
+        max_parts: int = MAX_OUTPUT_PARTS,
+    ) -> list[str]:
+        """The comment bodies this report is posted as, in order.
+
+        An output that fits ``output_limit`` is posted as the single ``render``
+        body (the fast path is byte-identical). A larger one is chunked, one
+        self-contained body per comment: part 1 keeps the banner and commit
+        line, every part carries a ``*(Part k/N)*`` header and its own fenced
+        block, and output past ``max_parts`` is folded into the last part with
+        a marker rather than dropped silently. The first part rides in the
+        workflow-state comment; the continuation parts are posted state-less
+        with the evidence marker (``post_script_comment``).
+        """
+        if len(self.output) <= output_limit:
+            return [self.render(output_limit=output_limit, evidence_note=evidence_note)]
+        chunks = _chunk_output(self.output, output_limit, max(max_parts, 1))
+        total = len(chunks)
+        bodies: list[str] = []
+        for index, chunk in enumerate(chunks, start=1):
+            header = f"*(Part {index}/{total})*"
+            section = "\n".join(
+                [
+                    "<details>",
+                    "<summary>command output</summary>",
+                    "",
+                    self._fenced(chunk),
+                    "",
+                    "</details>",
+                ]
+            )
+            if index == 1:
+                note = [evidence_note, ""] if evidence_note else []
+                bodies.append(
+                    "\n".join(
+                        note
+                        + [self._banner(), "", self._commit_line(), "", header, "", section]
+                    )
+                )
+            else:
+                bodies.append("\n".join([header, "", section]))
+        return bodies
 
     def render(
         self, *, output_limit: int = MAX_OUTPUT_CHARS, evidence_note: str | None = None
@@ -130,5 +235,9 @@ class ScriptStepReport(BaseModel):
 
     def _output_block(self, limit: int = MAX_OUTPUT_CHARS) -> str:
         text = self.output if self.output.strip() else _EMPTY_OUTPUT
+        return self._fenced(_truncate_output(text, limit))
+
+    @staticmethod
+    def _fenced(text: str) -> str:
         fence = _code_fence(text)
-        return f"{fence}\n{_truncate_output(text, limit)}\n{fence}"
+        return f"{fence}\n{text}\n{fence}"

@@ -523,6 +523,201 @@ class TestRun19Regression:
         ]
 
 
+class TestIssue1558EpicAfterEpicPlan:
+    """Issue #1572: the #1558 `run --name epic` entries replay with real steps."""
+
+    def _state(self):
+        from pathlib import Path
+
+        import nebuko.engine.lib.default_paths as default_paths
+
+        fixtures = Path(replay.__file__).parent / "fixtures"
+        state = load_state_from_text(
+            (fixtures / "workflow_state_issue1558_epic_after_epic_plan.json").read_text()
+        )
+        assert state is not None
+        shipped, local = default_paths.workflow_dirs()
+        return state, shipped, local
+
+    def test_run_entries_replay_without_empty_steps(self):
+        import nebuko.engine.lib.default_paths as default_paths
+
+        state, shipped, local = self._state()
+        rows = replay_entries(
+            state,
+            workflows_dir=shipped,
+            local_workflows_dir=local,
+            prompt_base=default_paths.config_dir("prompts", "PROMPT_BASE"),
+        )
+        assert all(r.step for r in rows)
+        assert [r.step for r in rows[9:]] == ["init_dashboard", "collect", "sync"]
+
+    def test_run_name_entry_is_modelled_as_run_trigger(self):
+        import nebuko.engine.lib.default_paths as default_paths
+
+        state, shipped, local = self._state()
+        prompt_base = default_paths.config_dir("prompts", "PROMPT_BASE")
+        # Entry 10 follows a finished epic-plan, so only a human run can start it.
+        row = replay.replay_entry(
+            state,
+            10,
+            workflows_dir=shipped,
+            prompt_base=prompt_base,
+            local_workflows_dir=local,
+        )
+        assert row.trigger_kind == "run"
+        assert row.resolved_step == "collect"
+        next_row = replay.replay_entries(
+            state,
+            workflows_dir=shipped,
+            prompt_base=prompt_base,
+            local_workflows_dir=local,
+            entries=[10],
+        )[0]
+        assert next_row.next_step == "sync"
+
+
+class TestIssue1543GateRejectionRerun:
+    """Issue #1545: rejected gated plan re-runs were downgraded, and replay skipped them."""
+
+    def _state_path(self):
+        from pathlib import Path
+
+        fixtures = Path(replay.__file__).parent / "fixtures"
+        return fixtures / "workflow_state_issue1543_gate_rejection_rerun.json"
+
+    def _rows(self):
+        import nebuko.engine.lib.default_paths as default_paths
+
+        state = load_state_from_text(self._state_path().read_text())
+        assert state is not None
+        shipped, local = default_paths.workflow_dirs()
+        return replay_entries(
+            state,
+            workflows_dir=shipped,
+            local_workflows_dir=local,
+            prompt_base=default_paths.config_dir("prompts", "PROMPT_BASE"),
+        )
+
+    def test_rejection_reruns_are_not_downgraded(self):
+        rows = {r.entry: r for r in self._rows()}
+        for entry in (3, 4):
+            assert rows[entry].trigger_kind == "gate"
+            assert rows[entry].replay_delta is None
+            assert rows[entry].config_complexity == "medium"
+
+    def test_rejection_rerun_is_not_skipped_as_single_shot(self):
+        rows = {r.entry: r for r in self._rows()}
+        assert rows[3].skip_kind == ""
+        assert "single-shot" not in rows[3].note
+
+    def test_earlier_entries_still_match_recorded(self):
+        rows = {r.entry: r for r in self._rows()}
+        assert rows[1].matches
+        assert rows[2].matches
+
+    def test_gate_history_is_cut_at_the_trigger(self):
+        import nebuko.engine.lib.default_paths as default_paths
+
+        state = load_state_from_text(self._state_path().read_text())
+        shipped, local = default_paths.workflow_dirs()
+        # Entry 3 is triggered by the first rejection; the second came later.
+        first = replay.rebuild_prev_state(state, 3, shipped, local)
+        second = replay.rebuild_prev_state(state, 4, shipped, local)
+        assert first is not None and second is not None
+        assert first.gate_history == []
+        assert [d.decided_at for d in second.gate_history] == [
+            state.gate_history[0].decided_at
+        ]
+
+
+class TestIssue1543MountRootRegression:
+    """Issue #1552 (fixes #1543): the run-22 review was recorded without the mount root.
+
+    Entry 21 is the review hop after run 21's script step; the state's own
+    position is the rootless run-22 review, so the approval hop (index 22) is
+    replayed from it.
+    """
+
+    def _state(self):
+        from pathlib import Path
+
+        fixtures = Path(replay.__file__).parent / "fixtures"
+        state = replay.load_state_from_text(
+            (fixtures / "workflow_state_issue1543_mount_frame_lost.json").read_text()
+        )
+        assert state is not None
+        return state
+
+    def _mounted_dir(self, tmp_path, monkeypatch):
+        """plan-orchestration -> tmp_impl/workflow.yaml (three mounted steps) -> dev-review-loop.
+
+        ``tmp_impl`` sits outside the workflows dir and is resolved from the
+        working directory, so only the mount root's path reference finds it.
+        """
+        from nebuko.engine.lib.test_full_state_routing import (
+            _dev_review_loop,
+            _plan_orchestration,
+            _tmp_impl_three,
+        )
+
+        workflows = tmp_path / "workflows"
+        workflows.mkdir()
+        (workflows / "dev-review-loop.yaml").write_text(yaml.dump(_dev_review_loop()))
+        (workflows / "plan-orchestration.yaml").write_text(yaml.dump(_plan_orchestration()))
+        (tmp_path / "tmp_impl").mkdir()
+        (tmp_path / "tmp_impl" / "workflow.yaml").write_text(yaml.dump(_tmp_impl_three()))
+        monkeypatch.chdir(tmp_path)
+        return workflows
+
+    def _resolve(self, index, workflows_dir, prompt_base):
+        from nebuko.engine.lib.resolve_config import resolve_config
+
+        # No scaffold fetch: the mounted file is reachable only through its
+        # path reference, as a branch-mounted child is in the live run.
+        state = self._state().model_copy(update={"scaffold_branch": ""})
+        trigger = replay.invocation_trigger(state, index, str(workflows_dir), None)
+        assert trigger is not None
+        with replay._gate_author_env(trigger.decision), replay._no_secret_preflight():
+            return resolve_config(
+                trigger.body,
+                prompt_base,
+                str(workflows_dir),
+                is_bot=trigger.is_bot,
+                local_workflows_dir=None,
+            )
+
+    def _prompts(self, tmp_path):
+        from nebuko.engine.lib.resolve_workflow import TASK_TO_PROMPT
+
+        prompts = tmp_path / "prompts"
+        prompts.mkdir(exist_ok=True)
+        for name in TASK_TO_PROMPT.values():
+            (prompts / name).write_text(f"# Prompt for {name}")
+        return prompts
+
+    def test_approving_the_recorded_review_routes_to_step_3(self, tmp_path, monkeypatch):
+        workflows = self._mounted_dir(tmp_path, monkeypatch)
+        result = self._resolve(22, workflows, str(self._prompts(tmp_path)))
+
+        assert result.get("SKIP_AGENT") != "true", result.get("REASON")
+        assert result["WORKFLOW_NAME"] == "dev-review-loop"
+        assert result["WORKFLOW_STEP"] == "implement"
+        assert result["TASK"] == "dev"
+        assert "tmp-impl/step_3|dev-review-loop/implement" in result.get("WORKFLOW_POSITION_PATH", "")
+
+
+class TestReplaySecretPreflight:
+    def test_preflight_is_off_only_inside_replay(self):
+        import importlib
+
+        module = importlib.import_module("nebuko.engine.lib.resolve_config.resolve_config")
+        assert module.check_personal_secrets("cfg", ["NEBUKO_REPLAY_MISSING"], {}) is not None
+        with replay._no_secret_preflight():
+            assert module.check_personal_secrets("cfg", ["NEBUKO_REPLAY_MISSING"], {}) is None
+        assert module.check_personal_secrets("cfg", ["NEBUKO_REPLAY_MISSING"], {}) is not None
+
+
 class TestIssueLoading:
     def test_issue_state_comes_from_comments(self, monkeypatch):
         state = _state()

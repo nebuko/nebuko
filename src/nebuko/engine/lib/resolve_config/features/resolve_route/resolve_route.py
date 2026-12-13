@@ -20,6 +20,7 @@ from nebuko.engine.lib.config import (
     WorkflowPosition,
     StepPath,
     StepRef,
+    load_agent_roster,
 )
 from nebuko.engine.lib.resolve_workflow import (
     resolve_next_from_workflow,
@@ -51,6 +52,7 @@ from nebuko.engine.lib.workflow_state import (
 
 from ..fetch_state.fetch_state import _fetch_workflow_state_from_history
 from ..parse_trigger.parse_trigger import (
+    canonical_agent_name,
     extract_mention_agent,
     extract_debug_flag,
     extract_machine_trigger,
@@ -2166,8 +2168,12 @@ def _resolve_machine_trigger_path(
 
 
 def _agent_step_entry(step: "WorkflowStep") -> dict:
-    """Step-entry result for a plain ``agent`` step (issue #599)."""
-    return {"task": step.agent, "skip_reason": None}
+    """Step-entry result for a plain ``agent`` step (issue #599).
+
+    Names the step itself so an entry without a requested step still records it
+    (issue #1572).
+    """
+    return {"task": step.agent, "config_step": step.name, "skip_reason": None}
 
 
 def _script_step_entry(step: "WorkflowStep") -> dict:
@@ -2178,6 +2184,7 @@ def _script_step_entry(step: "WorkflowStep") -> dict:
     execution contract and the GHA pipeline runs the step's script directly.
     """
     return {
+        "config_step": step.name,
         "run_script": {
             "command": step.script.command,
             "args": step.script.to_process_env()["SCRIPT_ARGS"],
@@ -2397,6 +2404,73 @@ def _available_agent_configs(caller_root: Optional[Path] = None) -> list[str]:
     return sorted(names)
 
 
+def _outermost_workflow(state: Optional["WorkflowState"]) -> Optional[str]:
+    """Name of the run's outermost workflow (issue #1553).
+
+    A resumed stack can lose its root (#1552), leaving an inner workflow at
+    ``position[0]``. History also spans fresh ``run workflow`` seeds on the same
+    issue, so the oldest root may be stale. Any workflow seen as an inner frame
+    is not a root; the most recent history root that is not one wins.
+    """
+    if state is None:
+        return None
+    positioned = [e.position for e in state.history or [] if e.position]
+    inner = {ref.workflow for path in positioned for ref in path[1:]}
+    inner.update(ref.workflow for ref in state.position[1:])
+    for path in reversed(positioned):
+        if path[0].workflow not in inner:
+            return path[0].workflow
+    if state.position:
+        return state.position[0].workflow
+    return None
+
+
+def _is_nested_selector(selector: str) -> bool:
+    """True for a dotted step selector (issue #822) that descends a mount."""
+    path = StepPath.parse(selector)
+    return path is not None and path.is_nested
+
+
+def _mounted_run_miss_reason(
+    wf_name: str,
+    selector: str,
+    cause: str,
+    state: Optional["WorkflowState"],
+    personal: bool,
+) -> str:
+    """Human-facing reason for a ``run --step`` that cannot reach a mounted step.
+
+    Starts with ``/nebuko '<workflow>':`` so the run loop owes it a notice on
+    the thread (issue #1057). Names the next command: ``force-step`` when the
+    issue's state carries the scaffold branch for this run, else a scaffold.
+    """
+    head = f"/nebuko '{wf_name}': {cause}."
+    if state is not None and state.scaffold_branch and _outermost_workflow(state) == wf_name:
+        lane = "--personal" if personal else "--project"
+        return f"{head} Next: /nebuko force-step step --name {selector} {lane}"
+    return (
+        f"{head} This issue has no scaffold_branch for '{wf_name}'; "
+        "scaffold the workflow on its branch first, then retry"
+    )
+
+
+def _resolve_agent_run(agent_name: str) -> tuple[str, Optional[str]]:
+    """Canonical agent for a standalone agent run, or ``("", reason)``.
+
+    Shared by ``/nebuko run agent --name <agent>`` and the ``@@<agent>`` mention
+    fallback, so both name the same agent the same way (issue #1573).
+    """
+    canonical = canonical_agent_name(agent_name)
+    roster = load_agent_roster()
+    if canonical in roster.names:
+        return canonical, None
+    return (
+        "",
+        f"Unknown agent: {agent_name}; available: {', '.join(sorted(roster.names))} "
+        f"({roster.describe()})",
+    )
+
+
 def _resolve_human_path(
     trigger_body: str,
     repo: Optional[str],
@@ -2411,7 +2485,7 @@ def _resolve_human_path(
 ) -> dict:
     """Resolve config for a human-triggered comment.
 
-    Handles /nebuko force-step, /nebuko run, and @@mentions.
+    Handles /nebuko force-step, /nebuko run (workflow or agent), and @@mentions.
     Falls back to fetching workflow state from comment history when needed.
 
     Args:
@@ -2484,16 +2558,36 @@ def _resolve_human_path(
                 "SKIP_AGENT": "true",
                 "REASON": f"force-step: invalid target step name '{target_step}'",
             }
+        # A dotted selector (issue #822) names steps from the run's outermost
+        # workflow (issue #1553): its first segment is the mount step, which the
+        # innermost workflow of a mounted run does not contain.
+        mount_name, mount_wf = config_workflow, wf_def
+        outer_name = _outermost_workflow(fs_state) if path.is_nested else None
+        if outer_name and outer_name != config_workflow:
+            if not _SAFE_WF_NAME_RE.match(outer_name):
+                return {
+                    "SKIP_AGENT": "true",
+                    "REASON": f"force-step: invalid workflow name '{outer_name}'",
+                }
+            try:
+                mount_wf = load_workflow(
+                    str(load_workflow_with_dirs(outer_name, workflows_dir, local_workflows_dir))
+                )
+            except (FileNotFoundError, ValueError) as e:
+                return {
+                    "SKIP_AGENT": "true",
+                    "REASON": f"force-step: workflow '{outer_name}' not found ({e})",
+                }
+            mount_name = outer_name
         # Explicit target step — resolve its shape-aware entry. A dotted
-        # selector (issue #822) names a mount step whose remaining segments
-        # descend into the mounted child.
+        # selector's remaining segments descend into the mounted child.
         target_step_def = next(
-            (s for s in wf_def.steps if s.name == path.segments[0]), None
+            (s for s in mount_wf.steps if s.name == path.segments[0]), None
         )
         if target_step_def is None:
             return {
                 "SKIP_AGENT": "true",
-                "REASON": f"force-step: step '{target_step}' not found in workflow '{config_workflow}'",
+                "REASON": f"force-step: step '{target_step}' not found in workflow '{mount_name}'",
             }
         if path.is_nested and not _is_mount_step(target_step_def):
             return {
@@ -2505,7 +2599,7 @@ def _resolve_human_path(
             }
         tail = path.model_copy(update={"segments": path.segments[1:]}) if path.is_nested else None
         entry = _resolve_step_entry(
-            target_step_def, wf_def, workflows_dir, prompt_base,
+            target_step_def, mount_wf, workflows_dir, prompt_base,
             scaffold_branch, local_workflows_dir, step_path=tail,
         )
         if entry.get("skip_reason"):
@@ -2515,14 +2609,45 @@ def _resolve_human_path(
             config_workflow=config_workflow, fs_state=fs_state,
         )
 
+    # /nebuko run agent --name <agent> (human only, issue #1573): a standalone
+    # agent run, resolved exactly like the @@<agent> mention fallback below.
+    wf_agent = (
+        wf_cmd
+        if (wf_cmd is not None and wf_cmd.action == "run" and wf_cmd.resource == "agent")
+        else None
+    )
+    agent_run = ""
+    if wf_agent is not None:
+        agent_run, agent_reason = _resolve_agent_run(wf_agent.params["name"])
+        if agent_reason:
+            return {"SKIP_AGENT": "true", "REASON": agent_reason}
+
     # /nebuko run workflow [--name <name>] [--step <step>] (human only)
-    wf_run = wf_cmd if (wf_cmd is not None and wf_cmd.action == "run") else None
+    wf_run = (
+        wf_cmd
+        if (wf_cmd is not None and wf_cmd.action == "run" and wf_cmd.resource == "workflow")
+        else None
+    )
     wf_name = wf_run.params.get("name") if wf_run else None
     if wf_run and not wf_name:
         # Bare ``/nebuko run workflow`` (issue #1094): the repo's default
         # workflow from ``.nebuko/nebuko.yaml``, else the shipped ``default``.
         wf_name = _default_workflow_name()
     requested_step = (wf_run.params.get("step") or "") if wf_run else ""
+    # Issue #1553: a dotted run --step descends a branch-mounted child, which
+    # only the issue's scaffold branch carries. Reuse the state's scaffold_branch
+    # when it belongs to this run's outermost workflow; the run itself still
+    # seeds a fresh state (#789).
+    nested_run = _is_nested_selector(requested_step)
+    run_state: Optional["WorkflowState"] = None
+    if wf_run and wf_name and nested_run:
+        run_state = prev_state or _fetch_workflow_state_from_history(repo, issue_number)
+        if (
+            scaffold_branch is None
+            and run_state is not None
+            and _outermost_workflow(run_state) == wf_name
+        ):
+            scaffold_branch = run_state.scaffold_branch
     wf_resolved = False
     task = ""
     wf_fail_reason = ""
@@ -2564,7 +2689,20 @@ def _resolve_human_path(
                 )
                 if not entry_point.is_valid():
                     wf_resolved = False
-                    wf_fail_reason = entry_point.skip_reason
+                    wf_fail_reason = (
+                        _mounted_run_miss_reason(
+                            wf_name,
+                            requested_step,
+                            entry_point.skip_reason,
+                            run_state,
+                            personal=(
+                                wf_run.lane_flag == "personal"
+                                or _lane_is_personal(run_state)
+                            ),
+                        )
+                        if nested_run
+                        else entry_point.skip_reason
+                    )
                     task = ""
                 else:
                     task = entry_point.task
@@ -2588,7 +2726,8 @@ def _resolve_human_path(
         # Fall through to @@mention if /nebuko was invalid/unresolvable.
         # pinned_task covers CI plain-mention triggers whose bot marker would
         # otherwise make extract_mention_agent return None (issue #478).
-        task = pinned_task or extract_mention_agent(trigger_body) or ""
+        mention = agent_run or pinned_task or extract_mention_agent(trigger_body) or ""
+        task = _resolve_agent_run(mention)[0] if mention else ""
         wf_name = None
         entry_point = None
 

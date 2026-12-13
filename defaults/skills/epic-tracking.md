@@ -53,7 +53,7 @@ Proposals and notes are posted in the epic thread. Never write `@@<agent>` or `/
 ## Output
 
 - `dashboard_ops`: the JSON list. Emit `[]` when nothing changed.
-- `proposals` (optional): issues to create or edit in other repos, as plain text. Nothing is written outside the epic in v1.
+- `proposals` (optional): issues to create or edit in other repos, as plain text. Nothing is written outside the epic in v1. Dashboard rows whose ref ends in `(proposal)` are text proposals and are not collected.
 - `headline`: one line that says what changed.
 
 If `apply` rejected your previous ops, the errors are in your context. Correct the ops; do not repeat them unchanged.

@@ -12,6 +12,9 @@ tools — no sidecar, no out-of-process bridge. See
 [architecture.md § Harness Port](./architecture.md#harness-port-issue-1368) for
 the seam itself.
 
+For how this run is triggered and where the engine runs (repo secrets, a PAT or
+the CLI), see [triggers-and-modes.md](./triggers-and-modes.md).
+
 ## Quick start (hosted runner)
 
 1. Mint a long-lived subscription token with `claude setup-token` and copy it.
@@ -143,7 +146,8 @@ without the `<!-- workflow-continue -->` token (only `<!-- bot-workflow-terminal
 The loop stops at the first of:
 
 - a gate or hold, a failed step, a refusal, or the terminal step (the engine posts
-  its own notice);
+  its own notice) — a standalone `run agent` / `@@agent` turn also ends here,
+  unless the agent hands off (issue #1594);
 - a new human comment on the issue (it is left in the thread, not acted on);
 - the step cap `WORKFLOW_MAX_STEPS` (default 6);
 - the wall-clock budget `WORKFLOW_WALL_CLOCK_S` (default 3000 s): a step starts only
@@ -202,6 +206,8 @@ in #1388 and #1099). Until the bridge is deployed, every run is started by hand.
 | `with:` `org_repo` | `client_payload.org_repo` |
 | `with:` `issue_number` | `client_payload.issue_number` |
 | `with:` `agent_config_path` | `agent-config-anthropic.yaml` |
+| `with:` `wake`, `wake_reason`, `child_run` | `client_payload.<field>` (per-epic serialisation) |
+| `with:` `child_issue`, `wake_note`, `review_rounds` | `client_payload.<field>` (which epic task the wake blocks, issue #1580) |
 | `secrets:` `CLAUDE_CODE_OAUTH_TOKEN` | the user repo's own secret |
 | `secrets:` `GH_PAT` | `client_payload.gh_token` (org-repo token, see below) |
 
@@ -464,8 +470,15 @@ A caller-provided `GH_PAT` is used directly and skips the OIDC token broker.
 - Personal runs take their agent config only from `nebuko-personal`
   (`.nebuko/agents`) or the shipped defaults. The project's `.nebuko/agents` is
   not used, so a project's dedicated dev prompt does not apply to personal runs.
-- `nebuko-personal/.nebuko/nebuko.yaml` reads only `agent_config`; other keys
-  are ignored with a warning.
+- `nebuko-personal/.nebuko/nebuko.yaml` reads only `agent_config` and `access`;
+  other keys are ignored with a warning. `access:` is a list of `owner/repo`
+  names the token broker may request credentials for, so the agent can read
+  them (for example `gh issue list -R <repo>`). It is a request only. The
+  broker checks the personal lane as follows: the commenter needs at least read
+  on the extra repository; the run's ref is not checked; the extra repository's
+  `.nebuko/access.yaml` is not checked. Both lanes also require the same owner
+  as the project, the App installed on the extra repository, and at most 20
+  entries (see [Cross-repository access](configuration.md#cross-repository-access)).
 - A config that needs a secret the personal repo does not provide stops the run
   with the missing secret's name.
 - The project's caller workflow skips only the exact one-flag `--personal`

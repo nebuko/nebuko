@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 from typing import Any, Callable, Iterator, Mapping
 
 from nebuko.engine.engine_tools import FinalizeToolError, FinalizeToolHandler
+from nebuko.engine.lib.run_context import RunContext
 from nebuko.engine.finalize import (
     MarkerInjectionError,
     OutputContract,
@@ -218,6 +220,7 @@ class OpenHandsClosingChannel:
             # run-scoped registries, which ``build_output`` reads; the
             # terminator's own hook stays a no-op so it is applied once.
             apply_route=lambda route: None,
+            ctx=RunContext.from_env(os.environ),
         )
         handler = FinalizeToolHandler(terminator)
         for attempt in (1, 2):

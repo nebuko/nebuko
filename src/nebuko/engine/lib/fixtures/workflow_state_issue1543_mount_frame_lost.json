@@ -1,0 +1,2264 @@
+{
+  "run_id": 22,
+  "schema_version": 8,
+  "workflow": "dev-review-loop",
+  "step": "review",
+  "agent": "review",
+  "phase": "review",
+  "history": [
+    {
+      "step": "architect",
+      "agent": "architect",
+      "summary": "The `epic-plan` analysis is handed to @@​context with complexity `high`. I haven't planned yet.\n\n@@context is collecting:\n- the `plan-orchestration` and `epic` workflow files, and how script steps are declared and routed back to `plan`;\n- the plan-orchestration structured-block parser, and how a tagg",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "architect"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved"
+      },
+      "prefs": {
+        "complexity": "high"
+      },
+      "comment_ids": [
+        7408946685
+      ],
+      "metrics": {
+        "run_id": "7c30a9b40bd14cce8cd7e62be7a5c696",
+        "model_name": "claude-code/sonnet",
+        "agent_role": "architect",
+        "input_tokens": 41560,
+        "output_tokens": 2126,
+        "cache_hit_tokens": 39431,
+        "cost": 0.1504407,
+        "nb_tool_calls": 5,
+        "start_time": "2026-12-04T10:35:35.710117+00:00",
+        "end_time": "2026-12-04T10:36:11.809293+00:00",
+        "tool_calls_per_tool": {
+          "mcp__nebuko__finalize": 5
+        },
+        "tool_time_per_tool": {
+          "mcp__nebuko__finalize": {
+            "total_ms": 119.12,
+            "count": 5.0
+          }
+        },
+        "tool_runtime_ms": 119.12,
+        "wall_clock_ms": 36099.18,
+        "provider": "https://api.anthropic.com"
+      }
+    },
+    {
+      "step": "context",
+      "agent": "context",
+      "summary": "The context report is delivered and the step is approved. It covers the existing epic dashboard code, the script-step contract, and the GitHub write helpers. Nothing in the repo was modified.",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "context"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved"
+      },
+      "comment_ids": [
+        7409008129
+      ],
+      "metrics": {
+        "run_id": "6f32ae19573c4ae08101ebaaaf1a7ea2",
+        "model_name": "claude-code/haiku",
+        "agent_role": "context",
+        "input_tokens": 160501,
+        "output_tokens": 7930,
+        "cache_hit_tokens": 151842,
+        "cost": 0.03791342,
+        "nb_tool_calls": 16,
+        "complexity": "high",
+        "start_time": "2026-12-04T10:36:27.520907+00:00",
+        "end_time": "2026-12-04T10:38:55.633309+00:00",
+        "tool_calls_per_tool": {
+          "mcp__nebuko__terminal_batch": 14,
+          "mcp__nebuko__finalize": 2
+        },
+        "tool_time_per_tool": {
+          "mcp__nebuko__terminal_batch": {
+            "total_ms": 56702.24,
+            "count": 14.0
+          },
+          "mcp__nebuko__finalize": {
+            "total_ms": 36.46,
+            "count": 2.0
+          }
+        },
+        "tool_runtime_ms": 56738.7,
+        "wall_clock_ms": 148112.4,
+        "provider": "https://api.anthropic.com"
+      }
+    },
+    {
+      "step": "plan",
+      "agent": "architect",
+      "summary": "The plan is finalized as approved at medium complexity, and the full report is in the `finalize` call. This turn was planning only, so no code was written and nothing was run or tested.\n\nIt adds an `epic-plan` workflow. `plan` is the only human gate. `create_issues` and `init_dashboard` are script s",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "plan"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved"
+      },
+      "prefs": {
+        "complexity": "medium"
+      },
+      "comment_ids": [
+        7409035499
+      ],
+      "metrics": {
+        "run_id": "ba4f45f9adb44ba99d40b294329c84ea",
+        "model_name": "claude-code/sonnet",
+        "agent_role": "architect",
+        "input_tokens": 63831,
+        "output_tokens": 4145,
+        "cache_hit_tokens": 59194,
+        "cost": 0.2296136,
+        "nb_tool_calls": 2,
+        "start_time": "2026-12-04T10:39:09.439503+00:00",
+        "end_time": "2026-12-04T10:40:10.777277+00:00",
+        "tool_calls_per_tool": {
+          "mcp__nebuko__finalize": 2
+        },
+        "tool_time_per_tool": {
+          "mcp__nebuko__finalize": {
+            "total_ms": 43.6,
+            "count": 2.0
+          }
+        },
+        "tool_runtime_ms": 43.6,
+        "wall_clock_ms": 61337.77,
+        "provider": "https://api.anthropic.com"
+      }
+    },
+    {
+      "step": "plan",
+      "agent": "architect",
+      "summary": "The revised plan is posted and sent to the gate for approval. I rated it medium complexity. I did not read `defaults/skills/plan-orchestration.md` in this turn, so the `<planWorkflow>` field names (`id`, `title`, `scope`, `body`) follow your description. Dev should check them against the skill.\n\nAll",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "plan"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved"
+      },
+      "prefs": {
+        "complexity": "medium"
+      },
+      "comment_ids": [
+        7409332182
+      ],
+      "metrics": {
+        "run_id": "51e3d6778078439993e49ac59c866fc3",
+        "model_name": "claude-code/sonnet",
+        "agent_role": "architect",
+        "input_tokens": 76369,
+        "output_tokens": 1974,
+        "cache_hit_tokens": 74044,
+        "cost": 0.2431503,
+        "nb_tool_calls": 2,
+        "start_time": "2026-12-04T10:52:41.824920+00:00",
+        "end_time": "2026-12-04T10:53:32.070220+00:00",
+        "tool_calls_per_tool": {
+          "mcp__nebuko__finalize": 2
+        },
+        "tool_time_per_tool": {
+          "mcp__nebuko__finalize": {
+            "total_ms": 61.8,
+            "count": 2.0
+          }
+        },
+        "tool_runtime_ms": 61.8,
+        "wall_clock_ms": 50245.3,
+        "provider": "https://api.anthropic.com"
+      },
+      "complexity_adjustment": {
+        "delta": -1,
+        "trigger": "evidence-drift",
+        "evidence": {
+          "llm": {
+            "input_tokens": 63831.0,
+            "output_tokens": 4145.0,
+            "nb_tool_calls": 2.0,
+            "cost": 0.2296136,
+            "tool_call_error_rate": 0.0,
+            "review_fix_requests": 0.0,
+            "dispatch_recall_count": 0.0
+          }
+        },
+        "rationale": "evidence drift high -> low"
+      }
+    },
+    {
+      "step": "plan",
+      "agent": "architect",
+      "summary": "I re-posted the epic-plan plan with a real, unfenced `<planWorkflow>` block, and it is back at the human gate for approval.\n\nI could not read `defaults/skills/plan-orchestration.md` this turn, so the block follows the format in your feedback. Dev should check it against the skill. No tests were run,",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "plan"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved"
+      },
+      "prefs": {
+        "complexity": "medium"
+      },
+      "comment_ids": [
+        7410078805
+      ],
+      "metrics": {
+        "run_id": "9a3ea57b742a4b61ba9dc6623afc0a48",
+        "model_name": "claude-code/sonnet",
+        "agent_role": "architect",
+        "input_tokens": 72388,
+        "output_tokens": 1160,
+        "cache_hit_tokens": 70959,
+        "cost": 0.2420352,
+        "nb_tool_calls": 2,
+        "start_time": "2026-12-04T11:24:26.973455+00:00",
+        "end_time": "2026-12-04T11:25:30.039855+00:00",
+        "tool_calls_per_tool": {
+          "mcp__nebuko__finalize": 2
+        },
+        "tool_time_per_tool": {
+          "mcp__nebuko__finalize": {
+            "total_ms": 58.4,
+            "count": 2.0
+          }
+        },
+        "tool_runtime_ms": 58.4,
+        "wall_clock_ms": 63066.4,
+        "provider": "https://api.anthropic.com"
+      },
+      "complexity_adjustment": {
+        "delta": -1,
+        "trigger": "evidence-drift",
+        "evidence": {
+          "llm": {
+            "input_tokens": 76369.0,
+            "output_tokens": 1974.0,
+            "nb_tool_calls": 2.0,
+            "cost": 0.2431503,
+            "tool_call_error_rate": 0.0,
+            "review_fix_requests": 0.0,
+            "dispatch_recall_count": 0.0
+          },
+          "human": {
+            "feedback_rounds": 1
+          }
+        },
+        "rationale": "evidence drift high -> low"
+      }
+    },
+    {
+      "step": "plan",
+      "agent": "architect",
+      "summary": "The final report for the `epic-plan` phase 1 plan, with the five-step `<planWorkflow>` block, is recorded and now waits at the human gate for approval. Nothing is implemented or run.\n\nThe workflow runs `analyze → context → plan (gate) → create_issues → init_dashboard`. The steps are:\n1. `depends_on`",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "plan"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved"
+      },
+      "prefs": {
+        "complexity": "medium"
+      },
+      "comment_ids": [
+        7479084761
+      ],
+      "metrics": {
+        "run_id": "c7ea672d8c984586ac7f28b8a4e9e9f1",
+        "model_name": "claude-code/sonnet",
+        "agent_role": "architect",
+        "input_tokens": 71808,
+        "output_tokens": 6102,
+        "cache_hit_tokens": 64853,
+        "cost": 0.2951683,
+        "nb_tool_calls": 2,
+        "start_time": "2026-12-07T10:25:34.371328+00:00",
+        "end_time": "2026-12-07T10:26:45.403638+00:00",
+        "tool_calls_per_tool": {
+          "mcp__nebuko__finalize": 2
+        },
+        "tool_time_per_tool": {
+          "mcp__nebuko__finalize": {
+            "total_ms": 90.92,
+            "count": 2.0
+          }
+        },
+        "tool_runtime_ms": 90.92,
+        "wall_clock_ms": 71032.31,
+        "provider": "https://api.anthropic.com"
+      },
+      "complexity_adjustment": {
+        "delta": -1,
+        "trigger": "evidence-drift",
+        "evidence": {
+          "llm": {
+            "input_tokens": 72388.0,
+            "output_tokens": 1160.0,
+            "nb_tool_calls": 2.0,
+            "cost": 0.2420352,
+            "tool_call_error_rate": 0.0,
+            "review_fix_requests": 0.0,
+            "dispatch_recall_count": 0.0
+          },
+          "human": {
+            "feedback_rounds": 2
+          }
+        },
+        "rationale": "evidence drift high -> low"
+      }
+    },
+    {
+      "step": "plan",
+      "agent": "architect",
+      "summary": "The revised plan and `<planWorkflow>` block are posted again through `finalize`, with the turn recorded as `approved`. The run now waits at the human gate for your approval. Nothing has been run or tested.\n\nAll six points from your feedback are now in the step `instructions`, since dev sees only tho",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "plan"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved"
+      },
+      "prefs": {
+        "complexity": "medium"
+      },
+      "comment_ids": [
+        7479784313
+      ],
+      "metrics": {
+        "run_id": "44296ccf33174eb28eb1ce60f1a3effd",
+        "model_name": "claude-code/sonnet",
+        "agent_role": "architect",
+        "input_tokens": 86927,
+        "output_tokens": 7077,
+        "cache_hit_tokens": 79176,
+        "cost": 0.3274391,
+        "nb_tool_calls": 2,
+        "start_time": "2026-12-07T10:54:25.460739+00:00",
+        "end_time": "2026-12-07T10:55:36.702834+00:00",
+        "tool_calls_per_tool": {
+          "mcp__nebuko__finalize": 2
+        },
+        "tool_time_per_tool": {
+          "mcp__nebuko__finalize": {
+            "total_ms": 55.7,
+            "count": 2.0
+          }
+        },
+        "tool_runtime_ms": 55.7,
+        "wall_clock_ms": 71242.1,
+        "provider": "https://api.anthropic.com"
+      }
+    },
+    {
+      "step": "scaffold",
+      "agent": "dev",
+      "summary": "The plan scaffold for #1543 is complete and I've recorded it as approved.\n\nThe scaffold is committed as `dd2b6ba` and pushed to the existing branch `feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an`, and the branch is recorded as the scaffold branch. It has a five-step `tmp_impl/",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "scaffold"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved"
+      },
+      "comment_ids": [
+        7480847194
+      ],
+      "inputs": [
+        {
+          "name": "plan_workflow",
+          "binding": "ref",
+          "value": "<planWorkflow>\n{\n  \"issue\": 1543,\n  \"steps\": [\n    {\n      \"title\": \"depends_on in the epic model, ops and target repo\",\n      \"instructions\": \"1) In src/nebuko/engine/lib/epic/state.py add `depends_on: list[str] = Field(default_factory=list)` to EpicTask. In ops.py add `depends_on: list[str] = Field(default_factory=list)` to AddOp and pass it into EpicTask. In OpApplier.apply, after all ops are applied in memory, add errors for any depends_on ID that is not an existing task ID, and for any dependency cycle. Keep the all-or-nothing behaviour: nothing is written on any error. Add tests in src/nebuko/engine/lib/epic/test_ops.py: valid deps, unknown ID, self-cycle, 3-node cycle, and old state JSON without depends_on still loading. 2) Fix src/nebuko/engine/lib/epic/target.py: `resolve_target` must resolve the repo as `--repo`, then the `REPO_NAME` env var, then `GITHUB_REPOSITORY`. Repo names are compared case-insensitively (wherever the code compares a repo to the run repo, lowercase both sides). Add a test with GITHUB_REPOSITORY=<login>/nebuko-personal and REPO_NAME=<org>/<repo> asserting the result is <org>/<repo>; also test --repo precedence and the GITHUB_REPOSITORY fallback. Reason: without this, create_issues, init_dashboard and the existing epic workflow read nebuko-personal#N on the personal lane. In later steps 'the run repo' means this resolved project repo. Verify: uv run pytest src/nebuko/engine/lib/epic.\",\n      \"complexity\": \"medium\",\n      \"model\": null\n    },\n    {\n      \"title\": \"GitHub create/list helpers, plan parser and epic_plan validator\",\n      \"instructions\": \"In src/nebuko/engine/lib/github_client.py add `create_issue(repo, title, body, *, transport=None) -> dict | None` and `list_issues(repo, *, state='all', since=None, page=1, transport=None) -> list[dict] | None` (GET /repos/{repo}/issues?state=..&since=..&per_page=100&page=..). create_issue must send the body as JSON on stdin: `api --method POST /repos/{repo}/issues --input -` with input_da",
+          "truncated": true
+        }
+      ],
+      "metrics": {
+        "run_id": "c5763219e4a547579fa31a084cad5d87",
+        "model_name": "claude-code/haiku",
+        "agent_role": "dev",
+        "input_tokens": 78229,
+        "output_tokens": 840,
+        "cache_hit_tokens": 76650,
+        "cost": 0.01727306,
+        "nb_tool_calls": 13,
+        "tool_call_error_rate": 7.6923076923076925,
+        "complexity": "low",
+        "start_time": "2026-12-07T11:38:30.015529+00:00",
+        "end_time": "2026-12-07T11:39:07.556264+00:00",
+        "tool_calls_per_tool": {
+          "Bash": 3,
+          "Write": 6,
+          "mcp__nebuko__report_scaffold_branch": 2,
+          "mcp__nebuko__finalize": 2
+        },
+        "errors_per_tool": {
+          "mcp__nebuko__report_scaffold_branch": 1
+        },
+        "tool_time_per_tool": {
+          "Bash": {
+            "total_ms": 4105.44,
+            "count": 3.0
+          },
+          "Write": {
+            "total_ms": 714.41,
+            "count": 6.0
+          },
+          "mcp__nebuko__report_scaffold_branch": {
+            "total_ms": 39.55,
+            "count": 2.0
+          },
+          "mcp__nebuko__finalize": {
+            "total_ms": 46.15,
+            "count": 2.0
+          }
+        },
+        "tool_runtime_ms": 4905.55,
+        "wall_clock_ms": 37540.74,
+        "provider": "https://api.anthropic.com"
+      },
+      "complexity_adjustment": {
+        "delta": -1,
+        "trigger": "evidence-drift",
+        "evidence": {
+          "llm": {
+            "input_tokens": 86927.0,
+            "output_tokens": 7077.0,
+            "nb_tool_calls": 2.0,
+            "cost": 0.3274391,
+            "tool_call_error_rate": 0.0,
+            "review_fix_requests": 0.0,
+            "dispatch_recall_count": 0.0
+          },
+          "human": {
+            "feedback_rounds": 3
+          }
+        },
+        "rationale": "evidence drift high -> low"
+      }
+    },
+    {
+      "step": "scaffold_review",
+      "agent": "review",
+      "summary": "The scaffold review is recorded as approved. The scaffold on `dd2b6ba` matches the approved five-step plan, and the report is posted in full.",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "scaffold_review"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved",
+        "note": "Scaffold matches the approved five-step plan; no discrepancies."
+      },
+      "comment_ids": [
+        7480866789
+      ],
+      "metrics": {
+        "run_id": "8fac138f2b154a27be4e3324baf98ee8",
+        "model_name": "claude-code/haiku",
+        "agent_role": "review",
+        "input_tokens": 100069,
+        "output_tokens": 879,
+        "cache_hit_tokens": 98487,
+        "cost": 0.019541490000000005,
+        "nb_tool_calls": 14,
+        "tool_call_error_rate": 14.285714285714285,
+        "start_time": "2026-12-07T11:39:24.590453+00:00",
+        "end_time": "2026-12-07T11:40:00.627755+00:00",
+        "tool_calls_per_tool": {
+          "mcp__nebuko__fetch_comment_bodies": 2,
+          "Bash": 10,
+          "mcp__nebuko__finalize": 2
+        },
+        "errors_per_tool": {
+          "mcp__nebuko__fetch_comment_bodies": 2
+        },
+        "tool_time_per_tool": {
+          "mcp__nebuko__fetch_comment_bodies": {
+            "total_ms": 21.56,
+            "count": 2.0
+          },
+          "Bash": {
+            "total_ms": 3035.45,
+            "count": 10.0
+          },
+          "mcp__nebuko__finalize": {
+            "total_ms": 54.97,
+            "count": 2.0
+          }
+        },
+        "tool_runtime_ms": 3111.98,
+        "wall_clock_ms": 36037.3,
+        "provider": "https://api.anthropic.com"
+      },
+      "complexity_adjustment": {
+        "delta": -1,
+        "trigger": "evidence-drift",
+        "evidence": {
+          "llm": {
+            "input_tokens": 78229.0,
+            "output_tokens": 840.0,
+            "nb_tool_calls": 13.0,
+            "cost": 0.01727306,
+            "tool_call_error_rate": 7.6923076923076925,
+            "review_fix_requests": 0.0,
+            "dispatch_recall_count": 0.0
+          },
+          "human": {
+            "feedback_rounds": 4,
+            "approvals": 1
+          }
+        },
+        "rationale": "evidence drift medium -> low"
+      }
+    },
+    {
+      "step": "implement",
+      "agent": "dev",
+      "summary": "Step 1 is finalized as approved (complexity medium). The report is posted, and the work is in commit `012ab18` on the PR branch.",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "sub_impl"
+        },
+        {
+          "workflow": "tmp-impl",
+          "step": "step_1"
+        },
+        {
+          "workflow": "dev-review-loop",
+          "step": "implement"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved"
+      },
+      "prefs": {
+        "complexity": "medium"
+      },
+      "comment_ids": [
+        7480887711
+      ],
+      "metrics": {
+        "run_id": "42f221ec8a8f4df684ffc27a64db8d66",
+        "model_name": "claude-code/haiku",
+        "agent_role": "dev",
+        "input_tokens": 69574,
+        "output_tokens": 566,
+        "cache_hit_tokens": 68256,
+        "cost": 0.014458960000000002,
+        "nb_tool_calls": 19,
+        "complexity": "low",
+        "start_time": "2026-12-07T11:40:17.079858+00:00",
+        "end_time": "2026-12-07T11:40:56.234839+00:00",
+        "tool_calls_per_tool": {
+          "Bash": 8,
+          "Edit": 9,
+          "mcp__nebuko__finalize": 2
+        },
+        "tool_time_per_tool": {
+          "Bash": {
+            "total_ms": 5790.53,
+            "count": 8.0
+          },
+          "Edit": {
+            "total_ms": 168.56,
+            "count": 9.0
+          },
+          "mcp__nebuko__finalize": {
+            "total_ms": 68.09,
+            "count": 2.0
+          }
+        },
+        "tool_runtime_ms": 6027.18,
+        "wall_clock_ms": 39154.98,
+        "provider": "https://api.anthropic.com"
+      },
+      "complexity_adjustment": {
+        "delta": -1,
+        "trigger": "evidence-drift",
+        "evidence": {
+          "llm": {
+            "input_tokens": 100069.0,
+            "output_tokens": 879.0,
+            "nb_tool_calls": 14.0,
+            "cost": 0.019541490000000005,
+            "tool_call_error_rate": 14.285714285714285,
+            "review_fix_requests": 0.0,
+            "dispatch_recall_count": 0.0
+          },
+          "human": {
+            "feedback_rounds": 4,
+            "approvals": 1
+          }
+        },
+        "rationale": "evidence drift medium -> low"
+      }
+    },
+    {
+      "step": "git_diff",
+      "agent": "script",
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved"
+      },
+      "comment_ids": [
+        7480891356
+      ]
+    },
+    {
+      "step": "run_tests",
+      "agent": "script",
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "rejected"
+      },
+      "comment_ids": [
+        7480962528
+      ]
+    },
+    {
+      "step": "review",
+      "agent": "review",
+      "summary": "Step 1 review is posted as rejected (round 1). The step's code is sound, but the branch has one red test that the dev didn't report.",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "sub_impl"
+        },
+        {
+          "workflow": "tmp-impl",
+          "step": "step_1"
+        },
+        {
+          "workflow": "dev-review-loop",
+          "step": "review"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "rejected",
+        "round": 1,
+        "note": "round 1: step 1 code is sound; a red test (TestNestedFetchOnMiss) on the branch must be explained or fixed"
+      },
+      "comment_ids": [
+        7480980016,
+        7480980351
+      ],
+      "inputs": [
+        {
+          "name": "implement",
+          "binding": "ref",
+          "value": "*Developer answer*\n\n## Step 1/5 done: depends_on in epic model, ops and target resolution\n\nCommit `012ab18` is pushed to the PR branch.\n\n- `epic/state.py`: `EpicTask.depends_on: list[str]`, default empty, so existing state JSON still loads.\n- `epic/ops.py`: `AddOp.depends_on` is stored on add. After all ops are applied, `OpApplier` rejects unknown dependency IDs (including dropped IDs) and cycles, self-cycles included. Nothing is written on error.\n- `epic/target.py`: repo resolves as `--repo`, then `REPO_NAME`, then `GITHUB_REPOSITORY`.\n- Tests: `test_ops.py` covers valid deps, unknown and dropped IDs, self-cycle, 3-node cycle and old JSON without `depends_on`. The new `test_target.py` covers precedence.\n\n`uv run pytest src/nebuko/engine/lib/epic`: 42 passed.\n\nAssumptions:\n- The step asks for case-insensitive repo comparisons against the run repo. `target.py` has no such comparison, so I did not add one; it belongs with step 3's trust check.\n- I did not run the full suite, since this step only touches the epic package.\n\ndev-review-loop | architect -> context -> plan -> scaffold -> scaffold_review -> **implement** | in progress"
+        },
+        {
+          "name": "git_diff",
+          "binding": "ref",
+          "value": "<picture><source srcset=\"https://raw.githubusercontent.com/nebuko/nebuko/main/logo/final/mark-dark.svg\" media=\"(prefers-color-scheme: dark)\"><img src=\"https://raw.githubusercontent.com/nebuko/nebuko/main/logo/final/mark-light.svg\" alt=\"Nebuko\" width=\"16\" height=\"16\"></picture> **git_diff command succeeded** (exit code 0, 0.0s)\n\nbranch: `feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an` · head: `012ab181c810` · branch head 012ab181c8101cc9d786acc842d48952acef7745\n<details>\n<summary>command output</summary>\n\n```\n src/nebuko/engine/lib/epic/ops.py         | 34 +++++++++++++++++++\n src/nebuko/engine/lib/epic/state.py       |  1 +\n src/nebuko/engine/lib/epic/target.py      |  9 +++--\n src/nebuko/engine/lib/epic/test_ops.py    | 55 +++++++++++++++++++++++++++++++\n src/nebuko/engine/lib/epic/test_target.py | 45 +++++++++++++++++++++++++\n tmp_impl/skills/step_1.md                 | 23 +++++++++++++\n tmp_impl/skills/step_2.md                 | 27 +++++++++++++++\n tmp_impl/skills/step_3.md                 | 26 +++++++++++++++\n tmp_impl/skills/step_4.md                 | 28 ++++++++++++++++\n tmp_impl/skills/step_5.md                 | 24 ++++++++++++++\n tmp_impl/workflow.yaml                    | 28 ++++++++++++++++\n 11 files changed, 297 insertions(+), 3 deletions(-)\ndiff --git a/src/nebuko/engine/lib/epic/ops.py b/src/nebuko/engine/lib/epic/ops.py\nindex 91e8161..0557324 100644\n--- a/src/nebuko/engine/lib/epic/ops.py\n+++ b/src/nebuko/engine/lib/epic/ops.py\n@@ -38,6 +38,7 @@ class AddOp(_Op):\n     state: TaskState = \"todo\"\n     evidence: str | None = None\n     next: str | None = None\n+    depends_on: list[str] = Field(default_factory=list)\n \n \n class SetOp(_Op):\n@@ -87,6 +88,37 @@ def parse_ops(raw: str) -> list[Op]:\n         raise OpRejected(errors) from exc\n \n \n+def _dependency_errors(tasks: dict[str, EpicTask], order: list[str]) -> list[str]:\n+    \"\"\"Unknown ``depends_on`` IDs and cycles (self-cycles included) in the resulting state.\"\"\"\n+    errors: list",
+          "truncated": true
+        },
+        {
+          "name": "run_tests",
+          "binding": "ref",
+          "value": "<picture><source srcset=\"https://raw.githubusercontent.com/nebuko/nebuko/main/logo/final/mark-dark.svg\" media=\"(prefers-color-scheme: dark)\"><img src=\"https://raw.githubusercontent.com/nebuko/nebuko/main/logo/final/mark-light.svg\" alt=\"Nebuko\" width=\"16\" height=\"16\"></picture> **run_tests command failed** (exit code 1, 176.9s)\n\nbranch: `feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an` · head: `012ab181c810` · branch head 012ab181c8101cc9d786acc842d48952acef7745\n<details>\n<summary>command output</summary>\n\n```\nDownloading cryptography (4.5MiB)\nDownloading tiktoken (1.1MiB)\nDownloading lupa (2.2MiB)\nDownloading aiohttp (1.8MiB)\nDownloading beartype (1.3MiB)\nDownloading openai (1.6MiB)\nDownloading botocore (15.3MiB)\nDownloading lxml (5.0MiB)\nDownloading lmnr-claude-code-proxy (1.4MiB)\nDownloading tokenizers (3.2MiB)\nDownloading google-api-python-client (16.0MiB)\nDownloading hf-xet (4.0MiB)\nDownloading pillow (6.6MiB)\nDownloading anthropic (1.1MiB)\nDownloading claude-agent-sdk (144.3MiB)\nDownloading grpcio (6.8MiB)\nDownloading reportlab (1.9MiB)\nDownloading litellm (35.1MiB)\n Downloaded tiktoken\n Downloaded anthropic\n Downloaded beartype\n Downloaded lmnr-claude-code-proxy\n Downloaded aiohttp\n Downloaded openai\n Downloaded reportlab\n Downloaded lupa\n Downloaded tokenizers\n Downloaded hf-xet\n Downloaded cryptography\n Downloaded lxml\n Downloaded pillow\n Downloaded grpcio\n Downloaded botocore\n Downloaded google-api-python-client\n Downloaded litellm\n Downloaded claude-agent-sdk\nInstalled 173 packages in 1.23s\n........................................................................ [  1%]\n........................................................................ [  2%]\n........................................................................ [  3%]\n........................................................................ [  5%]\n........................................................................ [  6%]\n.....................................................",
+          "truncated": true
+        }
+      ],
+      "metrics": {
+        "run_id": "29f8346dde5d47d59735519206d4633e",
+        "model_name": "claude-code/haiku",
+        "agent_role": "review",
+        "input_tokens": 87905,
+        "output_tokens": 936,
+        "cache_hit_tokens": 86260,
+        "cost": 0.01563315,
+        "nb_tool_calls": 5,
+        "start_time": "2026-12-07T11:44:29.124347+00:00",
+        "end_time": "2026-12-07T11:44:57.324853+00:00",
+        "tool_calls_per_tool": {
+          "Bash": 3,
+          "mcp__nebuko__finalize": 2
+        },
+        "tool_time_per_tool": {
+          "Bash": {
+            "total_ms": 1301.07,
+            "count": 3.0
+          },
+          "mcp__nebuko__finalize": {
+            "total_ms": 54.67,
+            "count": 2.0
+          }
+        },
+        "tool_runtime_ms": 1355.74,
+        "wall_clock_ms": 28200.51,
+        "provider": "https://api.anthropic.com"
+      },
+      "complexity_adjustment": {
+        "delta": -1,
+        "trigger": "evidence-drift",
+        "evidence": {
+          "llm": {
+            "input_tokens": 69574.0,
+            "output_tokens": 566.0,
+            "nb_tool_calls": 19.0,
+            "cost": 0.014458960000000002,
+            "tool_call_error_rate": 0.0,
+            "review_fix_requests": 0.0,
+            "dispatch_recall_count": 0.0
+          },
+          "human": {
+            "feedback_rounds": 4,
+            "approvals": 1
+          }
+        },
+        "rationale": "evidence drift medium -> low"
+      }
+    },
+    {
+      "step": "implement",
+      "agent": "dev",
+      "summary": "The step 1 finalize is recorded as `approved`, with the full report posted.",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "sub_impl"
+        },
+        {
+          "workflow": "tmp-impl",
+          "step": "step_1"
+        },
+        {
+          "workflow": "dev-review-loop",
+          "step": "implement"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved",
+        "note": "Review blocker fixed: test no longer reads the checkout's tmp_impl scaffold; two remaining failures are pre-existing on main."
+      },
+      "metrics": {
+        "run_id": "7bf1b87e3cc94372a4e34605e3247c02",
+        "model_name": "claude-code/haiku",
+        "agent_role": "dev",
+        "input_tokens": 75880,
+        "output_tokens": 790,
+        "cache_hit_tokens": 74148,
+        "cost": 0.017614059999999997,
+        "nb_tool_calls": 20,
+        "tool_call_error_rate": 5.0,
+        "complexity": "low",
+        "start_time": "2026-12-07T11:47:14.960325+00:00",
+        "end_time": "2026-12-07T11:56:52.200106+00:00",
+        "tool_calls_per_tool": {
+          "mcp__nebuko__terminal_batch": 15,
+          "Read": 1,
+          "Edit": 2,
+          "mcp__nebuko__finalize": 2
+        },
+        "errors_per_tool": {
+          "mcp__nebuko__terminal_batch": 1
+        },
+        "tool_time_per_tool": {
+          "mcp__nebuko__terminal_batch": {
+            "total_ms": 534171.65,
+            "count": 15.0
+          },
+          "Read": {
+            "total_ms": 24.94,
+            "count": 1.0
+          },
+          "Edit": {
+            "total_ms": 32.17,
+            "count": 2.0
+          },
+          "mcp__nebuko__finalize": {
+            "total_ms": 36.4,
+            "count": 2.0
+          }
+        },
+        "tool_runtime_ms": 534265.16,
+        "wall_clock_ms": 577239.78,
+        "provider": "https://api.anthropic.com"
+      },
+      "complexity_adjustment": {
+        "delta": -1,
+        "trigger": "evidence-drift",
+        "evidence": {
+          "llm": {
+            "input_tokens": 87905.0,
+            "output_tokens": 936.0,
+            "nb_tool_calls": 5.0,
+            "cost": 0.01563315,
+            "tool_call_error_rate": 0.0,
+            "review_fix_requests": 0.0,
+            "dispatch_recall_count": 0.0
+          },
+          "human": {
+            "feedback_rounds": 4,
+            "approvals": 1
+          }
+        },
+        "rationale": "evidence drift medium -> low"
+      }
+    },
+    {
+      "step": "git_diff",
+      "agent": "script",
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved"
+      }
+    },
+    {
+      "step": "run_tests",
+      "agent": "script",
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved"
+      }
+    },
+    {
+      "step": "review",
+      "agent": "review",
+      "summary": "Step 1 is approved, and the review report has been recorded. The round-2 fix is correct and the step 1 scope is met.",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "sub_impl"
+        },
+        {
+          "workflow": "tmp-impl",
+          "step": "step_1"
+        },
+        {
+          "workflow": "dev-review-loop",
+          "step": "review"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved",
+        "note": "step 1 approved; tmp_impl removal and case-insensitive compare deferred to later steps"
+      },
+      "inputs": [
+        {
+          "name": "implement",
+          "binding": "ref",
+          "value": "*Developer answer*\n\n*(Part 1/2)*\n\n#"
+        },
+        {
+          "name": "git_diff",
+          "binding": "ref",
+          "value": "<picture><source srcset=\"https://raw.githubusercontent.com/nebuko/nebuko/main/logo/final/mark-dark.svg\" media=\"(prefers-color-scheme: dark)\"><img src=\"https://raw.githubusercontent.com/nebuko/nebuko/main/logo/final/mark-light.svg\" alt=\"Nebuko\" width=\"16\" height=\"16\"></picture> **git_diff command succeeded** (exit code 0, 0.0s)\n\nbranch: `feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an` · head: `438bb973ac59` · branch head 438bb973ac598c2c262fa15e834c6534773d962c\n<details>\n<summary>command output</summary>\n\n```\n src/nebuko/engine/lib/epic/ops.py                  | 34 +++++++++++++\n src/nebuko/engine/lib/epic/state.py                |  1 +\n src/nebuko/engine/lib/epic/target.py               |  9 ++--\n src/nebuko/engine/lib/epic/test_ops.py             | 55 ++++++++++++++++++++++\n src/nebuko/engine/lib/epic/test_target.py          | 45 ++++++++++++++++++\n .../engine/lib/test_resolve_workflow_step.py       |  6 +--\n tmp_impl/skills/step_1.md                          | 23 +++++++++\n tmp_impl/skills/step_2.md                          | 27 +++++++++++\n tmp_impl/skills/step_3.md                          | 26 ++++++++++\n tmp_impl/skills/step_4.md                          | 28 +++++++++++\n tmp_impl/skills/step_5.md                          | 24 ++++++++++\n tmp_impl/workflow.yaml                             | 28 +++++++++++\n 12 files changed, 300 insertions(+), 6 deletions(-)\ndiff --git a/src/nebuko/engine/lib/epic/ops.py b/src/nebuko/engine/lib/epic/ops.py\nindex 91e8161..0557324 100644\n--- a/src/nebuko/engine/lib/epic/ops.py\n+++ b/src/nebuko/engine/lib/epic/ops.py\n@@ -38,6 +38,7 @@ class AddOp(_Op):\n     state: TaskState = \"todo\"\n     evidence: str | None = None\n     next: str | None = None\n+    depends_on: list[str] = Field(default_factory=list)\n \n \n class SetOp(_Op):\n@@ -87,6 +88,37 @@ def parse_ops(raw: str) -> list[Op]:\n         raise OpRejected(errors) from exc\n \n \n+def _dependency_errors(tasks: dict[str, EpicTask], order: list[str]) -> list[str]:\n+  ",
+          "truncated": true
+        },
+        {
+          "name": "run_tests",
+          "binding": "ref",
+          "value": "<picture><source srcset=\"https://raw.githubusercontent.com/nebuko/nebuko/main/logo/final/mark-dark.svg\" media=\"(prefers-color-scheme: dark)\"><img src=\"https://raw.githubusercontent.com/nebuko/nebuko/main/logo/final/mark-light.svg\" alt=\"Nebuko\" width=\"16\" height=\"16\"></picture> **run_tests command succeeded** (exit code 0, 169.7s)\n\nbranch: `feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an` · head: `438bb973ac59` · branch head 438bb973ac598c2c262fa15e834c6534773d962c\n<details>\n<summary>command output</summary>\n\n```\n........................................................................ [  1%]\n........................................................................ [  2%]\n........................................................................ [  3%]\n........................................................................ [  5%]\n........................................................................ [  6%]\n........................................................................ [  7%]\n........................................................................ [  9%]\n........................................................................ [ 10%]\n................................s.............................. [ 11%]\n........................................................................ [ 12%]\n........................................................................ [ 14%]\n........................................................................ [ 15%]\n........................................................................ [ 16%]\n........................................................................ [ 17%]\n........................................................................ [ 19%]\n........................................................................ [ 20%]\n........................................................................ [ 21%]\n........................................................................ [ 23%]\n..............................",
+          "truncated": true
+        }
+      ],
+      "metrics": {
+        "run_id": "016e28abeb7b4da0a18aa72eede4a9e0",
+        "model_name": "claude-code/haiku",
+        "agent_role": "review",
+        "input_tokens": 78678,
+        "output_tokens": 841,
+        "cache_hit_tokens": 77200,
+        "cost": 0.01274704,
+        "nb_tool_calls": 2,
+        "start_time": "2026-12-07T12:00:18.302578+00:00",
+        "end_time": "2026-12-07T12:00:36.668448+00:00",
+        "tool_calls_per_tool": {
+          "mcp__nebuko__finalize": 2
+        },
+        "tool_time_per_tool": {
+          "mcp__nebuko__finalize": {
+            "total_ms": 58.21,
+            "count": 2.0
+          }
+        },
+        "tool_runtime_ms": 58.21,
+        "wall_clock_ms": 18365.87,
+        "provider": "https://api.anthropic.com"
+      },
+      "complexity_adjustment": {
+        "delta": -1,
+        "trigger": "evidence-drift",
+        "evidence": {
+          "llm": {
+            "input_tokens": 75880.0,
+            "output_tokens": 790.0,
+            "nb_tool_calls": 20.0,
+            "cost": 0.017614059999999997,
+            "tool_call_error_rate": 5.0,
+            "review_fix_requests": 0.0,
+            "dispatch_recall_count": 0.0
+          },
+          "human": {
+            "feedback_rounds": 4,
+            "approvals": 1
+          }
+        },
+        "rationale": "evidence drift medium -> low"
+      }
+    },
+    {
+      "step": "implement",
+      "agent": "dev",
+      "summary": "Step 2/5 is approved and posted. Commit `c581805` is on the PR branch.",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "sub_impl"
+        },
+        {
+          "workflow": "tmp-impl",
+          "step": "step_2"
+        },
+        {
+          "workflow": "dev-review-loop",
+          "step": "implement"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved"
+      },
+      "prefs": {
+        "complexity": "medium"
+      },
+      "metrics": {
+        "run_id": "99087b420e3d48f682d9a6a7b5079735",
+        "model_name": "claude-code/haiku",
+        "agent_role": "dev",
+        "input_tokens": 102222,
+        "output_tokens": 861,
+        "cache_hit_tokens": 100535,
+        "cost": 0.03166873,
+        "nb_tool_calls": 33,
+        "complexity": "low",
+        "start_time": "2026-12-07T12:00:56.948854+00:00",
+        "end_time": "2026-12-07T12:08:24.926823+00:00",
+        "tool_calls_per_tool": {
+          "Bash": 24,
+          "Write": 2,
+          "Edit": 4,
+          "mcp__nebuko__terminal_batch": 1,
+          "mcp__nebuko__finalize": 2
+        },
+        "tool_time_per_tool": {
+          "Bash": {
+            "total_ms": 336286.06,
+            "count": 24.0
+          },
+          "Write": {
+            "total_ms": 43.74,
+            "count": 2.0
+          },
+          "Edit": {
+            "total_ms": 87.37,
+            "count": 4.0
+          },
+          "mcp__nebuko__terminal_batch": {
+            "total_ms": 32611.79,
+            "count": 1.0
+          },
+          "mcp__nebuko__finalize": {
+            "total_ms": 32.39,
+            "count": 2.0
+          }
+        },
+        "tool_runtime_ms": 369061.35,
+        "wall_clock_ms": 447977.97,
+        "provider": "https://api.anthropic.com"
+      },
+      "complexity_adjustment": {
+        "delta": -1,
+        "trigger": "evidence-drift",
+        "evidence": {
+          "llm": {
+            "input_tokens": 78678.0,
+            "output_tokens": 841.0,
+            "nb_tool_calls": 2.0,
+            "cost": 0.01274704,
+            "tool_call_error_rate": 0.0,
+            "review_fix_requests": 0.0,
+            "dispatch_recall_count": 0.0
+          },
+          "human": {
+            "feedback_rounds": 4,
+            "approvals": 1
+          }
+        },
+        "rationale": "evidence drift medium -> low"
+      }
+    },
+    {
+      "step": "implement",
+      "agent": "dev",
+      "summary": "I've posted the closing report and recorded the outcome as `approved`. The branch matches `origin` at `c581805`, the working tree is clean, and the epic and github-client tests pass.\n\nThe full suite has 2 failures in the timings artifact code. I have not confirmed them on `origin/main`, so they stil",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "sub_impl"
+        },
+        {
+          "workflow": "tmp-impl",
+          "step": "step_2"
+        },
+        {
+          "workflow": "dev-review-loop",
+          "step": "implement"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved",
+        "note": "Branch is on the feature ref and in sync with origin at c581805; epic and github-client tests pass."
+      },
+      "metrics": {
+        "run_id": "5866fa8b09c64743817e9107c3fb70ad",
+        "model_name": "claude-code/haiku",
+        "agent_role": "dev",
+        "input_tokens": 49823,
+        "output_tokens": 926,
+        "cache_hit_tokens": 48277,
+        "cost": 0.008328819999999999,
+        "nb_tool_calls": 6,
+        "complexity": "low",
+        "start_time": "2026-12-07T12:34:14.867263+00:00",
+        "end_time": "2026-12-07T12:39:06.565713+00:00",
+        "tool_calls_per_tool": {
+          "Bash": 4,
+          "mcp__nebuko__finalize": 2
+        },
+        "tool_time_per_tool": {
+          "Bash": {
+            "total_ms": 272430.65,
+            "count": 4.0
+          },
+          "mcp__nebuko__finalize": {
+            "total_ms": 68.88,
+            "count": 2.0
+          }
+        },
+        "tool_runtime_ms": 272499.53,
+        "wall_clock_ms": 291698.45,
+        "provider": "https://api.anthropic.com"
+      },
+      "complexity_adjustment": {
+        "delta": -1,
+        "trigger": "evidence-drift",
+        "evidence": {
+          "llm": {
+            "input_tokens": 102222.0,
+            "output_tokens": 861.0,
+            "nb_tool_calls": 33.0,
+            "cost": 0.03166873,
+            "tool_call_error_rate": 0.0,
+            "review_fix_requests": 0.0,
+            "dispatch_recall_count": 0.0
+          },
+          "human": {
+            "feedback_rounds": 4,
+            "approvals": 1
+          }
+        },
+        "rationale": "evidence drift medium -> low"
+      }
+    },
+    {
+      "step": "git_diff",
+      "agent": "script",
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved"
+      }
+    },
+    {
+      "step": "run_tests",
+      "agent": "script",
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved"
+      }
+    },
+    {
+      "step": "review",
+      "agent": "review",
+      "summary": "Review of steps 1–2 is posted as approved. The full report is in the finalize `report` argument.",
+      "position": [
+        {
+          "workflow": "tmp-impl",
+          "step": "step_2"
+        },
+        {
+          "workflow": "dev-review-loop",
+          "step": "review"
+        }
+      ],
+      "turn_outcome": {
+        "status": "completed",
+        "appreciation": "approved",
+        "note": "round 4: steps 1-2 correct; scaffold removal and minor cleanups deferred to final review"
+      },
+      "inputs": [
+        {
+          "name": "implement",
+          "binding": "ref",
+          "value": "*Developer answer*\n\n*(Part 1/2)*\n\n#"
+        },
+        {
+          "name": "git_diff",
+          "binding": "ref",
+          "value": "evidence truncated: 30000 of 38988 characters kept\n\n<picture><source srcset=\"https://raw.githubusercontent.com/nebuko/nebuko/main/logo/final/mark-dark.svg\" media=\"(prefers-color-scheme: dark)\"><img src=\"https://raw.githubusercontent.com/nebuko/nebuko/main/logo/final/mark-light.svg\" alt=\"Nebuko\" width=\"16\" height=\"16\"></picture> **git_diff command succeeded** (exit code 0, 0.0s)\n\nbranch: `feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an` · head: `c58180539784` · branch head c581805397841f2c748383a3115269c2f218dc9f\n<details>\n<summary>command output</summary>\n\n```\n src/nebuko/engine/lib/epic/ops.py                  |  34 ++++++\n src/nebuko/engine/lib/epic/plan.py                 | 130 +++++++++++++++++++++\n src/nebuko/engine/lib/epic/state.py                |   1 +\n src/nebuko/engine/lib/epic/target.py               |   9 +-\n src/nebuko/engine/lib/epic/test_ops.py             |  55 +++++++++\n src/nebuko/engine/lib/epic/test_plan.py            | 104 +++++++++++++++++\n src/nebuko/engine/lib/epic/test_target.py          |  45 +++++++\n src/nebuko/engine/lib/github_client.py             |  56 +++++++++\n src/nebuko/engine/lib/plan_artifact.py             |  11 ++\n src/nebuko/engine/lib/test_github_client.py        |  85 ++++++++++++++\n .../engine/lib/test_resolve_workflow_step.py       |   6 +-\n tmp_impl/skills/step_1.md                          |  23 ++++\n tmp_impl/skills/step_2.md                          |  27 +++++\n tmp_impl/skills/step_3.md                          |  26 +++++\n tmp_impl/skills/step_4.md                          |  28 +++++\n tmp_impl/skills/step_5.md                          |  24 ++++\n tmp_impl/workflow.yaml                             |  28 +++++\n 17 files changed, 686 insertions(+), 6 deletions(-)\ndiff --git a/src/nebuko/engine/lib/epic/ops.py b/src/nebuko/engine/lib/epic/ops.py\nindex 91e8161..0557324 100644\n--- a/src/nebuko/engine/lib/epic/ops.py\n+++ b/src/nebuko/engine/lib/epic/ops.py\n@@ -38,6 +38,7 @@ class AddOp(_Op):\n     stat",
+          "truncated": true
+        },
+        {
+          "name": "run_tests",
+          "binding": "ref",
+          "value": "<picture><source srcset=\"https://raw.githubusercontent.com/nebuko/nebuko/main/logo/final/mark-dark.svg\" media=\"(prefers-color-scheme: dark)\"><img src=\"https://raw.githubusercontent.com/nebuko/nebuko/main/logo/final/mark-light.svg\" alt=\"Nebuko\" width=\"16\" height=\"16\"></picture> **run_tests command succeeded** (exit code 0, 194.0s)\n\nbranch: `feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an` · head: `c58180539784` · branch head c581805397841f2c748383a3115269c2f218dc9f\n<details>\n<summary>command output</summary>\n\n```\n........................................................................ [  1%]\n........................................................................ [  2%]\n........................................................................ [  3%]\n........................................................................ [  5%]\n........................................................................ [  6%]\n........................................................................ [  7%]\n........................................................................ [  9%]\n........................................................................ [ 10%]\n................................s.............................. [ 11%]\n........................................................................ [ 12%]\n........................................................................ [ 14%]\n........................................................................ [ 15%]\n........................................................................ [ 16%]\n........................................................................ [ 17%]\n........................................................................ [ 19%]\n........................................................................ [ 20%]\n........................................................................ [ 21%]\n........................................................................ [ 23%]\n..............................",
+          "truncated": true
+        }
+      ],
+      "metrics": {
+        "run_id": "de19245598ca4e8cad9b23a6f174b477",
+        "model_name": "claude-code/haiku",
+        "agent_role": "review",
+        "input_tokens": 92188,
+        "output_tokens": 983,
+        "cache_hit_tokens": 90509,
+        "cost": 0.01641321,
+        "nb_tool_calls": 4,
+        "start_time": "2026-12-07T12:43:02.121673+00:00",
+        "end_time": "2026-12-07T12:43:29.538879+00:00",
+        "tool_calls_per_tool": {
+          "Bash": 2,
+          "mcp__nebuko__finalize": 2
+        },
+        "tool_time_per_tool": {
+          "Bash": {
+            "total_ms": 575.99,
+            "count": 2.0
+          },
+          "mcp__nebuko__finalize": {
+            "total_ms": 53.18,
+            "count": 2.0
+          }
+        },
+        "tool_runtime_ms": 629.17,
+        "wall_clock_ms": 27417.21,
+        "provider": "https://api.anthropic.com"
+      },
+      "complexity_adjustment": {
+        "delta": -1,
+        "trigger": "evidence-drift",
+        "evidence": {
+          "llm": {
+            "input_tokens": 49823.0,
+            "output_tokens": 926.0,
+            "nb_tool_calls": 6.0,
+            "cost": 0.008328819999999999,
+            "tool_call_error_rate": 0.0,
+            "review_fix_requests": 0.0,
+            "dispatch_recall_count": 0.0
+          },
+          "human": {
+            "feedback_rounds": 4,
+            "approvals": 1
+          }
+        },
+        "rationale": "evidence drift medium -> low"
+      }
+    }
+  ],
+  "thread": [
+    {
+      "kind": "issue-body",
+      "id": 6790095825,
+      "url": "https://github.com/nebuko/nebuko/issues/1543",
+      "user_id": 11475739,
+      "user_login": "olivier-norture",
+      "created_at": "2026-12-04T10:30:13Z",
+      "author_association": "COLLABORATOR",
+      "trusted": true
+    },
+    {
+      "kind": "command",
+      "id": 7408906218,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7408906218",
+      "user_id": 11475739,
+      "user_login": "olivier-norture",
+      "created_at": "2026-12-04T10:34:37Z",
+      "author_association": "COLLABORATOR",
+      "trusted": true
+    },
+    {
+      "kind": "engine-output",
+      "id": 7408924723,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7408924723",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T10:35:26Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7408927698,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7408927698",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T10:35:34Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7408946685,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7408946685",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T10:36:16Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7408951420,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7408951420",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T10:36:26Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7409008129,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7409008129",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T10:38:58Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7409011808,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7409011808",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T10:39:08Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7409035499,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7409035499",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T10:40:13Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7409037211,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7409037211",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T10:40:18Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7409038561,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7409038561",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T10:40:22Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "command",
+      "id": 7409289575,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7409289575",
+      "user_id": 11475739,
+      "user_login": "olivier-norture",
+      "created_at": "2026-12-04T10:51:40Z",
+      "author_association": "COLLABORATOR",
+      "trusted": true
+    },
+    {
+      "kind": "engine-output",
+      "id": 7409308244,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7409308244",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T10:52:31Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7409311631,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7409311631",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T10:52:40Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7409332182,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7409332182",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T10:53:34Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7409333612,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7409333612",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T10:53:38Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7409335053,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7409335053",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T10:53:42Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "command",
+      "id": 7410029154,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7410029154",
+      "user_id": 11475739,
+      "user_login": "olivier-norture",
+      "created_at": "2026-12-04T11:23:18Z",
+      "author_association": "COLLABORATOR",
+      "trusted": true
+    },
+    {
+      "kind": "engine-output",
+      "id": 7410050496,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7410050496",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T11:24:17Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7410053383,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7410053383",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T11:24:25Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7410078805,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7410078805",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T11:25:32Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7410080072,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7410080072",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T11:25:36Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7410081183,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7410081183",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-04T11:25:39Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "command",
+      "id": 7479028767,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7479028767",
+      "user_id": 11475739,
+      "user_login": "olivier-norture",
+      "created_at": "2026-12-07T10:24:27Z",
+      "author_association": "COLLABORATOR",
+      "trusted": true
+    },
+    {
+      "kind": "engine-output",
+      "id": 7479050358,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7479050358",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T10:25:22Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7479054506,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7479054506",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T10:25:33Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7479084761,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7479084761",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T10:26:48Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7479086675,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7479086675",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T10:26:53Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7479088473,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7479088473",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T10:26:58Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "command",
+      "id": 7479730276,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7479730276",
+      "user_id": 11475739,
+      "user_login": "olivier-norture",
+      "created_at": "2026-12-07T10:53:22Z",
+      "author_association": "COLLABORATOR",
+      "trusted": true
+    },
+    {
+      "kind": "engine-output",
+      "id": 7479750557,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7479750557",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T10:54:15Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7479754261,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7479754261",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T10:54:24Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7479784313,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7479784313",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T10:55:39Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7479786119,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7479786119",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T10:55:43Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7479787917,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7479787917",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T10:55:48Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "command",
+      "id": 7480807545,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480807545",
+      "user_id": 11475739,
+      "user_login": "olivier-norture",
+      "created_at": "2026-12-07T11:37:29Z",
+      "author_association": "COLLABORATOR",
+      "trusted": true
+    },
+    {
+      "kind": "engine-output",
+      "id": 7480826893,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480826893",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:38:19Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7480830510,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480830510",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:38:28Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7480847194,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480847194",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:39:12Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7480851428,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480851428",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:39:23Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7480866789,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480866789",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:40:04Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7480871198,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480871198",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:40:16Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7480887711,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480887711",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:40:59Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7480890465,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480890465",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:41:06Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7480891356,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480891356",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:41:09Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7480893980,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480893980",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:41:16Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7480962528,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480962528",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:44:15Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7480964854,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480964854",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:44:21Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7480967337,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480967337",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:44:28Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7480980016,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480980016",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:45:00Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7480980351,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480980351",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:45:01Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7480980973,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7480980973",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:45:03Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "command",
+      "id": 7481008545,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481008545",
+      "user_id": 11475739,
+      "user_login": "olivier-norture",
+      "created_at": "2026-12-07T11:46:12Z",
+      "author_association": "COLLABORATOR",
+      "trusted": true
+    },
+    {
+      "kind": "engine-output",
+      "id": 7481033082,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481033082",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:47:13Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7481256856,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481256856",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:56:57Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7481257205,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481257205",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:56:58Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7481259591,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481259591",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:57:04Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7481260399,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481260399",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:57:06Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7481262689,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481262689",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T11:57:12Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7481327175,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481327175",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:00:04Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7481329650,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481329650",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:00:11Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7481332069,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481332069",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:00:17Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7481340559,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481340559",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:00:39Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7481340934,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481340934",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:00:40Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7481342487,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481342487",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:00:44Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7481347119,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481347119",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:00:55Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7481525699,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481525699",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:08:25Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7481526106,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481526106",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:08:26Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7481527934,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7481527934",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:08:31Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "command",
+      "id": 7482139197,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7482139197",
+      "user_id": 11475739,
+      "user_login": "olivier-norture",
+      "created_at": "2026-12-07T12:33:06Z",
+      "author_association": "COLLABORATOR",
+      "trusted": true
+    },
+    {
+      "kind": "engine-output",
+      "id": 7482166715,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7482166715",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:34:13Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7482287521,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7482287521",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:39:10Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "agent-output",
+      "id": 7482288061,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7482288061",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:39:11Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7482291055,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7482291055",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:39:19Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7482292219,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7482292219",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:39:22Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7482295264,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7482295264",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:39:29Z",
+      "author_association": "CONTRIBUTOR"
+    },
+    {
+      "kind": "engine-output",
+      "id": 7482373508,
+      "url": "https://github.com/nebuko/nebuko/issues/1543#issuecomment-7482373508",
+      "user_id": 331982189,
+      "user_login": "nebuko[bot]",
+      "created_at": "2026-12-07T12:42:46Z",
+      "author_association": "CONTRIBUTOR"
+    }
+  ],
+  "current_context": {
+    "last_run_status": "success",
+    "step_outputs": [
+      {
+        "step": "architect",
+        "comment_id": "7408946685"
+      },
+      {
+        "step": "context",
+        "comment_id": "7409008129"
+      },
+      {
+        "step": "plan",
+        "comment_id": "7479784313"
+      },
+      {
+        "step": "scaffold",
+        "comment_id": "7480847194"
+      },
+      {
+        "step": "scaffold_review",
+        "comment_id": "7480866789"
+      },
+      {
+        "step": "implement",
+        "comment_id": "7482287521"
+      },
+      {
+        "step": "git_diff",
+        "comment_id": "7482292219"
+      },
+      {
+        "step": "run_tests",
+        "comment_id": "7482373508"
+      },
+      {
+        "step": "review"
+      }
+    ],
+    "dev_branch_note": "feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an already contains origin/main: up to date (base 63b9a20, head c581805)",
+    "dev_branch_base_sha": "63b9a20c077e77eae7b731ba89a9939caacb049a",
+    "dev_branch_head_sha": "c581805397841f2c748383a3115269c2f218dc9f",
+    "dev_branch_up_to_date": true,
+    "evidence_commits": {
+      "git_diff": {
+        "branch": "feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an",
+        "head_sha": "c581805397841f2c748383a3115269c2f218dc9f"
+      },
+      "run_tests": {
+        "branch": "feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an",
+        "head_sha": "c581805397841f2c748383a3115269c2f218dc9f"
+      }
+    },
+    "engine_failure": ""
+  },
+  "parent_workflow": "tmp-impl",
+  "parent_workflow_step": "step_2",
+  "scaffold_branch": "feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an",
+  "pull_request": {
+    "number": 1551,
+    "url": "https://github.com/nebuko/nebuko/pull/1551",
+    "title": "",
+    "author": "",
+    "repo": "nebuko/nebuko"
+  },
+  "turn_outcome": {
+    "status": "completed",
+    "appreciation": "approved",
+    "note": "round 4: steps 1-2 correct; scaffold removal and minor cleanups deferred to final review"
+  },
+  "gate_decision": {
+    "status": "approved",
+    "workflow": "plan-orchestration",
+    "target_step": "plan",
+    "decided_by": "olivier-norture",
+    "decided_at": "2026-12-07T11:38:17.072388Z",
+    "feedback": "Approved. All six points are folded into the step instructions. Two details for the steps that implement them (scaffold: carry these into the matching `step_N.md` files):\n- **Step 2: validator convention.** `FIELD_VALIDATORS` entries are `Callable[[str], None]` and raise `ValueError` with the reason (`src/nebuko/engine/lib/plan_artifact.py`). They do not return a list. Register a thin wrapper that calls `parse_plan` and raises `ValueError(\"; \".join(errors))` on `PlanInvalid`. `validate_epic_plan` may still return the list for the script.\n- **Step 4: declare a `plan` field as well as `epic_plan` on `epic-plan.yaml`'s `plan` step**, exactly like `plan-orchestration.yaml` after #1548: `plan` (heading \"Planning artifact\", the free-form plan) and `epic_plan` (`validator: epic_plan`). The posted comment is rendered only from declared fields (`OutputRenderer.render`, `finalize.py:297`), so with `epic_plan` alone the architecture would disappear from the gated comment, and the human would approve JSON only. The shape test asserts both fields.",
+    "position": [
+      {
+        "workflow": "plan-orchestration",
+        "step": "plan"
+      }
+    ]
+  },
+  "gate_history": [
+    {
+      "status": "rejected",
+      "workflow": "plan-orchestration",
+      "target_step": "plan",
+      "decided_by": "olivier-norture",
+      "decided_at": "2026-12-04T10:52:29.270568Z",
+      "feedback": "The design is right: script steps create the issues from the approved plan, idempotency comes from a marker, nothing changes in the engine, and dependencies are validated all-or-nothing. Revise the plan for the points below, then re-post it.\n1. **Add the `<planWorkflow>` block (blocking).** This run is `plan-orchestration`. Its `scaffold` step converts only the `<planWorkflow>` JSON block (see `defaults/skills/plan-orchestration.md`). Without it, scaffold stops. Size each step for one `dev-review-loop` round: a personal-lane run stops after about 35 minutes. Suggested split, in order:\n   1. `depends_on` on `EpicTask` and `AddOp`, with validation (unknown ID, self-reference, cycle, all-or-nothing), plus the `target.py` fix from point 2. Tests.\n   2. `github_client.create_issue` / `list_issues`, and `epic/plan.py` (extract, validate, topological order). Table-driven tests.\n   3. `epic/issues.py` and `epic/create_issues.py` (marker, body footer, find, create missing, summary). `FakeTransport` tests: create, re-run with zero writes, invalid plan, other repo.\n   4. `epic/init_dashboard.py`, `defaults/workflows/epic-plan.yaml`, the workflow shape test, `ANALYZING_WORKFLOWS`, and `collect` reading every row.\n   5. `docs/epic-workflow.md`.\n\n2. **The repo comes from the wrong variable (blocking, and an existing bug).** `epic/target.py::resolve_target` defaults to `GITHUB_REPOSITORY`. On the personal lane that is `<login>/nebuko-personal`, not the project. So the merged `epic` workflow (#1499) would read and write `nebuko-personal#N`. Your step 4 has the same mistake (\"skip tasks whose `repo` differs from `GITHUB_REPOSITORY`\").\n   - Resolve the project repo as `--repo`, then `REPO_NAME`, then `GITHUB_REPOSITORY`, in `target.py`, and use it everywhere: epic, child issues and the other-repo check.\n   - Compare repo names case-insensitively.\n   - Add a test with `GITHUB_REPOSITORY=<login>/nebuko-personal` and `REPO_NAME=<org>/<repo>`.\n\n3. **Trust only the bot's own `plan` output.** `create_issues` must read the `<epicPlan>` only from the engine-posted output of the `plan` step (`StepOutputRecord`, bot-authored), never from any comment in the thread. Otherwise any commenter could post a block that gets turned into issues. Add a test: a later human or third-party comment carrying an `<epicPlan>` is ignored.\n\n4. **Scan for markers without walking the whole repo.** Listing every issue with a 20-page cap is too coarse: `nebuko/nebuko` is already at about 1,540 issues and PRs, so it would sit near the cap. Child issues are created after the epic, so list with `state=all&since=<epic created_at>`. You can also skip PRs (the `pull_request` key) and filter on the run's bot author. Fail closed only if that narrowed scan is truncated.\n\n5. **Proposal rows:** check that `AddOp` accepts `ref=\"(proposal) owner/repo\"` (the field is only `min_length=1` today) and that the `po` agent's `epic-tracking` skill won't try to `set` or `drop` those rows. Add one sentence about proposal rows to the skill.\n\nAccepted as stated: the marker as the durable truth (no engine change), the latest bot `plan` output as the approved one, a transient failure exiting 1 and routing to `plan`, and `complexity` being advisory in v1.",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "plan"
+        }
+      ]
+    },
+    {
+      "status": "rejected",
+      "workflow": "plan-orchestration",
+      "target_step": "plan",
+      "decided_by": "olivier-norture",
+      "decided_at": "2026-12-04T11:24:14.724228Z",
+      "feedback": "The content of the revision is right and covers all five points. But this turn posted only a summary of the plan: there is no actual `<planWorkflow>` block anywhere in the comment (the tag appears only inside backticks), so `scaffold` would still stop. The field names you guessed (`id`, `title`, `scope`, `body`) are also not the format.\nRe-post the plan with a real, unquoted block, outside any code fence or backticks, in exactly this format (from `defaults/skills/plan-orchestration.md`):\n\n```\n<planWorkflow>\n{\"issue\": 1543, \"steps\": [{\"title\": \"...\", \"instructions\": \"...\", \"complexity\": \"low|medium|high\", \"model\": null}, ...]}\n</planWorkflow>\n```\n(The fence here is only so this comment shows the template. Your block must not be fenced.)\n\n- **Five steps, in this order:**\n  1. `depends_on` with validation, and the `target.py` repo resolution;\n  2. `github_client.create_issue` / `list_issues` and `epic/plan.py`;\n  3. `epic/issues.py` and `epic/create_issues.py`;\n  4. `epic/init_dashboard.py`, `defaults/workflows/epic-plan.yaml`, the workflow shape test and `ANALYZING_WORKFLOWS`;\n  5. `docs/epic-workflow.md` and the `epic-tracking` sentence on proposal rows.\n- **Each `instructions` must be self-contained.** Dev scaffolds `tmp_impl/skills/step_N.md` from that text alone and sees nothing else. So include, for that step:\n  - the files to change and the object contract (signatures);\n  - the tests to add;\n  - the relevant decisions: for example step 3 needs the marker format, the `since=<epic created_at>` scan, the bot-author filter, the `StepOutputRecord` trust rule, and the third-party-comment test;\n  - how to verify the step is done.\n- `model` is `null` for every step.\n\nKeep the full revised plan text in the same comment (decision, object design contract, the five feedback points), not only a summary. Read `defaults/skills/plan-orchestration.md` before writing the block. Your assumptions (bot login, page cap, `inputs: [create_issues]`, edited comments) are accepted.",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "plan"
+        }
+      ]
+    },
+    {
+      "status": "rejected",
+      "workflow": "plan-orchestration",
+      "target_step": "plan",
+      "decided_by": "olivier-norture",
+      "decided_at": "2026-12-07T10:54:12.419054Z",
+      "feedback": "The plan and the five-step split are right, and the `<planWorkflow>` block is finally there. Each dev step sees only its own `instructions`, so fix these in the block itself, then re-post.\n1. **`\"issue\": 1511` is wrong: it must be `1543`.**\n2. **The `target.py` repo fix is missing from step 1's instructions.** It's only in the Implementation Plan's file list, which dev never sees. Add it to step 1:\n   - `resolve_target` resolves the repo as `--repo`, then `REPO_NAME`, then `GITHUB_REPOSITORY`;\n   - repo names are compared case-insensitively;\n   - add a test with `GITHUB_REPOSITORY=<login>/nebuko-personal` and `REPO_NAME=<org>/<repo>`.\n\n   Without it, `create_issues`, `init_dashboard` and the existing `epic` workflow read `nebuko-personal#N` on the personal lane. In step 3, \"the run repo\" means that resolved project repo.\n3. **Validate `<epicPlan>` at `finalize`, and read every part of the plan comment.** Long plans are posted in several parts (the earlier #1543 plans were \"Part 2/2\"). `StepOutputRecord`'s `comment_id` is the first part only, so an `<epicPlan>` block at the end of the plan would not be found. Use what #1548 shipped:\n   - In step 4's `epic-plan.yaml`, give the `plan` step an `output:` with an `epic_plan` field and `validator: epic_plan`.\n   - In step 2, register `epic_plan` in `FIELD_VALIDATORS` (`src/nebuko/engine/lib/plan_artifact.py`). It runs `plan.py`'s structural checks: JSON, required fields, unique IDs, known `depends_on`, no cycles. A bad plan is then refused at `finalize`, before the gate.\n   - The `epic == target` check stays in the script, because the validator has no target.\n   - In step 3, `read_plan` must read the `epic_plan` section from all parts of the `plan` step's output, never from other thread comments. Check how multi-part outputs are recorded, and add a test with the block in part 2.\n4. **Send issue bodies on stdin.** Since #1526, comment bodies go as JSON on stdin (`--input -`), because a large `-f body=` argument fails with E2BIG. Step 2's `create_issue` must do the same.\n5. **Step 3: the trust test.** A later comment from a human or a third party that carries an `<epicPlan>` block is ignored. This was in the earlier gate feedback, but it is not in the instructions.\n6. **Step 4: the `collect` test.** Every *created* row must be read without `invalid_ref`. Proposal rows (`<repo> (proposal)`) are expected to report `invalid_ref`; assert that too, so the two cases do not contradict each other.\n\nEverything else stands as written: the marker, the `since` / bot-author scan that fails closed when truncated, topological creation, proposals for other repos, a no-op re-run, and the docs step.",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "plan"
+        }
+      ]
+    },
+    {
+      "status": "approved",
+      "workflow": "plan-orchestration",
+      "target_step": "plan",
+      "decided_by": "olivier-norture",
+      "decided_at": "2026-12-07T11:38:17.072388Z",
+      "feedback": "Approved. All six points are folded into the step instructions. Two details for the steps that implement them (scaffold: carry these into the matching `step_N.md` files):\n- **Step 2: validator convention.** `FIELD_VALIDATORS` entries are `Callable[[str], None]` and raise `ValueError` with the reason (`src/nebuko/engine/lib/plan_artifact.py`). They do not return a list. Register a thin wrapper that calls `parse_plan` and raises `ValueError(\"; \".join(errors))` on `PlanInvalid`. `validate_epic_plan` may still return the list for the script.\n- **Step 4: declare a `plan` field as well as `epic_plan` on `epic-plan.yaml`'s `plan` step**, exactly like `plan-orchestration.yaml` after #1548: `plan` (heading \"Planning artifact\", the free-form plan) and `epic_plan` (`validator: epic_plan`). The posted comment is rendered only from declared fields (`OutputRenderer.render`, `finalize.py:297`), so with `epic_plan` alone the architecture would disappear from the gated comment, and the human would approve JSON only. The shape test asserts both fields.",
+      "position": [
+        {
+          "workflow": "plan-orchestration",
+          "step": "plan"
+        }
+      ]
+    }
+  ],
+  "gate": {
+    "step": "plan",
+    "status": "released"
+  },
+  "git": {
+    "branch_name": "feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an",
+    "base_branch": "main",
+    "head_sha": "c581805397841f2c748383a3115269c2f218dc9f",
+    "created_at": "2026-12-04T10:36:12.317463+00:00",
+    "history": [
+      {
+        "commit_id": "fd7ff5cbef07ff8b435b0acd14d60cdce1416efe",
+        "status": "create",
+        "turn": 1,
+        "detail": "created feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an from origin/main (base fd7ff5c, head fd7ff5c)"
+      },
+      {
+        "commit_id": "fd7ff5cbef07ff8b435b0acd14d60cdce1416efe",
+        "status": "continue",
+        "turn": 2,
+        "detail": "fast-forwarded feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an to origin/main: it had no commits of its own (base fd7ff5c, head fd7ff5c)"
+      },
+      {
+        "commit_id": "fd7ff5cbef07ff8b435b0acd14d60cdce1416efe",
+        "status": "continue",
+        "turn": 3,
+        "detail": "fast-forwarded feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an to origin/main: it had no commits of its own (base fd7ff5c, head fd7ff5c)"
+      },
+      {
+        "commit_id": "fd7ff5cbef07ff8b435b0acd14d60cdce1416efe",
+        "status": "continue",
+        "turn": 4,
+        "detail": "fast-forwarded feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an to origin/main: it had no commits of its own (base fd7ff5c, head fd7ff5c)"
+      },
+      {
+        "commit_id": "fd7ff5cbef07ff8b435b0acd14d60cdce1416efe",
+        "status": "continue",
+        "turn": 5,
+        "detail": "fast-forwarded feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an to origin/main: it had no commits of its own (base fd7ff5c, head fd7ff5c)"
+      },
+      {
+        "commit_id": "63b9a20c077e77eae7b731ba89a9939caacb049a",
+        "status": "continue",
+        "turn": 6,
+        "detail": "fast-forwarded feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an to origin/main: it had no commits of its own (base 63b9a20, head 63b9a20)"
+      },
+      {
+        "commit_id": "63b9a20c077e77eae7b731ba89a9939caacb049a",
+        "status": "continue",
+        "turn": 7,
+        "detail": "fast-forwarded feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an to origin/main: it had no commits of its own (base 63b9a20, head 63b9a20)"
+      },
+      {
+        "commit_id": "63b9a20c077e77eae7b731ba89a9939caacb049a",
+        "status": "continue",
+        "turn": 8,
+        "detail": "fast-forwarded feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an to origin/main: it had no commits of its own (base 63b9a20, head 63b9a20)"
+      },
+      {
+        "status": "pr",
+        "turn": 8,
+        "detail": "https://github.com/nebuko/nebuko/pull/1551"
+      },
+      {
+        "commit_id": "dd2b6bac72860a71fd13d292b687fc5f0c3fb8b4",
+        "status": "already_applied",
+        "turn": 9,
+        "detail": "feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an already contains origin/main: up to date (base 63b9a20, head dd2b6ba)"
+      },
+      {
+        "commit_id": "dd2b6bac72860a71fd13d292b687fc5f0c3fb8b4",
+        "status": "already_applied",
+        "turn": 10,
+        "detail": "feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an already contains origin/main: up to date (base 63b9a20, head dd2b6ba)"
+      },
+      {
+        "commit_id": "012ab181c8101cc9d786acc842d48952acef7745",
+        "status": "already_applied",
+        "turn": 13,
+        "detail": "feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an already contains origin/main: up to date (base 63b9a20, head 012ab18)"
+      },
+      {
+        "commit_id": "012ab181c8101cc9d786acc842d48952acef7745",
+        "status": "already_applied",
+        "turn": 14,
+        "detail": "feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an already contains origin/main: up to date (base 63b9a20, head 012ab18)"
+      },
+      {
+        "commit_id": "438bb973ac598c2c262fa15e834c6534773d962c",
+        "status": "already_applied",
+        "turn": 17,
+        "detail": "feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an already contains origin/main: up to date (base 63b9a20, head 438bb97)"
+      },
+      {
+        "commit_id": "438bb973ac598c2c262fa15e834c6534773d962c",
+        "status": "already_applied",
+        "turn": 18,
+        "detail": "feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an already contains origin/main: up to date (base 63b9a20, head 438bb97)"
+      },
+      {
+        "commit_id": "c581805397841f2c748383a3115269c2f218dc9f",
+        "status": "already_applied",
+        "turn": 19,
+        "detail": "feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an already contains origin/main: up to date (base 63b9a20, head c581805)"
+      },
+      {
+        "commit_id": "c581805397841f2c748383a3115269c2f218dc9f",
+        "status": "already_applied",
+        "turn": 22,
+        "detail": "feature/issue-1543-epic-planning-workflow-turn-a-broad-issue-into-an already contains origin/main: up to date (base 63b9a20, head c581805)"
+      }
+    ]
+  },
+  "resolution": {
+    "task": "review",
+    "input_workflow": "dev-review-loop",
+    "input_step": "review",
+    "input_complexity": "N/A",
+    "role_name": "review",
+    "prompt_location": "/home/runner/work/nebuko-personal/nebuko-personal/.nebuko-engine/defaults/prompts/review.md",
+    "agent_selected": "true",
+    "selected_workflow": "dev-review-loop",
+    "selected_step": "review",
+    "reasoning": "none",
+    "matched_rule": "workflow:dev-review-loop/step:review",
+    "parent_workflow": "tmp-impl",
+    "parent_workflow_step": "step_2",
+    "timestamp": "2026-12-07T12:43:29.542605+00:00"
+  },
+  "workflow_ref": "nebuko/nebuko/.github/workflows/nebuko-workflow.yaml@refs/heads/main",
+  "agent_config": "agent-config-anthropic.yaml",
+  "lane": "user-repo",
+  "credential_owner": "olivier-norture",
+  "agent_config_announced": "agent config 'agent-config-anthropic.yaml' from the personal layer (file agent-config-anthropic.yaml)",
+  "position": [
+    {
+      "workflow": "tmp-impl",
+      "step": "step_2"
+    },
+    {
+      "workflow": "dev-review-loop",
+      "step": "review"
+    }
+  ],
+  "soft_retry": {
+    "step": "review"
+  },
+  "complexity_policy": {
+    "bands": {
+      "low": {
+        "min_score": 1,
+        "guidance": "LOW — localized, single-concern change: one file or a tight cluster, no design ambiguity, no cross-module contract change, no open questions. If it fits in a single focused edit, it is LOW."
+      },
+      "medium": {
+        "min_score": 1,
+        "guidance": "MEDIUM — the default working tier: a bounded multi-file change with a clear approach, a couple of touch points, no unresolved design choice. Most feature work and bug fixes belong here."
+      },
+      "high": {
+        "min_score": 3,
+        "any_of": [
+          "multi-issue-linkage",
+          "reopened-issue",
+          "high-token-burn",
+          "large-scope",
+          "human-friction"
+        ],
+        "guidance": "HIGH — reserved for genuinely heavy work: multiple linked issues or reopened problem, cross-module/architectural change, sustained large context burn, or repeated human change-requests. Reach for HIGH only when the evidence below actually fires; an unproven HIGH erodes the cost/value of the tier."
+      }
+    },
+    "signal_rules": [
+      {
+        "signal": "multi-issue-linkage",
+        "family": "context",
+        "field": "linked_issues",
+        "threshold": 2.0
+      },
+      {
+        "signal": "reopened-issue",
+        "family": "context",
+        "field": "reopened",
+        "threshold": 1.0
+      },
+      {
+        "signal": "high-token-burn",
+        "family": "llm",
+        "field": "input_tokens",
+        "threshold": 150000.0
+      },
+      {
+        "signal": "large-scope",
+        "family": "llm",
+        "field": "nb_tool_calls",
+        "threshold": 40.0
+      },
+      {
+        "signal": "human-friction",
+        "family": "human",
+        "field": "changes_requested",
+        "threshold": 2.0
+      }
+    ],
+    "target_distribution": {
+      "low": 0.35,
+      "medium": 0.5,
+      "high": 0.15
+    }
+  }
+}

@@ -9,10 +9,13 @@ import pytest
 from nebuko.engine.lib.github_client import (
     BOT_MARKER,
     COMMENTS_PER_PAGE,
+    ApiCallResult,
     ApiErrorKind,
     GitHubTransport,
     add_label_to_issue,
+    create_issue,
     ensure_label,
+    list_issues,
     get_comment_body,
     get_authenticated_user,
     get_issue_comments,
@@ -679,4 +682,86 @@ class TestBodyTooLongClassification:
         from nebuko.engine.lib.github_client import _RETRYABLE_KINDS
 
         assert ApiErrorKind.BODY_TOO_LONG not in _RETRYABLE_KINDS
+
+
+class _RecordingTransport:
+    """Answers every call with ``payload`` and records the calls made."""
+
+    def __init__(self, payload="[]"):
+        self.payload = payload
+        self.calls = []
+
+    def call(self, args, *, mutative, env=None, input_data=None, cwd=None, timeout=None):
+        self.calls.append((list(args), mutative, input_data))
+        return ApiCallResult(
+            ok=True, status=200, payload=self.payload, error_kind=None, detail=""
+        )
+
+
+class TestCreateIssue:
+    def test_body_is_sent_on_stdin_not_in_args(self):
+        transport = _RecordingTransport(payload='{"number": 12}')
+        body = "x" * 200_000
+
+        created = create_issue("owner/repo", "Title", body, transport=transport)
+
+        assert created == {"number": 12}
+        args, mutative, input_data = transport.calls[0]
+        assert mutative is True
+        assert args == ["api", "--method", "POST", "/repos/owner/repo/issues", "--input", "-"]
+        assert all(body not in arg for arg in args)
+        assert json.loads(input_data) == {"title": "Title", "body": body}
+
+    def test_failure_returns_none(self):
+        transport = MagicMock()
+        transport.call.return_value = ApiCallResult(
+            ok=False, status=422, payload="", error_kind=None, detail="nope"
+        )
+        assert create_issue("owner/repo", "T", "B", transport=transport) is None
+
+
+class TestListIssues:
+    def test_builds_query_string(self):
+        transport = _RecordingTransport(payload='[{"number": 1}]')
+
+        issues = list_issues(
+            "owner/repo", state="open", since="2026-01-01T00:00:00Z", page=3, transport=transport
+        )
+
+        assert issues == [{"number": 1}]
+        args, mutative, _ = transport.calls[0]
+        assert mutative is False
+        assert args == [
+            "api",
+            "/repos/owner/repo/issues?state=open&per_page=100&page=3&since=2026-01-01T00%3A00%3A00Z",
+        ]
+
+    def test_defaults_to_first_page_of_all_states(self):
+        transport = _RecordingTransport()
+        list_issues("owner/repo", transport=transport)
+        assert transport.calls[0][0] == [
+            "api",
+            "/repos/owner/repo/issues?state=all&per_page=100&page=1",
+        ]
+
+    def test_paginates_until_empty_page(self):
+        pages = {1: [{"number": 1}], 2: [{"number": 2}], 3: []}
+
+        class Paged(_RecordingTransport):
+            def call(self, args, **kwargs):
+                page = int(args[1].rsplit("page=", 1)[1])
+                self.payload = json.dumps(pages[page])
+                return super().call(args, **kwargs)
+
+        transport = Paged()
+        collected, page = [], 1
+        while True:
+            batch = list_issues("owner/repo", page=page, transport=transport)
+            if not batch:
+                break
+            collected.extend(batch)
+            page += 1
+
+        assert [issue["number"] for issue in collected] == [1, 2]
+        assert len(transport.calls) == 3
 

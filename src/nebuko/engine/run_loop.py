@@ -30,9 +30,12 @@ from nebuko.engine.finalize import (
     SectionExtractionError,
     step_output_contract,
 )
+from nebuko.engine.lib.epic.prompt_context import EPIC_CONTEXT_TOKEN, from_payload as render_epic_context
 from nebuko.engine.lib.loop_step import handed_over_state
 from nebuko.engine.lib.repo_resolution import resolve_repo
+from nebuko.engine.lib.run_context import RunContext
 from nebuko.engine.lib.run_timings import PhaseClock
+from nebuko.engine.lib.script_rejection import CONTEXT_KEY, ScriptRejection
 from nebuko.engine.lib.git import (
     branch_scaffold,
     evidence_checkout,
@@ -62,6 +65,7 @@ from nebuko.engine.context_selection import (
     allowed_kinds,
     default_inputs,
     resolve_selection,
+    select_full_history,
 )
 from nebuko.engine.input_wiring import (
     MAX_CALL_FRAMES,
@@ -103,7 +107,9 @@ from nebuko.engine.lib.workflow_state import (
     PullRequestInfo,
     TurnOutcome,
     TurnStatus,
+    fresh_start,
     is_fresh_run,
+    is_run_command,
 )
 from nebuko.engine.lib.resolve_config.features.resolve_route.agent_config_resolver import (
     personal_snapshot_child_env,
@@ -141,6 +147,9 @@ _RUN_RESOLVED_KEY = "resolved"
 # evidence script step ran on (issue #1327), so a reviewer can see the commit.
 EVIDENCE_COMMITS_KEY = "evidence_commits"
 
+#: Prompt token a step writes where the run's target facts belong (see ``RunContext.facts_block``).
+TARGET_FACTS_TOKEN = "{{ target_facts }}"
+
 _USER_REQUEST_HEADER = "--- USER REQUEST / GITHUB CONTEXT ---"
 _STEP_HEADER = "## Current step prompt"
 
@@ -168,6 +177,7 @@ _SECRET_MIN_LENGTH = 8
 # workflow-miss shape also carries the loader's message (issue #725).
 _RESOLUTION_FAILURE_RE = re.compile(
     r"^/(?:nebuko|workflow)\b"
+    r"|^Resolution failed\b"
     r"|Workflow file not found"
     r"|not found in workflow\b"
 )
@@ -884,8 +894,14 @@ class Engine:
         result = step.execute(self.adapter, checkout)
         log.info("[phase:action] %s: %s", result.step_kind, result.detail)
 
+        previous = self._previous_state()
         state = self._advance_script_state(step, resolved, result)
         name = step.step_name or state.step
+        rejection = None if result.ok else ScriptRejection.from_output(name, result.output)
+        repeat = rejection is not None and rejection.is_repeat(
+            ScriptRejection.from_context(previous.current_context) if previous else None
+        )
+        state = self._with_script_rejection(state, rejection)
         report = ScriptStepReport(
             step=name,
             ok=result.ok,
@@ -898,11 +914,26 @@ class Engine:
         )
         state = self._post_script_output(
             state,
-            lambda limit, note: report.render(output_limit=limit, evidence_note=note),
+            lambda limit, note: report.render_parts(output_limit=limit, evidence_note=note),
             len(result.output),
             result,
         )
         body = self._publish_state.get("body")
+        if repeat:
+            # The same plan refused twice: a re-plan would not change the outcome, so a human decides (#1559).
+            return RunOutcome(
+                exit_code=ExitCode.HOLD,
+                turn_outcome=TurnOutcome(
+                    status=TurnStatus.COMPLETED,
+                    appreciation=Appreciation.HOLD,
+                    hold_kind=HoldKind.AWAITING_INPUT,
+                    note=f"the {name} script refused the same plan twice; the error is above",
+                ),
+                prompt=None,
+                posted_body=body,
+                state=state,
+                phases=tuple(phases),
+            )
         return RunOutcome(
             exit_code=ExitCode.ADVANCE,
             turn_outcome=TurnOutcome(
@@ -917,6 +948,27 @@ class Engine:
             phases=tuple(phases),
         )
 
+    def _with_script_rejection(
+        self, state: WorkflowState, rejection: ScriptRejection | None
+    ) -> WorkflowState:
+        """Keep the latest script refusal in ``current_context``; a pass clears it (#1559)."""
+        context = dict(state.current_context)
+        if rejection is None:
+            context.pop(CONTEXT_KEY, None)
+        else:
+            context[CONTEXT_KEY] = rejection.to_context()
+        return state.model_copy(update={"current_context": context})
+
+    def _render_script_rejection(self) -> str:
+        """The refusal of the script step that routed here, quoted for the re-plan (#1559)."""
+        previous = self._previous_state()
+        if previous is None:
+            return ""
+        rejection = ScriptRejection.from_context(previous.current_context)
+        if rejection is None or rejection.step != previous.step:
+            return ""
+        return rejection.render()
+
     def _advance_script_state(
         self, step: DeterministicStep, resolved: Any, result: StepResult
     ) -> WorkflowState:
@@ -927,7 +979,10 @@ class Engine:
         so ``conditions: on_result`` and the declared ``next`` route exactly as
         after an agent step (issue #964).
         """
-        from nebuko.engine.lib.workflow_state.features.build_state.build_state import build_state
+        from nebuko.engine.lib.workflow_state.features.build_state.build_state import (  # noqa: PLC0415
+            build_state,
+            script_position,
+        )
         from nebuko.engine.lib.workflow_state.sub_domains.gate_lock.gate_lock import GateStatus  # noqa: PLC0415
 
         previous = self._previous_state()
@@ -938,6 +993,12 @@ class Engine:
         left_behind = None
         if gate is not None and gate.armed() and gate.step != step.step_name:
             left_behind = gate.model_copy(update={"status": GateStatus.RELEASED})
+        # A run's entry takes its position from the resolver (issue #1572): the
+        # reset state no longer holds the previous run's frames to extend.
+        if is_run_command(self.env):
+            position = self._run_entry_position(resolved, step.step_name)
+        else:
+            position = script_position(previous, step.step_name)
         return self._with_trigger_metadata(
             build_state(
                 previous,
@@ -952,8 +1013,23 @@ class Engine:
                     ),
                 ),
                 gate=left_behind,
+                position=position,
             )
         )
+
+    def _run_entry_position(self, resolved: Any, step: str) -> list[Any]:
+        """The position a run's entry script step starts at (issue #1572).
+
+        The resolver emits the full chain for the entry (``WORKFLOW_POSITION``);
+        without one the entry is a top-level step of ``WORKFLOW_NAME``.
+        """
+        from nebuko.engine.lib.config import StepRef, WorkflowPosition  # noqa: PLC0415
+
+        emitted = WorkflowPosition.from_env(str(self._get(resolved, "WORKFLOW_POSITION") or ""))
+        if emitted is not None and emitted.refs:
+            return list(emitted.refs)
+        workflow = str(self._get(resolved, "WORKFLOW_NAME") or "")
+        return [StepRef(workflow=workflow, step=step)]
 
     def _post_script_output(
         self,
@@ -1233,7 +1309,55 @@ class Engine:
         if timings:
             log.info("[timings] %s", _format_timings(timings))
         self._stage_timings({**timings, **_agent_timings(outcome.state)})
-        return replace(outcome, timings=timings)
+        final = replace(outcome, timings=timings)
+        self._maybe_wake_epic(final)
+        return final
+
+    def _maybe_wake_epic(self, outcome: RunOutcome) -> None:
+        """Wake the epic of a finished ``epic-task`` run (#1568 §3).
+
+        The single choke point: :mod:`nebuko.engine.lib.epic.wake` decides which
+        workflows and outcomes send anything, and a lost wake is never allowed to
+        change this run's outcome (the scheduled ``epic`` run is the safety net).
+        """
+        from nebuko.engine.lib.epic.wake import maybe_send_wake
+
+        workflow = str(self._get(self._resolved_config(), "WORKFLOW_NAME") or "")
+        if not workflow:
+            workflow = str(getattr(outcome.state, "workflow", "") or "")
+        try:
+            trigger = self._active_trigger()
+        except Exception:  # noqa: BLE001 - a missing trigger just means no marker
+            trigger = None
+        number = (
+            int(self.env.get("TARGET_NUMBER") or 0)
+            or int(getattr(trigger, "number", 0) or 0)
+        )
+        try:
+            maybe_send_wake(
+                outcome,
+                workflow=workflow,
+                repo=str(self.env.get("REPO_NAME") or self._repo(trigger) or ""),
+                issue_number=number or None,
+                issue_body=str(getattr(trigger, "issue_body", "") or ""),
+                terminal=self._finished_workflow(outcome),
+                env=self.env,
+            )
+        except Exception:  # noqa: BLE001 - a lost wake is the safety net's job
+            log.warning("[epic-wake] wake failed", exc_info=True)
+
+    def _finished_workflow(self, outcome: RunOutcome) -> bool:
+        """True when the run executed a declared workflow finish (#1568).
+
+        Reuses the router's verdict, the same one the human-action notice
+        reads, so `epic-task`'s ``review`` with ``next: null`` counts as the
+        workflow end and an advancing step does not.
+        """
+        if outcome.skip_kind in (SkipKind.NO_NEXT_AGENT, SkipKind.TERMINAL):
+            return True
+        turn_outcome = outcome.turn_outcome
+        route_key = turn_outcome.route_key if turn_outcome is not None else None
+        return self._step_is_terminal(self._resolved_config(), route_key)
 
     def _run_phases(self) -> RunOutcome:
         """The phase pipeline behind :meth:`run`; always returns an outcome."""
@@ -2779,7 +2903,9 @@ class Engine:
         ``step_scope`` in a single pass before assembly (issue #756): the value
         is the referenced step's state-stripped comment.
         """
-        step_prompt = self._render_step_prompt(self._step_prompt(resolved), step_scope)
+        step_prompt = self._render_target_facts(self._step_prompt(resolved))
+        step_prompt = self._render_epic_context(resolved, step_prompt)
+        step_prompt = self._render_step_prompt(step_prompt, step_scope)
         replacing = bool(step_prompt) and self._step_prompt_replaces(resolved)
         sections = [] if replacing else [self._base_prompt(resolved)]
         if step_prompt:
@@ -2787,6 +2913,9 @@ class Engine:
         output_block = self._render_step_output(resolved)
         if output_block:
             sections.append(output_block)
+        rejection_block = self._render_script_rejection()
+        if rejection_block:
+            sections.append(rejection_block)
         injected_skills = self._render_injected_skills(resolved)
         if injected_skills:
             sections.append(injected_skills)
@@ -2799,6 +2928,31 @@ class Engine:
         sections.append(_USER_REQUEST_HEADER)
         sections.append(self._render_context(resolved, history))
         return "\n\n".join(section for section in sections if section)
+
+    def _render_target_facts(self, step_prompt: str) -> str:
+        """Fill the ``{{ target_facts }}`` token with the run's target (#1559).
+
+        The target is known only at run time (``REPO_NAME``, ``TARGET_NUMBER``),
+        so a prompt that needs it names the token instead of hard-coding a repo.
+        """
+        if TARGET_FACTS_TOKEN not in step_prompt:
+            return step_prompt
+        return step_prompt.replace(
+            TARGET_FACTS_TOKEN, RunContext.from_env(self.env).facts_block()
+        )
+
+    def _render_epic_context(self, resolved: Any, step_prompt: str) -> str:
+        """Fill ``{{ epic_context }}`` from the dispatch payload (#1583).
+
+        An epic child dispatch carries the epic, its task, the plan link and the
+        dependency refs in ``client_payload``; any other run renders the token
+        to empty, so the workflow stays usable outside the epic.
+        """
+        if EPIC_CONTEXT_TOKEN not in step_prompt:
+            return step_prompt
+        trigger = self._get(resolved, _TRIGGER_KEY)
+        payload = trigger.payload if isinstance(trigger, Trigger) else {}
+        return step_prompt.replace(EPIC_CONTEXT_TOKEN, render_epic_context(payload))
 
     def _render_step_output(self, resolved: Any) -> str:
         """The declared step-output section prompt block (issue #973).
@@ -3112,7 +3266,12 @@ class Engine:
         path = self._workflow_path()
         if spec is None:
             spec = StepContextSpec(step="", inputs=None)
-        selection = resolve_selection(path, spec, entries)
+        if self._history_mode(resolved) == "full" and not self._step_declares_inputs(
+            resolved
+        ):
+            selection = select_full_history(entries)
+        else:
+            selection = resolve_selection(path, spec, entries)
         if selection.missing:
             log.warning(
                 "[phase:prompt] step %s is missing context: %s",
@@ -3122,6 +3281,31 @@ class Engine:
                 ),
             )
         return selection
+
+    def _history_mode(self, resolved: Any) -> str:
+        """The run's ``history`` mode (issue #1577): the resolver's value, else env.
+
+        The resolver already applied flag > agent config > ``last``; the env
+        fallback covers a hand-off that predates the field.
+        """
+        value = str(self._get(resolved, "CONFIG_HISTORY") or "").strip().lower()
+        if not value:
+            value = (self.env.get("CONFIG_HISTORY") or "").strip().lower()
+        return "full" if value == "full" else "last"
+
+    def _step_declares_inputs(self, resolved: Any) -> bool:
+        """True when the current step declares thread inputs of its own (#1577).
+
+        Tested on ``_declared_context_inputs``, not on the defaulted spec: inside
+        a workflow ``spec.inputs`` is always defaulted by :func:`default_inputs`.
+        """
+        step_name = str(self._get(resolved, "WORKFLOW_STEP") or "")
+        if not step_name:
+            return False
+        declared = self._declared_step(
+            self._get(resolved, "WORKFLOW_NAME"), step_name
+        )
+        return bool(self._declared_context_inputs(declared))
 
     def _step_output_scope(
         self, history: Sequence[CommentEntry]
@@ -3169,11 +3353,20 @@ class Engine:
             if previous is not None
             else {}
         )
+        # The whole thread in posting order, raw: a split script output's
+        # continuation parts are separate comments the locator cannot name.
+        ordered_bodies: dict[str, str] = dict(ledger[1]) if ledger is not None else {}
+        for entry in history:
+            if entry.comment_id is not None:
+                ordered_bodies.setdefault(str(entry.comment_id), entry.body)
         scope: dict[str, str] = {}
         for step in records:
             result = resolve_step_output(records, comment_index, step)
             if result.ok and result.body is not None:
-                scope[step] = result.body
+                continuations = _script_output_continuations(
+                    step, records[step].comment_id or "", ordered_bodies
+                )
+                scope[step] = f"{result.body}\n\n{continuations}" if continuations else result.body
         for entry in reversed(history):
             state = extract_state_from_body(entry.body)
             if state and state.step and state.step not in scope:
@@ -5100,6 +5293,7 @@ class Engine:
                 self.render_limit,
                 self._context_bodies(),
                 self._context_entries() or (),
+                context.omitted,
             )
         return _render_history(history)
 
@@ -5357,7 +5551,18 @@ class Engine:
         Context selection must run against the *full* history: a mid-run read
         happens after ``stage_prev_state`` snapshotted the state, and the
         adapter's state may already have been consumed by the agent child.
+
+        A ``/nebuko run workflow`` starts a new run (issue #1572), so its
+        previous state is reset to a fresh start: the old routing, script
+        rejection and gate do not carry into it, while history does.
         """
+        state = self._persisted_state()
+        if state is not None and is_run_command(self.env):
+            return fresh_start(state, keep_scaffold_branch=not is_fresh_run(self.env))
+        return state
+
+    def _persisted_state(self) -> WorkflowState | None:
+        """The state as the adapter or the pre-agent hand-off holds it (#889)."""
         seeded = self._seeded_prev_state.get("state")
         if seeded is not None:
             return seeded
@@ -5527,11 +5732,40 @@ def _render_gate_decision(raw: Any) -> str:
     return "\n\n".join(lines)
 
 
+def _script_output_continuations(
+    step: str, comment_id: str, bodies: Mapping[str, str]
+) -> str:
+    """The state-less parts posted right after a split script step's comment.
+
+    An output larger than one comment is posted as ordered parts (issue #1595):
+    only part 1 carries the step-output locator, so a downstream
+    ``inputs: [step]`` must append the continuation rows or it sees only the
+    head of the output. The parts are posted contiguously, so the scan stops at
+    the first comment that is not a continuation of this step.
+    """
+    from nebuko.engine.lib.workflow_state.features.comment.to_git_comment import (
+        script_evidence_step,
+        strip_state_section,
+    )
+
+    ids = list(bodies)
+    if comment_id not in ids:
+        return ""
+    parts: list[str] = []
+    for cid in ids[ids.index(comment_id) + 1 :]:
+        raw = bodies.get(cid) or ""
+        if script_evidence_step(raw) != step:
+            break
+        parts.append(strip_state_section(raw))
+    return "\n\n".join(parts)
+
+
 def _render_context_entries(
     entries: Sequence[Any],
     limit: int | None,
     bodies: Mapping[str, str] | None = None,
     thread: Sequence[Any] = (),
+    omitted: int = 0,
 ) -> str:
     """Render the selected entries as ``## Recent thread`` (#889).
 
@@ -5544,6 +5778,9 @@ def _render_context_entries(
     A split answer is one entry (issue #913): its first comment is rendered as
     the body and ``bodies`` supplies the continuation rows, in thread order.
     Without ``bodies`` the first comment renders alone, as before.
+
+    ``omitted`` counts the earlier entries a full-history character budget left
+    out (issue #1577); the prompt says so instead of silently starting midway.
     """
     selected = [entry for entry in entries if getattr(entry, "trusted", True)]
     if limit is not None and limit > 0:
@@ -5561,8 +5798,15 @@ def _render_context_entries(
             blocks.append(
                 "\n\n".join(f"### {heading}\n\n{text}" for text in rendered)
             )
+    note = ""
+    if omitted > 0:
+        note = (
+            f"_({omitted} earlier thread entr{'y' if omitted == 1 else 'ies'} "
+            "omitted to stay within the prompt budget.)_\n\n"
+        )
     return (
-        ("\n\n".join(blocks) if blocks else "_(no prior thread)_")
+        note
+        + ("\n\n".join(blocks) if blocks else "_(no prior thread)_")
         + _render_context_appendix(thread)
     )
 

@@ -25,6 +25,7 @@ from typing import Any, Callable, Optional
 
 from nebuko.engine.finalize import OutputContract
 from nebuko.engine.ledger import LEDGER_RETRY_PROMPT
+from nebuko.engine.lib.run_context import RunContext
 
 from .base import (
     BuiltAgent,
@@ -323,6 +324,7 @@ def _events_of(message: Any) -> list[HarnessEvent]:
                     "model_usage": message.model_usage or {},
                     "subtype": getattr(message, "subtype", ""),
                     "structured_output": getattr(message, "structured_output", None),
+                    "duration_api_ms": message.duration_api_ms or 0,
                 },
             )
         )
@@ -344,6 +346,9 @@ class ClaudeCodeClosingChannel:
         self, session: Any, contract: OutputContract | None
     ) -> ClosingResult:
         sink: FinalizeSink = session.sink
+        # The closing report is gated with the run's target, as the OpenHands path gates it (#1559).
+        sink.contract = contract
+        sink.ctx = RunContext.from_env(os.environ)
         prompt = CLOSING_PROMPT.format(
             sections=contract.prompt_block() if contract is not None else ""
         )
@@ -488,6 +493,12 @@ class ClaudeCodeStats:
         model_usage = data.get("model_usage") or {}
         if model_usage:
             self.model_name = next(iter(model_usage))
+        # API time is the LLM time; wall-clock duration_ms includes tool execution.
+        # duration_api_ms is session-cumulative like total_cost_usd (the CLI writes
+        # the same session total into both), so the latest result replaces it.
+        api_ms = float(data.get("duration_api_ms") or 0)
+        if api_ms > 0:
+            self.response_latencies = [SimpleNamespace(latency=api_ms / 1000)]
 
 
 class ClaudeCodeConversation:

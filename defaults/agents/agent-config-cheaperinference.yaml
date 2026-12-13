@@ -83,3 +83,21 @@ agents:
       - inject: ["call-agent", "issue-refinement"]
       - discover: ["complexity", "posting-contract"]
     tools: ["think", "finish", "finalize", "complexity_review"]
+
+  session:
+    model: "${llms.mimo-2_6-pro}"
+    role: "Free-form collaborator — reads the whole thread and the repo, edits files and answers in the thread."
+    temperature: 0.3
+    prompt_file: "defaults/prompts/session.md"
+    skills:
+      - inject: ["planning"]
+      - discover: ["complexity", "posting-contract"]
+    tools: ["read", "edit", "write", "think", "finish", "finalize", "complexity_review", "fetch_comment_bodies"]
+    history: "full"
+    complexity_overrides:
+      low:
+        model: "${llms.deepseek-v4_1-flash}"
+        reasoning: "medium"
+      high:
+        temperature: 0.5
+        reasoning: "high"

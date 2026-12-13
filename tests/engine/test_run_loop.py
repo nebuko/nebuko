@@ -23,7 +23,7 @@ from nebuko.engine.context_selection import (
     InjectionMode,
 )
 from nebuko.adapters.local import LocalAdapter
-from nebuko.engine.lib.config import AgentStartNotice, HumanActionNotice, brand
+from nebuko.engine.lib.config import AgentStartNotice, HumanActionNotice, brand, load_workflow
 from nebuko.engine.models import CommentEntry, ExitCode, RunOutcome, Trigger
 from nebuko.engine.paths import repo_root
 from nebuko.engine.lib.workflow_state import (
@@ -528,6 +528,29 @@ class TestCommandErrorNotice:
         assert "<!-- workflow-continue -->" not in outcome.posted_body
         # Issue #1057: a mistyped command explains itself, it does not fail CI.
         assert outcome.process_exit_code() == 0
+
+    def test_mounted_step_miss_reason_reaches_the_thread_as_a_notice(self, tmp_path, monkeypatch):
+        reason = (
+            "/nebuko 'plan-orchestration': Sub-workflow not found: tmp_impl/workflow.yaml. "
+            "Next: /nebuko force-step step --name sub_impl.step_3 --personal"
+        )
+        engine = _engine(
+            tmp_path,
+            _trigger(
+                body="/nebuko run workflow --name plan-orchestration --step sub_impl.step_3 --personal",
+                number=1553,
+            ),
+        )
+        _stub_resolved(monkeypatch, {"SKIP_AGENT": "true", "REASON": reason})
+        monkeypatch.setattr(Engine, "invoke_agent", lambda self, prompt: pytest.fail("agent ran"))
+
+        outcome = engine.run()
+
+        assert "agent" not in outcome.phases
+        assert outcome.posted_body is not None
+        assert "@olivier-norture" in outcome.posted_body
+        assert reason in outcome.posted_body
+        assert "force-step step --name sub_impl.step_3 --personal" in outcome.posted_body
 
     def test_unknown_slash_command_posts_notice(self, tmp_path, monkeypatch):
         engine = _engine(tmp_path, _trigger(body="/foo bar", number=804))
@@ -4123,6 +4146,55 @@ class TestStepOutputScope:
     def test_empty_history_yields_an_empty_scope(self, tmp_path):
         assert _engine(tmp_path)._step_output_scope([]) == {}
 
+    def test_a_split_script_output_resolves_to_all_its_parts(self, tmp_path, monkeypatch):
+        """Only part 1 carries the locator; the continuations follow it (#1595)."""
+        from nebuko.engine.lib.config import ScriptStepReport
+        from nebuko.engine.lib.workflow_state import WorkflowState
+        from nebuko.engine.lib.workflow_state.features.comment.to_git_comment import (
+            script_evidence_marker,
+            wrap_script_comment,
+        )
+        from nebuko.engine.lib.workflow_state.step_output_record import StepOutputRecord
+        from nebuko.engine.models import CommentEntry
+
+        engine = _engine(tmp_path)
+        output = "HEAD\n" + "x" * 40_000 + "\nTAIL"
+        parts = ScriptStepReport(
+            step="git_diff", ok=True, exit_code=0, output=output
+        ).render_parts(output_limit=20_000)
+        assert len(parts) > 1
+        state = WorkflowState(workflow="w", step="git_diff", agent="script")
+        context: dict = {}
+        StepOutputRecord(step="git_diff", comment_id="1").upsert_into(context)
+        monkeypatch.setattr(
+            Engine,
+            "_previous_state",
+            lambda self: state.model_copy(update={"current_context": context}),
+        )
+        history = [
+            CommentEntry(
+                author="bot",
+                body=wrap_script_comment("git_diff", state, parts[0]),
+                created_at="2026-10-01T07:47:47Z",
+                comment_id="1",
+            )
+        ]
+        for index, part in enumerate(parts[1:], start=2):
+            history.append(
+                CommentEntry(
+                    author="bot",
+                    body=f"{script_evidence_marker('git_diff')}\n{part}",
+                    created_at="2026-10-01T07:47:48Z",
+                    comment_id=str(index),
+                )
+            )
+
+        scope = engine._step_output_scope(history)
+
+        assert "HEAD" in scope["git_diff"]
+        assert "TAIL" in scope["git_diff"]
+        assert "*(Part 2/" in scope["git_diff"]
+
     def test_render_step_prompt_substitutes_a_known_step(self, tmp_path):
         engine = _engine(tmp_path)
         rendered = engine._render_step_prompt("plan: {{ plan }}", {"plan": "P"})
@@ -5060,6 +5132,72 @@ class TestGitSessionGuardWiring:
             capture_output=True,
             text=True,
         ).stdout.strip() == scaffolded
+
+    def test_a_detached_descendant_of_the_branch_tip_does_not_fail_the_run(
+        self, tmp_path, monkeypatch
+    ):
+        """Issue #1532, run-level symptom: the dev step's session ended detached
+        on a new commit above the scaffolded tip. finalize must re-attach, push
+        the commit and report ok, so the run does not end ``failed``.
+        """
+        import subprocess
+
+        remote = tmp_path / "caller-origin.git"
+        subprocess.run(
+            ["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True
+        )
+        caller = tmp_path / "caller"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(caller)], check=True)
+        for args in (
+            ["config", "user.name", "t"],
+            ["config", "user.email", "t@example.com"],
+            ["remote", "add", "origin", str(remote)],
+        ):
+            subprocess.run(["git", "-C", str(caller), *args], check=True)
+        (caller / "base.txt").write_text("base\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(caller), "add", "base.txt"], check=True)
+        subprocess.run(
+            ["git", "-C", str(caller), "commit", "-q", "-m", "base"], check=True
+        )
+        subprocess.run(
+            ["git", "-C", str(caller), "push", "-q", "origin", "main"], check=True
+        )
+
+        trigger = _trigger(number=1532)
+        object.__setattr__(
+            trigger, "payload", {"issue": {"title": "fix it", "number": 1532}}
+        )
+        engine = _engine(tmp_path, trigger, env={"GITHUB_WORKSPACE": str(caller)})
+        engine._run_resolved["resolved"] = {"ENGINE_TRIGGER": trigger, "TASK": "dev"}
+        object.__setattr__(engine, "repo_root", caller)
+
+        scaffold = engine._branch_scaffold()
+        assert scaffold.ok and not scaffold.skipped, scaffold.detail
+        scaffolded = "feature/issue-1532-fix-it"
+        engine._scaffold_state["head_before"] = git_session.GitSessionGuard(
+            engine._caller_root(), engine._session_env()
+        ).head_sha()
+        git = ["git", "-C", str(caller)]
+        subprocess.run([*git, "push", "-q", "origin", scaffolded], check=True)
+        subprocess.run([*git, "checkout", "-q", "--detach", scaffolded], check=True)
+        (caller / "fix.txt").write_text("fix\n", encoding="utf-8")
+        subprocess.run([*git, "add", "fix.txt"], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "fix while detached"], check=True)
+        new_tip = subprocess.run(
+            [*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+        result = engine._git_session_finalize()
+
+        assert result.ok, result.detail
+        assert "descendant" in result.detail
+        remote_tip = subprocess.run(
+            [*git, "ls-remote", "origin", f"refs/heads/{scaffolded}"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.split()[0]
+        assert remote_tip == new_tip
 
     def test_a_skipped_finalize_is_not_a_failure(self, tmp_path, monkeypatch):
         from nebuko.engine.lib.git import git_session
@@ -6314,3 +6452,210 @@ class TestRealHoldNoticeNamesHeldStep:
         assert notice is not None and notice.gate_pending and notice.step == "plan"
         assert notice.personal is True
         assert "approve gate --personal" in notice.render()
+
+
+class TestPlanOrchestrationPromptWiring:
+    """The gated plan prompt carries its skill, and the approved block reaches scaffold once (issue #1544)."""
+
+    WORKFLOW = Path(__file__).resolve().parents[2] / "defaults" / "workflows" / "plan-orchestration.yaml"
+    SKILLS = Path(__file__).resolve().parents[2] / "defaults" / "skills"
+    BLOCK = (
+        '<planWorkflow>\n{"issue": 7, "steps": [{"title": "UNIQUE-STEP-TITLE", '
+        '"instructions": "do it", "complexity": "medium", "model": null}]}\n</planWorkflow>'
+    )
+
+    def _step_prompt(self, name: str) -> str:
+        steps = {step.name: step for step in load_workflow(str(self.WORKFLOW)).steps}
+        return steps[name].prompt
+
+    def _resolved(self, tmp_path, step_prompt: str, step_specs: str = "") -> dict:
+        base = tmp_path / "dev.md"
+        base.write_text("ROLE DEV FLOW", encoding="utf-8")
+        step = tmp_path / "step.md"
+        step.write_text(step_prompt, encoding="utf-8")
+        return {
+            "PROMPT_LOCATION": str(base),
+            "STEP_PROMPT_FILE": str(step),
+            "STEP_SKILL_SPECS": step_specs,
+            "SKILLS_DIR": str(self.SKILLS),
+        }
+
+    def test_plan_step_prompt_contains_the_injected_skill_body(self, tmp_path):
+        engine = _engine(tmp_path)
+        resolved = self._resolved(
+            tmp_path,
+            self._step_prompt("plan"),
+            '[{"mode":"inject","names":["plan-orchestration"]}]',
+        )
+
+        prompt = engine.build_prompt(resolved, [])
+
+        assert "## Injected skills" in prompt
+        assert "Plan Orchestration Mode (dynamic plan workflow)" in prompt
+        assert "description: \"Emit the <planWorkflow>" not in prompt
+
+    def test_approved_block_appears_once_in_the_scaffold_prompt(self, tmp_path):
+        engine = _engine(tmp_path)
+        resolved = self._resolved(tmp_path, self._step_prompt("scaffold"))
+        inputs = [Materialization(name="plan_workflow", ok=True, body=self.BLOCK)]
+
+        prompt = engine.build_prompt(resolved, [], input_results=inputs)
+
+        assert prompt.count("UNIQUE-STEP-TITLE") == 1
+
+
+class TestScriptRejectionReplan:
+    """A refused plan is quoted to the re-plan; the same refusal twice holds (issue #1559)."""
+
+    DIGEST = "ab" * 32
+
+    def _resolved(self, tmp_path) -> dict:
+        base = tmp_path / "plan.md"
+        base.write_text("ROLE PLAN", encoding="utf-8")
+        step = tmp_path / "step.md"
+        step.write_text("PLAN STEP {{ target_facts }}", encoding="utf-8")
+        return {"PROMPT_LOCATION": str(base), "STEP_PROMPT_FILE": str(step), "STEP_PROMPT_REPLACE": ""}
+
+    def _refusal(self, error: str = "epic create_issues: plan epic 1550 does not match epic #1558"):
+        from nebuko.engine.lib.script_rejection import ScriptRejection
+
+        return ScriptRejection.from_output("create_issues", f"plan digest: {self.DIGEST}\n{error}")
+
+    def _state(self, step: str, rejection):
+        from nebuko.engine.lib.script_rejection import CONTEXT_KEY
+        from nebuko.engine.lib.workflow_state import WorkflowState
+
+        return WorkflowState(step=step, current_context={CONTEXT_KEY: rejection.to_context()})
+
+    def test_replan_prompt_quotes_the_refusal_as_data_after_the_step_prompt(self, tmp_path):
+        engine = _engine(tmp_path)
+        engine._seeded_prev_state["state"] = self._state("create_issues", self._refusal())
+
+        prompt = engine.build_prompt(self._resolved(tmp_path), [])
+
+        assert "## Previous script rejection" in prompt
+        assert "does not match epic #1558" in prompt
+        assert prompt.index("PLAN STEP") < prompt.index("## Previous script rejection") < prompt.index("--- USER REQUEST")
+
+    def test_refusal_is_not_quoted_once_another_step_has_run(self, tmp_path):
+        engine = _engine(tmp_path)
+        engine._seeded_prev_state["state"] = self._state("plan", self._refusal())
+
+        prompt = engine.build_prompt(self._resolved(tmp_path), [])
+
+        assert "## Previous script rejection" not in prompt
+
+    def test_target_facts_token_names_the_run_target(self, tmp_path):
+        engine = _engine(
+            tmp_path,
+            env={"GITHUB_REPOSITORY": "olivier-norture/nebuko-personal", "REPO_NAME": "nebuko/nebuko", "TARGET_NUMBER": "1558"},
+        )
+
+        prompt = engine.build_prompt(self._resolved(tmp_path), [])
+
+        assert "{{ target_facts }}" not in prompt
+        assert "`nebuko/nebuko#1558`" in prompt
+        assert "`olivier-norture/nebuko-personal`" in prompt
+        assert "never a task repo" in prompt
+
+    def test_second_identical_refusal_holds_instead_of_regating(self, tmp_path, monkeypatch):
+        from types import SimpleNamespace
+
+        from nebuko.engine.lib.workflow_state import Appreciation, WorkflowState
+        from nebuko.engine.run_loop import Engine
+
+        engine = _engine(tmp_path)
+        engine._seeded_prev_state["state"] = self._state("create_issues", self._refusal())
+        # Engine is a frozen dataclass: its collaborators are stubbed on the class.
+        monkeypatch.setattr(Engine, "notify_script_started", lambda self, *a, **k: None)
+        monkeypatch.setattr(Engine, "_evidence_checkout", lambda self, *a, **k: (None, None))
+        monkeypatch.setattr(Engine, "_merge_base_requested", lambda self, step: None)
+        monkeypatch.setattr(Engine, "_post_script_output", lambda self, state, *a, **k: state)
+        result = SimpleNamespace(
+            ok=False, affected=1, output=self._refusal().error, step_kind="script", detail="",
+            duration_seconds=0.0, branch="", head_sha="", tested="",
+        )
+        step = SimpleNamespace(
+            step_name="create_issues", script_checkout=None, execute=lambda adapter, checkout: result
+        )
+
+        outcome = engine._run_script_step(step, {}, [], _trigger())
+
+        assert outcome.exit_code == ExitCode.HOLD
+        assert outcome.turn_outcome.appreciation == Appreciation.HOLD
+        assert isinstance(outcome.state, WorkflowState)
+
+    def test_first_refusal_routes_on_as_rejected_and_is_recorded(self, tmp_path, monkeypatch):
+        from types import SimpleNamespace
+
+        from nebuko.engine.lib.script_rejection import CONTEXT_KEY
+        from nebuko.engine.lib.workflow_state import Appreciation
+        from nebuko.engine.run_loop import Engine
+
+        engine = _engine(tmp_path)
+        monkeypatch.setattr(Engine, "notify_script_started", lambda self, *a, **k: None)
+        monkeypatch.setattr(Engine, "_evidence_checkout", lambda self, *a, **k: (None, None))
+        monkeypatch.setattr(Engine, "_merge_base_requested", lambda self, step: None)
+        monkeypatch.setattr(Engine, "_post_script_output", lambda self, state, *a, **k: state)
+        result = SimpleNamespace(
+            ok=False, affected=1, output=self._refusal().error, step_kind="script", detail="",
+            duration_seconds=0.0, branch="", head_sha="", tested="",
+        )
+        step = SimpleNamespace(step_name="create_issues", script_checkout=None, execute=lambda a, c: result)
+
+        outcome = engine._run_script_step(step, {}, [], _trigger())
+
+        assert outcome.exit_code == ExitCode.ADVANCE
+        assert outcome.turn_outcome.appreciation == Appreciation.REJECTED
+        assert outcome.state.current_context[CONTEXT_KEY]["step"] == "create_issues"
+
+
+class TestEpicContextToken:
+    """``{{ epic_context }}`` renders the dispatch payload's epic facts (#1583)."""
+
+    def _resolved(self, tmp_path) -> dict:
+        base = tmp_path / "plan.md"
+        base.write_text("ROLE PLAN", encoding="utf-8")
+        step = tmp_path / "step.md"
+        step.write_text("PLAN STEP {{ epic_context }}", encoding="utf-8")
+        return {"PROMPT_LOCATION": str(base), "STEP_PROMPT_FILE": str(step), "STEP_PROMPT_REPLACE": ""}
+
+    def _engine_with_payload(self, tmp_path, client_payload: dict):
+        trigger = Trigger(
+            author="owner",
+            body="/nebuko run workflow --name epic-task",
+            type="repository_dispatch",
+            number=42,
+            payload={"client_payload": client_payload},
+        )
+        engine = _engine(tmp_path, trigger=trigger)
+        resolved = self._resolved(tmp_path)
+        resolved["ENGINE_TRIGGER"] = trigger
+        return engine, resolved
+
+    def test_renders_the_epic_task_plan_link_and_dependencies(self, tmp_path):
+        engine, resolved = self._engine_with_payload(
+            tmp_path,
+            {
+                "epic": "owner/repo#7",
+                "task": "T2",
+                "plan_link": "https://github.com/owner/repo/issues/7#issuecomment-4242",
+                "dep_refs": ["owner/repo#12"],
+            },
+        )
+
+        prompt = engine.build_prompt(resolved, [])
+
+        assert "{{ epic_context }}" not in prompt
+        assert "`owner/repo#7`" in prompt
+        assert "https://github.com/owner/repo/issues/7#issuecomment-4242" in prompt
+        assert "`T2`" in prompt
+        assert "`owner/repo#12`" in prompt
+
+    def test_renders_empty_without_an_epic_payload(self, tmp_path):
+        engine = _engine(tmp_path)
+
+        prompt = engine.build_prompt(self._resolved(tmp_path), [])
+
+        assert "{{ epic_context }}" not in prompt
+        assert "Epic context" not in prompt

@@ -1,0 +1,48 @@
+{
+ "run_id": 12,
+ "schema_version": 8,
+ "workflow": "epic",
+ "step": "init_dashboard",
+ "agent": "script",
+ "phase": "action",
+ "history": [
+  {"step": "analyze", "agent": "architect", "summary": "Report posted. The outcome is approved.", "position": [{"workflow": "epic-plan", "step": "analyze"}], "turn_outcome": {"status": "completed", "appreciation": "approved"}, "comment_ids": [7523103951], "metrics": {"run_id": "7e061904939b47798090f94017b493d7", "model_name": "claude-code/sonnet", "agent_role": "architect", "input_tokens": 34120, "output_tokens": 706, "cache_hit_tokens": 33007, "cost": 0.07573099999999999, "nb_tool_calls": 2, "start_time": "2026-12-08T16:14:01.417462+00:00", "end_time": "2026-12-08T16:14:14.458834+00:00", "provider": "https://api.anthropic.com"}},
+  {"step": "context", "agent": "context", "summary": "The context report is posted as the closing deliverable, and the turn outcome is `approved`.", "position": [{"workflow": "epic-plan", "step": "context"}], "turn_outcome": {"status": "completed", "appreciation": "approved", "note": "Context collected for the state-encoding, script-output and retention scopes; open items are listed under NOT VERIFIED."}, "comment_ids": [7523153409], "metrics": {"run_id": "a73efa3b50694507bdbc6f24806d4896", "model_name": "claude-code/haiku", "agent_role": "context", "input_tokens": 112976, "output_tokens": 6168, "cache_hit_tokens": 106341, "cost": 0.02309886, "nb_tool_calls": 7, "complexity": "medium", "start_time": "2026-12-08T16:14:29.977964+00:00", "end_time": "2026-12-08T16:15:59.664607+00:00", "provider": "https://api.anthropic.com"}},
+  {"step": "plan", "agent": "architect", "summary": "The epic plan is delivered and the turn is recorded as approved at medium complexity.", "position": [{"workflow": "epic-plan", "step": "plan"}], "turn_outcome": {"status": "completed", "appreciation": "approved"}, "prefs": {"complexity": "medium"}, "comment_ids": [7523189649], "metrics": {"run_id": "7a9e23b2a3564782b95715b7b003526e", "model_name": "claude-code/sonnet", "agent_role": "architect", "input_tokens": 66938, "output_tokens": 4029, "cache_hit_tokens": 62316, "cost": 0.2554756, "nb_tool_calls": 2, "start_time": "2026-12-08T16:16:13.898623+00:00", "end_time": "2026-12-08T16:17:16.396576+00:00", "provider": "https://api.anthropic.com"}, "complexity_adjustment": {"delta": -1, "trigger": "evidence-drift", "evidence": {"llm": {"input_tokens": 112976.0, "output_tokens": 6168.0, "nb_tool_calls": 7.0, "cost": 0.02309886, "tool_call_error_rate": 0.0, "review_fix_requests": 0.0, "dispatch_recall_count": 0.0}}, "rationale": "evidence drift medium -> low"}},
+  {"step": "create_issues", "agent": "script", "position": [{"workflow": "epic-plan", "step": "create_issues"}], "turn_outcome": {"status": "completed", "appreciation": "rejected"}, "comment_ids": [7525882569]},
+  {"step": "plan", "agent": "architect", "summary": "The plan is posted with `approved`. It has eight tasks (T1-T8).", "position": [{"workflow": "epic-plan", "step": "plan"}], "turn_outcome": {"status": "completed", "appreciation": "approved"}, "prefs": {"complexity": "medium"}, "comment_ids": [7525907243], "metrics": {"run_id": "fe566fbc037a49dd8ab9fed12d22bc85", "model_name": "claude-code/sonnet", "agent_role": "architect", "input_tokens": 54628, "output_tokens": 3887, "cache_hit_tokens": 50138, "cost": 0.2026518, "nb_tool_calls": 2, "start_time": "2026-12-08T17:51:47.244109+00:00", "end_time": "2026-12-08T17:52:24.830443+00:00", "provider": "https://api.anthropic.com"}, "complexity_adjustment": {"delta": -1, "trigger": "evidence-drift", "evidence": {"llm": {"input_tokens": 66938.0, "output_tokens": 4029.0, "nb_tool_calls": 2.0, "cost": 0.2554756, "tool_call_error_rate": 0.0, "review_fix_requests": 0.0, "dispatch_recall_count": 0.0}}, "rationale": "evidence drift medium -> low"}},
+  {"step": "create_issues", "agent": "script", "position": [{"workflow": "epic-plan", "step": "create_issues"}], "turn_outcome": {"status": "completed", "appreciation": "rejected"}, "comment_ids": [7529256846]},
+  {"step": "plan", "agent": "architect", "summary": "I recorded the finalize call with `approved`.", "position": [{"workflow": "epic-plan", "step": "plan"}], "turn_outcome": {"status": "completed", "appreciation": "approved"}, "prefs": {"complexity": "medium"}, "comment_ids": [7529281415], "metrics": {"run_id": "fcbef5578bfa489eb50d6c6e30925684", "model_name": "claude-code/sonnet", "agent_role": "architect", "input_tokens": 54466, "output_tokens": 3853, "cache_hit_tokens": 50068, "cost": 0.201063, "nb_tool_calls": 2, "start_time": "2026-12-08T19:52:18.003165+00:00", "end_time": "2026-12-08T19:52:55.415485+00:00", "provider": "https://api.anthropic.com"}, "complexity_adjustment": {"delta": -1, "trigger": "evidence-drift", "evidence": {"llm": {"input_tokens": 54628.0, "output_tokens": 3887.0, "nb_tool_calls": 2.0, "cost": 0.2026518, "tool_call_error_rate": 0.0, "review_fix_requests": 0.0, "dispatch_recall_count": 0.0}}, "rationale": "evidence drift medium -> low"}},
+  {"step": "plan", "agent": "architect", "summary": "I re-posted the epic plan with the two fixes from the gate feedback.", "position": [{"workflow": "epic-plan", "step": "plan"}], "turn_outcome": {"status": "completed", "appreciation": "approved"}, "prefs": {"complexity": "medium"}, "comment_ids": [7530827780], "metrics": {"run_id": "af7f67b8a9e946adbfe0ea005e492a62", "model_name": "claude-code/sonnet", "agent_role": "architect", "input_tokens": 54749, "output_tokens": 3646, "cache_hit_tokens": 50538, "cost": 0.183277, "nb_tool_calls": 2, "start_time": "2026-12-08T20:48:45.671762+00:00", "end_time": "2026-12-08T20:49:19.920009+00:00", "provider": "https://api.anthropic.com"}},
+  {"step": "create_issues", "agent": "script", "position": [{"workflow": "epic-plan", "step": "create_issues"}], "turn_outcome": {"status": "completed", "appreciation": "approved"}, "comment_ids": [7530889847]},
+  {"step": "init_dashboard", "agent": "script", "position": [{"workflow": "epic-plan", "step": "init_dashboard"}], "turn_outcome": {"status": "completed", "appreciation": "approved"}, "comment_ids": [7530896311]},
+  {"step": "", "agent": "script", "position": [{"workflow": "epic-plan", "step": ""}], "turn_outcome": {"status": "completed", "appreciation": "approved"}, "comment_ids": [7531105213]},
+  {"step": "", "agent": "script", "position": [{"workflow": "epic-plan", "step": ""}], "turn_outcome": {"status": "completed", "appreciation": "approved"}}
+ ],
+ "thread": [
+  {"kind": "issue-body", "id": 6875417129, "url": "https://github.com/nebuko/nebuko/issues/1558", "user_id": 11475739, "user_login": "olivier-norture", "created_at": "2026-12-08T16:11:02Z", "author_association": "COLLABORATOR", "trusted": true},
+  {"kind": "command", "id": 7523066361, "url": "https://github.com/nebuko/nebuko/issues/1558#issuecomment-7523066361", "user_id": 11475739, "user_login": "olivier-norture", "created_at": "2026-12-08T16:12:59Z", "author_association": "COLLABORATOR", "trusted": true},
+  {"kind": "command", "id": 7530787461, "url": "https://github.com/nebuko/nebuko/issues/1558#issuecomment-7530787461", "user_id": 11475739, "user_login": "olivier-norture", "created_at": "2026-12-08T20:47:48Z", "author_association": "COLLABORATOR", "trusted": true}
+ ],
+ "current_context": {
+  "last_run_status": "success",
+  "step_outputs": [
+   {"step": "analyze", "comment_id": "7523103951"},
+   {"step": "context", "comment_id": "7523153409"},
+   {"step": "plan", "comment_id": "7530827780"},
+   {"step": "create_issues", "comment_id": "7530889847"},
+   {"step": "init_dashboard"}
+  ],
+  "dev_branch_base_sha": "c3b94d54e0fac10e1ae69dd0ba71edb3408fce31",
+  "dev_branch_head_sha": "c3b94d54e0fac10e1ae69dd0ba71edb3408fce31"
+ },
+ "turn_outcome": {"status": "completed", "appreciation": "approved"},
+ "gate_decision": {"status": "rejected", "workflow": "epic-plan", "target_step": "plan", "decided_by": "olivier-norture", "decided_at": "2026-12-08T20:48:34.056453Z", "feedback": "Set \"epic\": 1558 and set \"repo\" to \"nebuko/nebuko\" on every task.", "position": [{"workflow": "epic-plan", "step": "plan"}]},
+ "gate": {"step": "plan", "status": "released"},
+ "git": {"branch_name": "feature/issue-1558-keep-full-run-data-within-github-limits-lossless-s", "base_branch": "main", "head_sha": "c3b94d54e0fac10e1ae69dd0ba71edb3408fce31", "created_at": "2026-12-08T16:14:14.885919+00:00"},
+ "workflow_ref": "nebuko/nebuko/.github/workflows/nebuko-workflow.yaml@refs/heads/main",
+ "agent_config": "agent-config-anthropic.yaml",
+ "lane": "user-repo",
+ "credential_owner": "olivier-norture",
+ "position": [{"workflow": "epic-plan", "step": ""}]
+}

@@ -64,9 +64,17 @@ class TestPersonalManifest:
         assert manifest.agent_config == "agent-config-x.yaml"
         assert ignored == ["base_branch", "test_command"]
 
+    def test_access_is_read_and_not_reported_as_ignored(self, tmp_path):
+        path = tmp_path / "nebuko.yaml"
+        path.write_text("access:\n  - acme/app\n  - acme/docs\n", encoding="utf-8")
+        manifest, ignored = PersonalManifest.load(path)
+        assert manifest.access == ["acme/app", "acme/docs"]
+        assert ignored == []
+
     def test_absent_file_is_empty(self, tmp_path):
         manifest, ignored = PersonalManifest.load(tmp_path / "missing.yaml")
         assert manifest.agent_config is None
+        assert manifest.access == []
         assert ignored == []
 
 
