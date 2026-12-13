@@ -20,6 +20,7 @@ from nebuko.engine.init.personal_template import (
     render_template_files,
     render_workflow,
 )
+from tests.workflows.pending_patch import effective_text
 
 REUSABLE_PATH = Path(__file__).resolve().parents[3] / ".github/workflows/nebuko-workflow.yaml"
 SHA = "a" * 40
@@ -28,7 +29,7 @@ SECRET_SHAPES = re.compile(r"sk-ant-|ghp_|github_pat_|-----BEGIN")
 
 
 def _reusable_call() -> dict:
-    doc = yaml.safe_load(REUSABLE_PATH.read_text(encoding="utf-8"))
+    doc = yaml.safe_load(effective_text(REUSABLE_PATH))
     # PyYAML reads the bare ``on`` key as a boolean True.
     return (doc.get(True) or doc["on"])["workflow_call"]
 

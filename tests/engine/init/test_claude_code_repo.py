@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 from nebuko.engine.init import claude_code_repo as ccr
+from tests.workflows.pending_patch import effective_text
 
 SHA = "a" * 40
 LOGIN = "octocat"
@@ -131,7 +132,7 @@ REUSABLE_WORKFLOW = (
 
 
 def _reusable_workflow_call() -> dict:
-    doc = yaml.safe_load(REUSABLE_WORKFLOW.read_text(encoding="utf-8"))
+    doc = yaml.safe_load(effective_text(REUSABLE_WORKFLOW))
     # PyYAML reads the bare ``on:`` key as the boolean ``True``.
     return (doc.get(True) or doc.get("on"))["workflow_call"]
 

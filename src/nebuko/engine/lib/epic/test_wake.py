@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from types import SimpleNamespace
+
 import pytest
 
 from nebuko.engine.lib.epic import region
@@ -314,3 +317,27 @@ def test_a_refused_wake_never_raises_out_of_the_choke_point(fake_epic):
         env={"GITHUB_RUN_ID": "run-77"},
         lane=Refusing(),
     ) is False
+
+
+def test_the_wake_carries_the_child_issue_note_and_review_rounds(fake_epic):
+    fake_epic(EpicState())
+    lane = FakeLane()
+    outcome = replace(
+        _outcome(ExitCode.HOLD, _held()),
+        state=SimpleNamespace(
+            turn_outcome=_held(),
+            history=[SimpleNamespace(step="review") for _ in range(4)],
+        ),
+    )
+    assert wake_mod.maybe_send_wake(
+        outcome,
+        workflow="epic-task",
+        repo="owner/project",
+        issue_number=42,
+        issue_body=_child_body(),
+        env={"GITHUB_RUN_ID": "run-77"},
+        lane=lane,
+    ) is True
+    payload = lane.sent[0][1]
+    assert (payload["child_issue"], payload["review_rounds"]) == (42, 4)
+    assert payload["wake_note"] == ""

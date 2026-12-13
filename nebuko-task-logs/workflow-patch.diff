@@ -1,0 +1,26 @@
+diff --git a/.github/workflows/nebuko-workflow.yaml b/.github/workflows/nebuko-workflow.yaml
+index 058b92b..0a23245 100644
+--- a/.github/workflows/nebuko-workflow.yaml
++++ b/.github/workflows/nebuko-workflow.yaml
+@@ -63,6 +63,21 @@ on:
+         required: false
+         type: string
+         default: ''
++      child_issue:
++        description: 'The child issue of the terminal epic-task run that sent this wake (issue #1580). `dispatch` maps it back to the task to block.'
++        required: false
++        type: string
++        default: ''
++      wake_note:
++        description: 'The hold/failure note of the child run that sent this wake (issue #1580); shown to the human in the blocked ping.'
++        required: false
++        type: string
++        default: ''
++      review_rounds:
++        description: 'Review rounds the child run recorded before this wake (issue #1580); compared to epic.max_review_rounds.'
++        required: false
++        type: string
++        default: ''
+       checkout_ref:
+         description: 'Explicit ref (SHA, tag, or branch) for the workspace checkout. When empty, the checkout follows the workflow''s own commit if the workflow is checking out its own repository; otherwise the event default.'
+         required: false
