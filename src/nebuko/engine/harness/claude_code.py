@@ -346,9 +346,6 @@ class ClaudeCodeClosingChannel:
         self, session: Any, contract: OutputContract | None
     ) -> ClosingResult:
         sink: FinalizeSink = session.sink
-        # The closing report is gated with the run's target, as the OpenHands path gates it (#1559).
-        sink.contract = contract
-        sink.ctx = RunContext.from_env(os.environ)
         prompt = CLOSING_PROMPT.format(
             sections=contract.prompt_block() if contract is not None else ""
         )
@@ -363,6 +360,11 @@ class ClaudeCodeClosingChannel:
                     error,
                 )
                 schema = None
+        # The closing report is gated with the run's target, as the OpenHands path gates it (#1559).
+        # With a structured payload the prose report only routes the turn: a marker failure
+        # there must not drop the outcome, and _structured_report validates the payload.
+        sink.contract = contract if schema is None else None
+        sink.ctx = RunContext.from_env(os.environ)
         allow = (
             frozenset({FINALIZE_TOOL, STRUCTURED_OUTPUT_TOOL})
             if schema is not None
