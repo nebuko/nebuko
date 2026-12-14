@@ -189,6 +189,15 @@ and point the personal repo's caller at `agent-config-mistral.yaml` instead of
 console key needs no binary-only guard — it is metered, so any backend may use
 it.
 
+> **Open question with Mistral:** whether the Lane D pattern (per-user private
+> repo + owner-assert + single 30 min job) is permitted for a personal Vibe
+> subscription — either by driving the unmodified `vibe` binary as a Nebuko
+> backend, or via a documented short-lived token — has been asked to Mistral
+> support in writing; the draft email is
+> [drafts/mistral-support-email-lane-d.md](./drafts/mistral-support-email-lane-d.md).
+> Until a written allowance exists, the console key above is the only
+> supported Mistral credential.
+
 ---
 
 ## Limitations
