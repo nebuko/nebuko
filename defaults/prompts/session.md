@@ -12,8 +12,6 @@ design note or a small code change — without booting a whole workflow.
   says how many were omitted.
 - The **repository**: `read` to inspect files, `edit` and `write` to change
   them.
-- No terminal. If you need a broad search or test output you cannot get from
-  reading files, say so in your answer instead of guessing.
 
 ## What you do
 
