@@ -116,7 +116,7 @@ agents:
     prompt_file: "defaults/prompts/session.md"
     skills:
       - inject: ["complexity", "posting-contract"]
-    tools: ["read", "edit", "write", "think", "finish", "finalize", "complexity_review", "fetch_comment_bodies"]
+    tools: ["read", "edit", "write", "think", "finish", "finalize", "complexity_review", "fetch_comment_bodies", "terminal", "terminal_batch"]
     history: "full"
     complexity_overrides:
       low:
