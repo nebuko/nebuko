@@ -235,6 +235,7 @@ jobs:
               contains(github.event.issue.body, '@@po') ||
               contains(github.event.issue.body, '@@genius') ||
               contains(github.event.issue.body, '@@ctx') ||
+              contains(github.event.issue.body, '@@session') ||
               contains(github.event.issue.body, '/nebuko'))) ||
             (github.event_name == 'issue_comment' &&
              !contains(github.event.comment.body, '<!-- bot-answer-continuation -->') &&
@@ -251,6 +252,7 @@ jobs:
                   contains(github.event.comment.body, '@@po') ||
                   contains(github.event.comment.body, '@@genius') ||
                   contains(github.event.comment.body, '@@ctx') ||
+                  contains(github.event.issue.body, '@@session') ||
                   contains(github.event.comment.body, '/nebuko'))) ||
                 (!startsWith(github.event.comment.body, '<!-- bot-workflow-terminal -->') &&
                  contains(github.event.comment.body, '"function_call"')) ||
