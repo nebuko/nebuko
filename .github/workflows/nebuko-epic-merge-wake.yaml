@@ -1,0 +1,44 @@
+# Wake the epic that tracks a merged child PR (issue #1585, R3).
+#
+# The in-process epic loop (epic/loop.py) stops when the next task's dependency
+# is not merged yet. This trigger re-runs the epic as soon as that merge lands,
+# so a dependent task starts without a human `/nebuko` command: the wake is a
+# repository_dispatch, engine-side only (NG1).
+name: Nebuko epic merge wake
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+  issues: read
+
+concurrency:
+  # Serialised per merged PR: one re-run per merge, never one per event replay.
+  group: nebuko-epic-merge-wake-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  wake:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install nebuko
+        run: pip install .
+
+      - name: Dispatch the epic run
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT || github.token }}
+          REPO_NAME: ${{ github.repository }}
+        run: >-
+          python -m nebuko.engine.lib.epic.wake
+          --repo "$REPO_NAME"
+          --pr "${{ github.event.pull_request.number }}"
+          --reason merged
