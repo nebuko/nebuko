@@ -11,7 +11,7 @@ from nebuko.engine.lib.epic.limits import Totals
 
 EPIC_STATE_VERSION = 1
 
-TaskState = Literal["todo", "in_progress", "blocked", "done", "diverged"]
+TaskState = Literal["todo", "in_progress", "gated", "blocked", "done", "diverged"]
 
 
 class EpicTask(BaseModel):
@@ -27,7 +27,7 @@ class EpicTask(BaseModel):
     depends_on: list[str] = Field(default_factory=list)
     # Child runs started for this task (continuations included); engine-owned.
     attempts: int = 0
-    # Wake id that claimed the task for its running child; engine-owned.
+    # Stamp of the loop run that claimed the task; engine-owned.
     claim: str | None = None
     # When the claim was written (UTC ISO 8601); a missing or old value marks the claim stale.
     claimed_at: str | None = None
@@ -46,7 +46,7 @@ class EpicState(BaseModel):
     # Task IDs already pinged as blocked, so a later wake does not ping again.
     pinged: list[str] = Field(default_factory=list)
     limit_notified: bool = False
-    # Wake keys already handled, so a repeated wake starts nothing twice.
+    # Legacy wake keys (#1568); the in-process loop no longer writes them.
     wakes: list[str] = Field(default_factory=list)
 
     def to_json(self) -> str:

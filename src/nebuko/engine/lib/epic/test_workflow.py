@@ -21,14 +21,16 @@ def _edge(step: dict, verdict: str):
 def test_rejected_apply_routes_back_to_sync():
     steps = _steps()
     assert _edge(steps["apply"], "rejected") == "sync"
-    assert _edge(steps["apply"], "approved") == "dispatch"
+    assert _edge(steps["apply"], "approved") == "run"
 
 
-def test_dispatch_is_the_last_step_and_starts_children():
+def test_run_is_the_last_step_and_runs_the_tasks_in_process():
     steps = _steps()
-    assert steps["dispatch"]["script"]["args"] == ["-m", "nebuko.engine.lib.epic.dispatch"]
-    assert _edge(steps["dispatch"], "approved") is None
-    assert _edge(steps["dispatch"], "rejected") is None
+    assert steps["run"]["script"]["args"] == ["-m", "nebuko.engine.lib.epic.loop"]
+    assert _edge(steps["run"], "approved") is None
+    assert _edge(steps["run"], "rejected") is None
+    # R7/R8: the out-of-process dispatch step is gone for good.
+    assert "dispatch" not in steps
 
 
 def test_collect_feeds_sync_and_failure_stops_the_run():
