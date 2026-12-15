@@ -93,12 +93,16 @@ approves the plan and merges each child PR.
   orchestrator and does nothing unless `epic.autonomous: true` is set in
   `.nebuko/nebuko.yaml`. When enabled it walks `EPIC_STATE.tasks` in list order,
   picks the first task that is `todo` (or `gated` / an interrupted
-  `in_progress`) whose dependencies are done, claims it (`in_progress`, one more
-  `attempts`, one more `counters.child_runs`), and runs `epic-task` **in this
-  process** against the task's issue. Then it records the summary and moves on
-  to the next task. Nothing is dispatched: no `repository_dispatch`, no broker
-  `/dispatch`, and no agent posts a `/nebuko` command. Membership is by
-  construction — only tasks in the validated `EPIC_STATE.tasks` list ever run.
+  `in_progress`) whose dependencies are **merged**, claims it (`in_progress`, one
+  more `attempts`, one more `counters.child_runs`), and runs `epic-task` **in this
+  process** against the task's issue. A task whose dependencies are not merged
+  yet is scanned past, so an independent task listed after it still runs; the
+  wait only stops the loop once nothing else can run, and the merge-wake
+  (below) re-runs the epic when the dependency's PR lands. Then it records the
+  summary and moves on to the next task. Nothing is dispatched: no
+  `repository_dispatch`, no broker `/dispatch`, and no agent posts a `/nebuko`
+  command. Membership is by construction — only tasks in the validated
+  `EPIC_STATE.tasks` list ever run.
 - **Context isolation.** Each task gets a fresh adapter bound to
   `TARGET_ISSUE=<task issue>`, a fresh engine per step and a reset environment,
   so the agent starts with a clean context plus the epic block
@@ -115,10 +119,16 @@ approves the plan and merges each child PR.
   retried in the loop up to `max_attempts_per_task`.
 - **Stops.** The loop ends on a human gate, `max_attempts_per_task`,
   `max_review_rounds` rejects, `max_child_runs` / `max_agent_turns` /
-  `max_cost_usd` (via `reached()`), an unmerged dependency, or `halted`. A budget
-  stop posts **one** notice carrying the totals and setting
+  `max_cost_usd` (via `reached()`), a dependency that is not merged, or
+  `halted`. A budget stop posts **one** notice carrying the totals and setting
   `EpicState.limit_notified`; a later run at the same limit stays silent. A
-  blocked task reuses the blocked ping and the `EpicState.pinged` dedupe.
+  blocked task reuses the blocked ping and the `EpicState.pinged` dedupe. A
+  dependency wait needs no human action: its notice says the engine re-runs the
+  epic when the PR merges.
+- **Dependency gating is merge-only.** `_dependency_done` reads
+  `collect_status`: a dependent starts when its dependency's tracked PR reports
+  `merged`, never on the dashboard's `done` alone (a row turns `done` on child
+  approval, which may precede the merge).
 - **Limits** (`epic:` in `.nebuko/nebuko.yaml`): `max_attempts_per_task` (5) and
   `max_review_rounds` (4) bound one task; `max_child_runs` (20),
   `max_agent_turns` (400) and the optional `max_cost_usd` (none) bound the whole
@@ -139,6 +149,18 @@ approves the plan and merges each child PR.
 
 Not yet wired: parallel execution (out of scope for #1607; the only case in
 which a broker `/dispatch` becomes relevant again).
+
+## Merge wake
+
+`.github/workflows/nebuko-epic-merge-wake.yaml` runs on `pull_request: [closed]`
+with a `merged == true` guard. It runs `epic/wake.py`, which resolves the open
+dashboard tracking the merged PR — a row matching the PR ref directly, or the
+task issue the PR closes (`Closes #N`) — and posts one `repository_dispatch` of
+type `nebuko-run` with `wake: "epic"`, the same payload shape as the safety net.
+The existing per-epic `concurrency:` group in `nebuko-workflow.yaml` serialises
+that run against a running epic. A PR no epic tracks wakes nothing. No comment
+and no `/nebuko` command is involved: the human only approves the plan and
+merges PRs.
 
 ## Safety net
 
@@ -170,7 +192,8 @@ cut short: a later epic run resumes the task that was in flight.
 - **Thread noise.** Each script step posts a start notice and a completion
   comment, so one sync adds about four bot comments. A quiet mode for script
   steps is a follow-up.
-- **Trigger.** Start with a manual or cron run. Event-driven sync is a follow-up.
+- **Trigger.** Start with a manual or cron run. Event-driven sync is a follow-up;
+  only a merged child PR wakes the epic (see Merge wake).
 - **Python on PATH.** `collect` and `apply` run `python -m nebuko.engine.lib.epic.*`
   in the checkout, so the Python on the runner must have nebuko installed.
 - **Bot comments can trigger runs.** Proposals must not contain `@@<agent>` or
@@ -277,7 +300,7 @@ on N.
 
 - `src/nebuko/engine/lib/epic/`: `state.py`, `region.py`, `ops.py`, `collect.py`,
   `apply.py`, `target.py`, `plan.py`, `issues.py`, `create_issues.py`,
-  `init_dashboard.py`, `limits.py`, `loop.py`
+  `init_dashboard.py`, `limits.py`, `loop.py`, `wake.py`
 - `src/nebuko/engine/lib/plan_artifact.py` (`epic_plan` validator)
 - `defaults/workflows/epic.yaml`
 - `defaults/workflows/epic-plan.yaml`

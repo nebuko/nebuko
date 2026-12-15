@@ -8,7 +8,7 @@ merge_main: true
 
 # Shell command that runs this repo's tests; the `run_tests` step of the shipped
 # dev-review-loop workflows runs it. Read from the base branch's committed copy.
-test_command: uv run --extra runtime pytest tests src/nebuko/engine/lib -q --tb=short -rf
+test_command: uv run --extra runtime pytest tests src/nebuko/engine/lib -n 4 -q --tb=short -rf
 
 features:
   # Pre-push and pre-post secret scanning + redaction (issue #1347).

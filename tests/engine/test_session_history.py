@@ -68,8 +68,11 @@ class TestAgentConfigField:
         for path in SHIPPED_CONFIGS:
             agent = load_config(str(path)).agents["session"]
             assert agent.history == "full", path
-            assert "terminal" not in agent.tools, path
             assert {"read", "edit", "write"} <= set(agent.tools), path
+
+    def test_session_anthropic_ships_terminal(self):
+        agent = load_config(str(ANTHROPIC)).agents["session"]
+        assert {"terminal", "terminal_batch"} <= set(agent.tools)
 
     def test_session_default_model_is_sonnet_and_high_is_opus(self):
         agent = load_config(str(ANTHROPIC)).agents["session"]

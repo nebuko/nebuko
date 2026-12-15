@@ -93,33 +93,64 @@ def _task(state: EpicState, task_id: str) -> EpicTask | None:
     return next((task for task in state.tasks if task.id == task_id), None)
 
 
+#: Fragment of the stop reason that marks a task waiting for a dependency's merge.
+DEPENDENCY_WAIT = "depends on"
+
+
 def _dependency_done(state: EpicState, merged: set[str], dep_id: str) -> bool:
-    """True when ``dep_id`` is done in the dashboard or its tracked ref is merged."""
+    """True only when ``dep_id``'s tracked PR is merged (#1585, R2).
+
+    A dashboard ``done`` is the PO's summary of a child run, not a merge: the
+    row turns ``done`` when the child is approved, while its PR may still be
+    open. Gating on it would start a dependent against unmerged code, so only
+    ``merged_refs`` releases a dependent.
+    """
     dep = _task(state, dep_id)
     if dep is None:
         return False
-    return dep.state == "done" or dep.id in merged or dep.ref.strip() in merged
+    return dep.id in merged or dep.ref.strip() in merged
+
+
+def _waiting_deps(state: EpicState, merged: set[str], task: EpicTask) -> list[str]:
+    """The task's dependencies that are not merged yet, in list order."""
+    return [dep for dep in task.depends_on if not _dependency_done(state, merged, dep)]
+
+
+def runnable(state: EpicState, merged: set[str]) -> list[str]:
+    """Ids of the tasks that may start now, in list order (#1585, R1)."""
+    return [
+        task.id
+        for task in state.tasks
+        if task.state not in ("done", "diverged", "blocked")
+        and not _waiting_deps(state, merged, task)
+    ]
 
 
 def plan_next(state: EpicState, merged: set[str], limits: EpicLimits, totals: Totals) -> LoopPlan:
-    """Pick the next task, or the reason the loop stops. Pure: no I/O."""
+    """Pick the next runnable task, or the reason the loop stops. Pure: no I/O.
+
+    A task whose dependencies are not merged yet is scanned past, not returned:
+    the sequential loop must still start an independent task listed after it
+    (#1585, R1). It only stops the loop once nothing else can run.
+    """
     if state.halted:
         return LoopPlan(stop_reason="epic is halted by a stop command")
     reason = reached(limits, totals)
     if reason is not None:
         return LoopPlan(stop_reason=reason, budget=True)
+    ready = set(runnable(state, merged))
+    waits: list[str] = []
     for task in state.tasks:
         if task.state in ("done", "diverged"):
             continue
         if task.state == "blocked":
             return LoopPlan(stop_reason=f"task {task.id} is blocked")
-        missing = [dep for dep in task.depends_on if not _dependency_done(state, merged, dep)]
+        if task.id in ready:
+            return LoopPlan(task_id=task.id, resume=task.state in ("gated", "in_progress"))
+        missing = _waiting_deps(state, merged, task)
         if missing:
-            return LoopPlan(
-                stop_reason=f"task {task.id} depends on {', '.join(missing)} (not merged)"
-            )
-        return LoopPlan(task_id=task.id, resume=task.state in ("gated", "in_progress"))
-    return LoopPlan()
+            waits.append(f"task {task.id} {DEPENDENCY_WAIT} {', '.join(missing)} (not merged)")
+    return LoopPlan(stop_reason=waits[0]) if waits else LoopPlan()
 
 
 def _appreciation(outcome: Optional[object]) -> str:
@@ -318,7 +349,15 @@ def _ping(task: EpicTask, limits: EpicLimits, result: TaskResult) -> str:
 
 
 def _limit_notice(reason: str, totals: Totals) -> str:
-    """The one budget notice: the limit that stopped the loop plus the totals (R2)."""
+    """The one notice for a stop: the limit that stopped the loop plus the totals (R2)."""
+    if DEPENDENCY_WAIT in reason:
+        # A dependency wait needs nothing from the human: the merge-wake
+        # workflow (#1585) re-runs the epic when the PR merges.
+        return neutralise(
+            f"Epic loop paused: {reason}.\n\n"
+            "The engine re-runs the epic automatically when the dependency's PR is "
+            "merged; no command is needed."
+        )
     return neutralise(
         f"Epic loop stopped: {reason}.\n\n"
         f"Totals: {totals.child_runs} child runs, {totals.agent_turns} agent turns, "

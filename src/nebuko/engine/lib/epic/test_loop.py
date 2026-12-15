@@ -9,7 +9,7 @@ import pytest
 from nebuko.engine.lib.epic import loop as loop_mod
 from nebuko.engine.lib.epic import region
 from nebuko.engine.lib.epic.limits import EpicLimits, Totals
-from nebuko.engine.lib.epic.loop import LoopPlan, TaskResult, classify, plan_next
+from nebuko.engine.lib.epic.loop import LoopPlan, TaskResult, classify, plan_next, runnable
 from nebuko.engine.lib.epic.state import EpicState, EpicTask
 from nebuko.engine.lib.epic.target import EpicRef
 from nebuko.engine.models import ExitCode, RunOutcome, SkipKind
@@ -65,6 +65,31 @@ class TestPlan:
         assert waiting.task_id is None and "depends on" in waiting.stop_reason
         merged = plan_next(state, {"t1"}, EpicLimits(), Totals())
         assert merged.task_id == "t2"
+
+    def test_a_dashboard_done_without_merge_does_not_release_a_dependent(self):
+        # The row turns ``done`` when the child is approved; only the merge releases.
+        state = EpicState(
+            tasks=[_task("t1", state="done"), _task("t2", depends_on=["t1"])]
+        )
+        waiting = plan_next(state, set(), EpicLimits(), Totals())
+        assert waiting.task_id is None and "t2 depends on t1" in waiting.stop_reason
+        assert plan_next(state, {"t1"}, EpicLimits(), Totals()).task_id == "t2"
+
+    def test_an_independent_listed_after_a_waiting_dependent_still_runs(self):
+        state = EpicState(
+            tasks=[
+                _task("t1", state="diverged"),
+                _task("t2", depends_on=["t1"]),
+                _task("t3"),
+            ]
+        )
+        assert plan_next(state, set(), EpicLimits(), Totals()).task_id == "t3"
+        assert runnable(state, set()) == ["t3"]
+
+    def test_a_blocked_task_still_stops_the_loop_before_a_later_independent(self):
+        state = EpicState(tasks=[_task("t1", state="blocked"), _task("t2")])
+        plan = plan_next(state, set(), EpicLimits(), Totals())
+        assert plan.task_id is None and "t1 is blocked" in plan.stop_reason
 
     def test_a_gated_or_interrupted_task_resumes(self):
         state = EpicState(tasks=[_task("t1", state="gated"), _task("t2", state="in_progress")])
@@ -179,6 +204,40 @@ def test_an_unmerged_dependency_stops_the_loop(epic, monkeypatch):
     assert calls == []
     assert fake.state().tasks[1].state == "todo"
     assert "depends on" in fake.posted[0]
+    # No human command: the merge-wake re-runs the epic when the PR merges.
+    assert "/\u200bnebuko" not in fake.posted[0]
+    assert "automatically" in fake.posted[0]
+
+
+def test_the_loop_starts_all_independent_tasks_then_stops(epic, monkeypatch):
+    epic(
+        EpicState(
+            tasks=[
+                _task("t1", state="diverged"),
+                _task("t2", depends_on=["t1"]),
+                _task("t3"),
+                _task("t4"),
+            ]
+        )
+    )
+    calls = _run_loop(monkeypatch, [_outcome(), _outcome()])
+
+    # The waiting dependent is scanned past: both independents run in one engine run.
+    assert loop_mod.main([]) == 0
+    assert calls == ["t3", "t4"]
+
+
+def test_a_merged_dependency_releases_the_dependent(epic, monkeypatch):
+    merged = [{"id": "t1", "ref": "owner/repo#11", "status": "merged"}]
+    fake = epic(
+        EpicState(tasks=[_task("t1", state="done"), _task("t2", depends_on=["t1"])]),
+        merged=merged,
+    )
+    calls = _run_loop(monkeypatch, [_outcome()])
+
+    assert loop_mod.main([]) == 0
+    assert calls == ["t2"]
+    assert fake.state().tasks[1].state == "done"
 
 
 def test_a_gated_task_stops_and_pings_once(epic, monkeypatch):

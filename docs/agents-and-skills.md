@@ -32,8 +32,9 @@ no code or prompt edit required.
 | `po` | Product owner — WHEN/IF/THEN specs and issue refinement | think, finish | `po.md` | spec (spec-driven), issue refinement |
 
 `session` (Sonnet, Opus on `high`; `history: full`) reads, edits and writes files
-but has no terminal. Its edits are committed and pushed by the engine's existing
-git-session guard after the agent phase. With no scaffolded branch
+and can run shell commands via `terminal`/`terminal_batch`. Its edits are
+committed and pushed by the engine's existing git-session guard after the agent
+phase. With no scaffolded branch
 (`expected_branch=""`) the guard commits and pushes on the current feature
 branch, and refuses with `refusing to push the base branch ...` when the checkout
 is on the base branch. Pass `--history last|full` to override the agent config's
