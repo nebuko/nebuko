@@ -33,3 +33,19 @@ def test_facts_name_the_target_project_repo_and_forbid_the_runner_repo():
     assert "`nebuko/nebuko#1558`" in facts
     assert "`olivier-norture/nebuko-personal`" in facts
     assert "never a task repo" in facts
+
+
+def test_target_issue_wins_over_the_triggering_issue():
+    ctx = RunContext.from_env({**PERSONAL, "TARGET_ISSUE": "912"})
+
+    assert ctx.target_issue == 912
+    assert ctx.target_number == 1558
+    assert ctx.target_ref() == "nebuko/nebuko#912"
+    assert "`nebuko/nebuko#912`" in ctx.facts_block()
+
+
+def test_without_a_target_issue_the_triggering_epic_is_the_target():
+    ctx = RunContext.from_env(PERSONAL)
+
+    assert ctx.target_issue is None
+    assert ctx.target_ref() == "nebuko/nebuko#1558"

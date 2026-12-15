@@ -86,6 +86,7 @@ class GitHubAdapter:  # structurally satisfies adapters.base.PlatformAdapter
         event_path: Path | None = None,
         repo: str | None = None,
         client: Any | None = None,
+        target_issue: int | None = None,
     ) -> None:
         from pathlib import Path as _Path
 
@@ -108,6 +109,11 @@ class GitHubAdapter:  # structurally satisfies adapters.base.PlatformAdapter
         )
         self._client = client
         self._trigger: Trigger | None = None
+        # The issue this run acts on when it is not the trigger's (issue
+        # #1606): every read/write below goes through ``_issue_number``, so an
+        # in-process epic subcall points one adapter at the child issue while
+        # another stays bound to the epic's own trigger.
+        self._target_issue = target_issue
         # One bounded read of the thread per adapter instance. ``load_history``
         # and ``load_state`` share it instead of re-paginating the whole issue
         # history several times per run (issue #805, Pillar C).
@@ -118,9 +124,13 @@ class GitHubAdapter:  # structurally satisfies adapters.base.PlatformAdapter
         self._engine_actor: tuple[int, str] | None = None
 
     # @stub-protected
+    def bound_target_issue(self) -> int | None:
+        """The issue this adapter is bound to instead of the trigger's, if any (#1606)."""
+        return self._target_issue
+
+    # @stub-protected
     def read_trigger(self) -> Trigger:
         from pathlib import Path as _Path
-
         # Must precede the legacy import: ``event_normalizer`` only resolves
         # once ``engine/lib`` is on ``sys.path`` (issue #590 round-4,
         # finding 1 — ``__init__`` also bootstraps, this keeps the method
@@ -432,6 +442,8 @@ class GitHubAdapter:  # structurally satisfies adapters.base.PlatformAdapter
         return self._client if self._client is not None else _github_client()
 
     def _issue_number(self) -> int:
+        if self._target_issue is not None:
+            return self._target_issue
         if self._trigger is None:
             self.read_trigger()
         assert self._trigger is not None  # read_trigger always sets it

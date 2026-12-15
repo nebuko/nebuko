@@ -181,6 +181,101 @@ then sends a `nebuko-run` dispatch for that epic through the same lane as
 - **Bot comments can trigger runs.** Proposals must not contain `@@<agent>` or
   `/nebuko` text. The `epic-tracking` skill forbids both.
 
+## Running a workflow against another issue (`target_issue`)
+
+Phase 2 dispatches each child as its own run. The epic should instead run its
+tasks itself, one after the other, inside one run (#1582 / #1592). That needs the
+engine to run a workflow against an issue other than the one that triggered the
+run. This section is the spike finding plus the mechanism that landed; the
+loop stage itself is #B.
+
+### Findings
+
+1. **How tightly is a run tied to its trigger?** Very — but through one choke
+   point. `GitHubAdapter._issue_number()` returned `Trigger.number`, and every
+   engine read/write goes through `(self._require_repo(), self._issue_number())`:
+   the snapshot read, `post`, `load_state`/`save_state`, `set_status`,
+   `unsubscribe_thread`. `PlatformAdapter` has no issue parameter. Secondary
+   couplings: branch naming (`git/branch_scaffold.py`, `feature/issue-<n>-…`),
+   PR finalize (`git/pr_finalize.py`, `Closes #<n>` + `issue_repo`), the agent
+   child's identity (`_ensure_child_identity` seeds `TARGET_NUMBER`), the
+   circuit breaker, the start notices and `RunContext.target_ref()`.
+2. **Can a run read/write state on issue N while triggered from E?** Yes. The
+   GitHub client already takes `(repo, issue_number)` everywhere, and state is
+   read out of the thread comments, so an adapter bound to N reads and writes N's
+   state with no new transport. Same repo works; a child in another repo works
+   only if the run's token can reach it — out of scope here (no broker, K1).
+3. **Is per-task agent context isolated?** Yes, structurally: a subcall is a
+   fresh adapter plus a fresh `Engine` in the same process, matching what
+   `step_driver.py` already does per step (fresh engine, fresh adapter, env
+   snapshot/reset).
+4. **Smallest change:** an explicit `target_issue` bound on the adapter (so the
+   single choke point moves), surfaced as `--target-issue` / `TARGET_ISSUE` and
+   threaded through the run context and child identity.
+
+### The mechanism (landed)
+
+- `GitHubAdapter(target_issue=N)`: `_issue_number()` prefers `N`, so the
+  snapshot, comments, labels, mute and state reads all target N. `None` is
+  byte-for-byte today's behavior. `LocalAdapter` accepts the kwarg for
+  constructor parity.
+- `--target-issue` / `TARGET_ISSUE`: `main` exports it and builds every adapter
+  with it; `Engine._target_issue()` reads it back from the env, falling back to
+  the adapter's binding.
+- Everything else follows N: `_ensure_child_identity` forces `TARGET_NUMBER=N`
+  (so `ensure_pr`, the epic scripts and the prompt facts follow it), the branch
+  is `feature/issue-<N>-<title of N>`, `PrFinalizer` links `Closes <repo>#N`, the
+  start notices and the circuit breaker name N, and the epic wake is sent for N.
+- The epic issue E keeps only its own state (the `child_issues` list below).
+- Two adapters can coexist in one run: one bound to E (epic state), one bound to
+  N (the child).
+
+### Epic state: `child_issues`
+
+`WorkflowState.child_issues` is the epic's progress list, in plan order:
+
+```json
+"child_issues": [
+  {"url": "https://github.com/owner/repo/issues/912", "state": "done"},
+  {"url": "https://github.com/owner/repo/issues/913", "state": "running"},
+  {"url": "https://github.com/owner/repo/issues/914", "state": "todo"}
+]
+```
+
+`state` is `todo` / `running` / `done`. The list defaults to empty and is
+omitted from the serialized state when empty, so every non-epic blob round-trips
+byte-identically. Each child issue carries its own full `WorkflowState` in its
+own thread; the epic stores only these statuses, which is what a resume reads to
+find the first child that is not `done`.
+
+### The `child_implementation` stage (built in #B)
+
+New `epic` stage, after the plan gate:
+
+1. A script step seeds `child_issues` from the created refs (all `todo`).
+2. Loop: pick the first child that is not `done`; mark it `running` in the epic
+   state on E; run the child's entry workflow **in-process** as a fresh session
+   (fresh adapter + engine, env reset, `target_issue=N`) so its state store points
+   at N, exactly like a human `/nebuko run workflow` on N; on completion mark it
+   `done` on E; next.
+3. Exit when every child is `done`. No `repository_dispatch`, no token broker.
+
+A `running` child found at resume is evidence of an interrupted subcall: the
+loop re-runs it (its own state on N says where it stopped).
+
+### Out of scope here
+
+- The loop stage and the `epic.yaml` wiring (#B).
+- Cross-repo children (needs token access to that repo; no broker work).
+- An integration branch and a final review PR (phase 3).
+
+### Files
+
+- `src/nebuko/adapters/github.py`, `src/nebuko/adapters/local.py`
+- `src/nebuko/engine/lib/run_context.py`
+- `src/nebuko/engine/lib/workflow_state/sub_domains/child_issue_ref/`
+- `src/nebuko/engine/run_loop.py`
+
 ## Files
 
 - `src/nebuko/engine/lib/epic/`: `state.py`, `region.py`, `ops.py`, `collect.py`,

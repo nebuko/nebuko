@@ -599,7 +599,7 @@ def _backfill_workflow_identity(
 
 
 def _ensure_child_identity(
-    env: dict[str, str], trigger: Trigger | None
+    env: dict[str, str], trigger: Trigger | None, target_issue: int | None = None
 ) -> dict[str, str]:
     """Seed ``REPO_NAME``/``TARGET_NUMBER`` for the child's state recovery.
 
@@ -614,6 +614,10 @@ def _ensure_child_identity(
     An undeterminable identity is fatal rather than defaulted to an empty string:
     the child's comment-based recovery silently returns nothing on a missing
     value, which resets ``history`` to a single entry (issue #739).
+
+    A run that acts on another issue (``target_issue``, issue #1606) forces
+    ``TARGET_NUMBER`` to it: the child, its branch and its PR all follow the
+    issue the workflow runs against, not the one that triggered the run.
     """
     repo = resolve_repo(env, trigger)
     if not repo:
@@ -623,6 +627,10 @@ def _ensure_child_identity(
         )
     if not env.get("REPO_NAME"):
         env["REPO_NAME"] = str(repo)
+
+    if target_issue:
+        env["TARGET_NUMBER"] = str(target_issue)
+        return env
 
     number = env.get("TARGET_NUMBER") or (
         str(trigger.number) if trigger is not None and trigger.number else ""
@@ -1288,7 +1296,7 @@ class Engine:
         return ScriptStartNotice(
             step=step.step_name,
             run_url=self._run_url(trigger),
-            issue_number=trigger.number or None,
+            issue_number=self._issue_number(trigger) or None,
         )
 
     # @stub-protected
@@ -1330,7 +1338,8 @@ class Engine:
         except Exception:  # noqa: BLE001 - a missing trigger just means no marker
             trigger = None
         number = (
-            int(self.env.get("TARGET_NUMBER") or 0)
+            self._target_issue()
+            or int(self.env.get("TARGET_NUMBER") or 0)
             or int(getattr(trigger, "number", 0) or 0)
         )
         try:
@@ -2755,7 +2764,7 @@ class Engine:
                 workflows_dir=workflows_dir,
                 local_workflows_dir=local_workflows_dir,
                 repo=self._repo(trigger),
-                issue_number=trigger.number or None,
+                issue_number=self._issue_number(trigger) or None,
                 debug=_is_true(self.env.get("CONFIG_DEBUG")),
                 dispatch_step=trigger.step,
                 dispatch_agent_config=trigger.agent_config,
@@ -2818,7 +2827,7 @@ class Engine:
         threshold = self._effective_threshold(history)
         verdict.update(
             check_circuit_breaker(
-                trigger.number,
+                self._issue_number(trigger),
                 threshold,
                 repo=self._repo(trigger) or "",
                 dry_run=True,
@@ -3880,7 +3889,9 @@ class Engine:
         """
         env = {**self.env, **resolved_env_overlay(self._handoff_config())}
         env = _backfill_workflow_identity(env, self._seeded_prev_state.get("state"))
-        env = _ensure_child_identity(env, self._active_trigger())
+        env = _ensure_child_identity(
+            env, self._active_trigger(), self._target_issue()
+        )
         env = _stamp_llm_session_id(env)
         env.update(self._artifacts().child_log_env())
         env = _with_step_input_records(
@@ -4043,10 +4054,13 @@ class Engine:
         """
         trigger = self._active_trigger()
         # A dispatch names its target issue by number only, so it scaffolds the
-        # same branch as a comment run once the issue is read (issue #1432).
+        # same branch as a comment run once the issue is read (issue #1432). A
+        # run retargeted at another issue (issue #1606) scaffolds that issue's
+        # branch, with that issue's title.
+        number = self._issue_number(trigger)
         targets_issue = trigger is not None and (
             trigger.type in ("issue", "issue_comment")
-            or (trigger.type == "repository_dispatch" and trigger.number > 0)
+            or (trigger.type == "repository_dispatch" and number > 0)
         )
         if trigger is None or not targets_issue:
             # Branch mechanics only make sense for an issue-driven dev session;
@@ -4057,13 +4071,16 @@ class Engine:
             log.info(
                 "[phase:prompt] branch scaffold skipped: trigger=%s number=%s",
                 trigger.type if trigger is not None else "none",
-                trigger.number if trigger is not None else 0,
+                number,
             )
             self._scaffold_state["result"] = result
             return result
-        issue_title = branch_scaffold.issue_title_from_payload(trigger.payload)
+        retargeted = number != trigger.number
+        issue_title = (
+            "" if retargeted else branch_scaffold.issue_title_from_payload(trigger.payload)
+        )
         title_source = "payload"
-        if not issue_title and trigger.type == "repository_dispatch":
+        if not issue_title and (retargeted or trigger.type == "repository_dispatch"):
             # A dispatch payload carries no issue title, so the target issue is read.
             issue_title = self._fetched_issue_title(trigger)
             title_source = "issue"
@@ -4076,13 +4093,13 @@ class Engine:
         log.info(
             "[phase:prompt] branch scaffold decision: trigger=%s issue=#%s title_source=%s",
             trigger.type,
-            trigger.number,
+            number,
             title_source if issue_title else "none (issue-<N> fallback)",
         )
         scaffold = branch_scaffold.BranchScaffold(
             self._caller_root(),
             self._session_env(),
-            issue_number=trigger.number,
+            issue_number=number,
             issue_title=issue_title,
         )
         result = scaffold.scaffold()
@@ -4100,17 +4117,18 @@ class Engine:
         prompt would otherwise show no issue text. Best-effort: an unreadable
         issue keeps the empty body and the run proceeds.
         """
-        if trigger.type != "repository_dispatch" or trigger.issue_body or trigger.number <= 0:
+        if trigger.type != "repository_dispatch" or trigger.issue_body or self._issue_number(trigger) <= 0:
             return trigger
         repo = self._repo(trigger)
         if not repo:
             return trigger
         from nebuko.engine.lib import github_client
 
+        number = self._issue_number(trigger)
         try:
-            issue = github_client.get_issue(repo, trigger.number)
+            issue = github_client.get_issue(repo, number)
         except Exception as exc:  # noqa: BLE001 - the body is optional context
-            log.warning("[phase:normalize] could not read issue #%s: %s", trigger.number, exc)
+            log.warning("[phase:normalize] could not read issue #%s: %s", number, exc)
             return trigger
         body = str((issue or {}).get("body") or "")
         return replace(trigger, issue_body=body) if body else trigger
@@ -4122,14 +4140,15 @@ class Engine:
         falls back to the request body rather than failing the scaffold.
         """
         repo = resolve_repo(self.env, trigger)
-        if not repo or trigger.number <= 0:
+        number = self._issue_number(trigger)
+        if not repo or number <= 0:
             return ""
         from nebuko.engine.lib import github_client
 
         try:
-            issue = github_client.get_issue(repo, trigger.number)
+            issue = github_client.get_issue(repo, number)
         except Exception as exc:  # noqa: BLE001 - the title is optional context
-            log.warning("[phase:prompt] could not read issue #%s: %s", trigger.number, exc)
+            log.warning("[phase:prompt] could not read issue #%s: %s", number, exc)
             return ""
         return str((issue or {}).get("title") or "")
 
@@ -4161,17 +4180,19 @@ class Engine:
         trigger = self._active_trigger()
         issue_title = (
             branch_scaffold.issue_title_from_payload(trigger.payload)
-            if trigger is not None
+            if trigger is not None and not self._target_issue()
             else ""
         )
         interrupted = (
             self._observed_status(agent_result) is OutcomeStatus.GRACEFULLY_TIMED_OUT
         )
-        issue_number = (
-            trigger.number if trigger is not None and trigger.number > 0 else None
-        )
+        number = self._issue_number(trigger)
+        issue_number = number if number > 0 else None
         if trigger is None:
             issue_repo = ""
+        elif self._target_issue():
+            # The subcall's issue lives in the run's target repo (issue #1606).
+            issue_repo = resolve_repo(self.env, trigger)
         elif trigger.type == "repository_dispatch":
             issue_repo = trigger.org_repo
         else:
@@ -4430,8 +4451,18 @@ class Engine:
         return state.model_copy(update=updates) if updates else state
 
     def _issue_info_from_trigger(self) -> IssueInfo | None:
-        """The triggering issue's metadata, from the event payload."""
+        """The acted-on issue's metadata, from the event payload."""
         trigger = self._active_trigger()
+        target = self._target_issue()
+        if target:
+            # A subcall's state lives on issue N, so its metadata names N.
+            return IssueInfo(
+                number=target,
+                url="",
+                title=self._fetched_issue_title(trigger) if trigger is not None else "",
+                author=str(getattr(trigger, "author", "") or ""),
+                repo=resolve_repo(self.env, trigger),
+            )
         payload = (trigger.payload or {}) if trigger is not None else {}
         issue = payload.get("issue") or {}
         number = int(issue.get("number") or 0)
@@ -5082,6 +5113,31 @@ class Engine:
     def _repo(self, trigger: Trigger) -> str | None:
         return resolve_repo(self.env, trigger) or None
 
+    def _target_issue(self) -> int | None:
+        """The issue this run acts on when it is not the trigger's (issue #1606).
+
+        An epic subcall triggered on the epic issue E runs one child workflow
+        against issue N: branch, PR, notices and the child's ``TARGET_NUMBER``
+        must all follow N, exactly as a run triggered on N would. ``main``
+        exports ``TARGET_ISSUE``; a directly constructed engine reads the
+        adapter's binding instead, so the two can never disagree.
+        """
+        target = RunContext.from_env(self.env).target_issue
+        if target:
+            return target
+        bound = getattr(self.adapter, "bound_target_issue", None)
+        if callable(bound):
+            value = bound()
+            return int(value) if value else None
+        return None
+
+    def _issue_number(self, trigger: Trigger | None) -> int:
+        """The issue the run acts on: ``TARGET_ISSUE`` when set, else the trigger's."""
+        target = self._target_issue()
+        if target:
+            return target
+        return int(trigger.number) if trigger is not None else 0
+
     def _require_readable_target(self, trigger: Trigger) -> None:
         """Abort before the agent starts when the targeted issue cannot be read.
 
@@ -5108,7 +5164,7 @@ class Engine:
             agent=role,
             role=role,
             run_url=self._run_url(trigger),
-            issue_number=trigger.number or None,
+            issue_number=self._issue_number(trigger) or None,
         )
 
     def _run_url(self, trigger: Trigger) -> str:
@@ -6055,6 +6111,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--run-dir", default=os.environ.get("ENGINE_RUN_DIR"))
     parser.add_argument("--repo", default=None, help="Override the target owner/name")
     parser.add_argument(
+        "--target-issue",
+        type=int,
+        default=None,
+        help=(
+            "Act on this issue instead of the triggering one (an epic subcall, "
+            "issue #1606): state, notices, branch and PR all follow it "
+            "(default: $TARGET_ISSUE)"
+        ),
+    )
+    parser.add_argument(
         "--staged-workflows-dir",
         default=None,
         help="Workflow override directory searched before the caller's workspace",
@@ -6068,6 +6134,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Overlap the agent SDK's ~5s import with the gh/git-bound phases (issue #1266).
     prewarm_agent_sdk(os.environ)
     kwargs: dict[str, Any] = {}
+    target_issue = str(args.target_issue or os.environ.get("TARGET_ISSUE") or "").strip()
+    if target_issue:
+        # The whole run follows the target issue, including the agent child
+        # (``TARGET_NUMBER``) and every adapter built here (issue #1606).
+        os.environ["TARGET_ISSUE"] = target_issue
+        kwargs["target_issue"] = int(target_issue)
     if args.adapter == "local":
         if not args.run_dir:
             parser.error("--run-dir is required for the local adapter")

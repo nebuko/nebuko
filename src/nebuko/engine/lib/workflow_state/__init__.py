@@ -16,6 +16,7 @@ from .sub_domains.function_call import FunctionCall, SUPPORTED_FUNCTIONS
 from .sub_domains.gate_decision.gate_decision import GateDecision
 from .sub_domains.gate_lock.gate_lock import MAX_CONSULT_ROUNDS, GateLock, GateStatus
 from .sub_domains.thread_record.thread_record import ThreadRecord, ThreadRecordKind
+from .sub_domains.child_issue_ref.child_issue_ref import ChildIssueRef, ChildIssueState
 from .sub_domains.step_input_record.step_input_record import StepInputRecord
 from .sub_domains.run_prefs.run_prefs import RunPrefs
 from .sub_domains.secret_scan.secret_scan import (
@@ -92,6 +93,8 @@ __all__ = [
     "MAX_CONSULT_ROUNDS",
     "ThreadRecord",
     "ThreadRecordKind",
+    "ChildIssueRef",
+    "ChildIssueState",
     "StepInputRecord",
     "Appreciation",
     "HoldKind",

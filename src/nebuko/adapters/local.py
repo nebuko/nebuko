@@ -49,12 +49,21 @@ class LocalAdapter:  # structurally satisfies adapters.base.PlatformAdapter
     """Network-free adapter backed by a single run directory."""
 
     # @stub-protected
-    def __init__(self, run_dir: Path, *, trigger: Trigger | None = None) -> None:
+    def __init__(
+        self,
+        run_dir: Path,
+        *,
+        trigger: Trigger | None = None,
+        target_issue: int | None = None,
+    ) -> None:
         from pathlib import Path as _Path
 
         self._run_dir = _Path(run_dir)
         self._run_dir.mkdir(parents=True, exist_ok=True)
         self._trigger = trigger
+        # Constructor parity with the GitHub adapter (issue #1606): a local run
+        # has no issue to retarget, so the value is stored and unused.
+        self._target_issue = target_issue
 
     # @stub-protected
     def read_trigger(self) -> Trigger:
