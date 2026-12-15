@@ -47,18 +47,18 @@ steps:
       args: ["-m", "nebuko.engine.lib.epic.apply"]
     conditions:
       - on_result: approved
-        next: dispatch
+        next: run
       - on_result: rejected
         next: sync
 
-  # Starts the child run of every ready task (deps merged, under the cap). Engine-only and
-  # opt-in: nothing is dispatched unless `epic.autonomous: true` in `.nebuko/nebuko.yaml`.
-  # It also handles the wake that started this run: `client_payload` names the child
-  # issue, reason and note, so a held or capped child blocks its task (issue #1580).
-  - name: dispatch
+  # Runs the epic's tasks one after the other, in this process: the first task that is
+  # `todo`/`gated` and whose dependencies are merged gets the `epic-task` workflow on its
+  # own issue, and only the summary (state, evidence, attempts) is written back here.
+  # Engine-only and opt-in: nothing runs unless `epic.autonomous: true`.
+  - name: run
     script:
       command: python
-      args: ["-m", "nebuko.engine.lib.epic.dispatch"]
+      args: ["-m", "nebuko.engine.lib.epic.loop"]
     conditions:
       - on_result: approved
         next: null

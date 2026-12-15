@@ -1,7 +1,7 @@
 """Per-epic budget for autonomous child runs (phase 2 of #1543).
 
 ``EpicLimits`` is the ``epic:`` block of ``.nebuko/nebuko.yaml``; ``Totals`` are the
-counters kept in the epic state. ``reached`` names the first limit that stops dispatch.
+counters kept in the epic state. ``reached`` names the first limit that stops the loop.
 """
 
 from __future__ import annotations
@@ -12,11 +12,12 @@ from pydantic import BaseModel, ConfigDict
 class EpicLimits(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    # Opt-in: `dispatch` starts no child run while this is false.
+    # Opt-in: the epic `run` step starts no child run while this is false.
     autonomous: bool = False
     max_child_runs: int = 20
     max_agent_turns: int = 400
     max_cost_usd: float | None = None
+    # Kept for state compatibility; the loop is strictly sequential (K1).
     max_concurrent: int = 2
     max_attempts_per_task: int = 5
     max_review_rounds: int = 4
