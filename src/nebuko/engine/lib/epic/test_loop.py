@@ -255,7 +255,9 @@ def test_the_child_payload_carries_the_epic_context(epic):
 
 
 def test_a_resumed_child_reenters_its_recorded_step():
-    held = SimpleNamespace(step="plan", turn_outcome=SimpleNamespace(incomplete_reason=None, appreciation="hold"))
+    held = SimpleNamespace(
+        step="plan", turn_outcome=SimpleNamespace(incomplete_reason=None, appreciation="hold")
+    )
 
     assert loop_mod._child_command(held) == loop_mod.CHILD_RESUME
     assert loop_mod._child_command(SimpleNamespace(step="implement", turn_outcome=None)) == (

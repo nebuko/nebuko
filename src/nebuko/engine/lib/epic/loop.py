@@ -447,12 +447,9 @@ def run_child(epic: EpicRef, task: EpicTask, env_snapshot: Mapping[str, str]) ->
     _, state = _read(epic)
     workdir = Path(tempfile.mkdtemp(prefix="nebuko-epic-"))
     event_path = workdir / "epic-child-event.json"
-    event_path.write_text(
-        json.dumps(
-            {"client_payload": _payload(epic, state, task, issue, _child_command(_last_state(issue, epic.repo)))}
-        ),
-        encoding="utf-8",
-    )
+    command = _child_command(_last_state(issue, epic.repo))
+    payload = {"client_payload": _payload(epic, state, task, issue, command)}
+    event_path.write_text(json.dumps(payload), encoding="utf-8")
     env = _child_env(env_snapshot, epic, issue, workdir, event_path)
     window = HistoryWindowConfig.from_env(env)
 
