@@ -43,6 +43,9 @@ class EpicState(BaseModel):
     # Optional fields with defaults: older state parses unchanged.
     halted: bool = False
     counters: Totals = Field(default_factory=Totals)
+    # Per-child canonical totals, so a resumed child that reports its cumulative
+    # history again adds only the increase to ``counters``.
+    child_totals: dict[str, Totals] = Field(default_factory=dict)
     # Task IDs already pinged as blocked, so a later wake does not ping again.
     pinged: list[str] = Field(default_factory=list)
     limit_notified: bool = False

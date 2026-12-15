@@ -264,3 +264,108 @@ def test_a_resumed_child_reenters_its_recorded_step():
         f"{loop_mod.CHILD_START} --step implement"
     )
     assert loop_mod._child_command(None) == loop_mod.CHILD_START
+
+
+
+def test_a_finished_child_folds_its_turns_and_cost_into_the_counters(epic, monkeypatch):
+    fake = epic(EpicState(tasks=[_task("t1")]))
+    history = [SimpleNamespace(metrics=SimpleNamespace(cost=0.25))]
+    _run_loop(monkeypatch, [_outcome(history=history)])
+    monkeypatch.setattr(
+        loop_mod, "_last_state", lambda *_a, **_k: SimpleNamespace(history=history)
+    )
+    monkeypatch.setattr(
+        loop_mod,
+        "get_issue_comments",
+        lambda *_a, **_k: [{"body": "<!-- bot-agent-step -->"}] * 4,
+    )
+
+    assert loop_mod.main([]) == 0
+    counters = fake.state().counters
+    assert (counters.child_runs, counters.agent_turns, counters.cost_usd) == (1, 2, 0.25)
+
+
+def test_a_budget_stop_posts_one_notice_with_the_totals(epic, monkeypatch):
+    fake = epic(
+        EpicState(
+            tasks=[_task("t1")],
+            counters=Totals(child_runs=1, agent_turns=5, cost_usd=0.5),
+        )
+    )
+    monkeypatch.setattr(
+        loop_mod,
+        "_load_limits",
+        lambda *_a, **_k: EpicLimits(autonomous=True, max_child_runs=1),
+    )
+    calls = _run_loop(monkeypatch, [])
+
+    # The limit is still reached on the second run: the notice is not re-posted.
+    for _ in range(2):
+        assert loop_mod.main([]) == 0
+
+    assert calls == []
+    assert len(fake.posted) == 1
+    assert "Totals: 1 child runs, 5 agent turns, $0.50" in fake.posted[0]
+    assert fake.state().limit_notified is True
+
+
+def test_a_halted_epic_dispatches_nothing(epic, monkeypatch):
+    fake = epic(EpicState(tasks=[_task("t1")]))
+    calls = _run_loop(monkeypatch, [_outcome()])
+
+    assert loop_mod._halt(EPIC) is True
+    assert loop_mod._halt(EPIC) is False
+    assert fake.state().halted is True
+
+    assert loop_mod.main([]) == 0
+    assert calls == []
+
+
+def test_halt_refuses_an_issue_without_a_dashboard(monkeypatch):
+    monkeypatch.setattr(
+        loop_mod, "get_issue", lambda *_a, **_k: {"body": "a plain issue"}
+    )
+    with pytest.raises(LookupError):
+        loop_mod._halt(EPIC)
+
+
+def test_resume_reset_lifts_the_stop_and_the_budget_notice(epic):
+    fake = epic(EpicState(tasks=[_task("t1")], halted=True, limit_notified=True))
+
+    assert loop_mod._reset_halt(EPIC) is True
+    state = fake.state()
+    assert (state.halted, state.limit_notified) == (False, False)
+    assert loop_mod._reset_halt(EPIC) is False
+    assert state.counters == Totals()  # counters are kept: raising a cap is a manifest edit
+
+
+def test_a_resumed_child_adds_only_its_increase(epic, monkeypatch):
+    fake = epic(
+        EpicState(
+            tasks=[_task("t1", state="in_progress")],
+            counters=Totals(child_runs=1, agent_turns=2, cost_usd=0.25),
+            child_totals={"59": Totals(agent_turns=2, cost_usd=0.25)},
+        )
+    )
+    history = [SimpleNamespace(metrics=SimpleNamespace(cost=0.5))]
+    _run_loop(monkeypatch, [_outcome(history=history)])
+    monkeypatch.setattr(
+        loop_mod, "_last_state", lambda *_a, **_k: SimpleNamespace(history=history)
+    )
+    monkeypatch.setattr(
+        loop_mod,
+        "get_issue_comments",
+        lambda *_a, **_k: [{"body": "<!-- bot-agent-step -->"}] * 6,
+    )
+
+    assert loop_mod.main([]) == 0
+    counters = fake.state().counters
+    assert (counters.agent_turns, counters.cost_usd) == (3, 0.5)
+
+
+def test_a_halted_epic_posts_no_notice(epic, monkeypatch):
+    fake = epic(EpicState(tasks=[_task("t1")], halted=True))
+    _run_loop(monkeypatch, [])
+
+    assert loop_mod.main([]) == 0
+    assert fake.posted == []

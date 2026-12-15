@@ -35,11 +35,17 @@ from nebuko.engine.lib.epic import region
 from nebuko.engine.lib.epic.apply import EpicWriteError
 from nebuko.engine.lib.epic.collect import collect_status
 from nebuko.engine.lib.epic.issues import neutralise
-from nebuko.engine.lib.epic.limits import EpicLimits, Totals, reached
+from nebuko.engine.lib.epic.limits import EpicLimits, Totals, fold_child_totals, reached
 from nebuko.engine.lib.epic.prompt_context import PLAN_NOT_RECORDED
 from nebuko.engine.lib.epic.state import EpicState, EpicTask, TaskState
 from nebuko.engine.lib.epic.target import EpicRef, add_target_args, resolve_target
-from nebuko.engine.lib.github_client import BOT_MARKER, get_issue, post_comment, update_issue_body
+from nebuko.engine.lib.github_client import (
+    BOT_MARKER,
+    get_issue,
+    get_issue_comments,
+    post_comment,
+    update_issue_body,
+)
 from nebuko.engine.lib.replay import load_state_from_issue
 from nebuko.engine.lib.workflow_state.step_output_record import StepOutputRecord
 from nebuko.engine.models import ExitCode, RunOutcome, SkipKind
@@ -70,6 +76,8 @@ class LoopPlan(BaseModel):
     task_id: str | None = None
     # True when the task already ran before: its child state resumes it in place.
     resume: bool = False
+    # A budget reason (`reached`); only this kind of stop is announced once.
+    budget: bool = False
     stop_reason: str | None = None
 
 
@@ -99,7 +107,7 @@ def plan_next(state: EpicState, merged: set[str], limits: EpicLimits, totals: To
         return LoopPlan(stop_reason="epic is halted by a stop command")
     reason = reached(limits, totals)
     if reason is not None:
-        return LoopPlan(stop_reason=reason)
+        return LoopPlan(stop_reason=reason, budget=True)
     for task in state.tasks:
         if task.state in ("done", "diverged"):
             continue
@@ -309,18 +317,128 @@ def _ping(task: EpicTask, limits: EpicLimits, result: TaskResult) -> str:
     return neutralise(f"{body}.\n\n{follow_up} to retry.")
 
 
-def _limit_notice(reason: str) -> str:
+def _limit_notice(reason: str, totals: Totals) -> str:
+    """The one budget notice: the limit that stopped the loop plus the totals (R2)."""
     return neutralise(
         f"Epic loop stopped: {reason}.\n\n"
-        "Fix the cause, then run `/nebuko run workflow --name epic` again to resume."
+        f"Totals: {totals.child_runs} child runs, {totals.agent_turns} agent turns, "
+        f"${totals.cost_usd:.2f}.\n\n"
+        "Raise the limit in `epic:` (`.nebuko/nebuko.yaml`) and run "
+        "`/nebuko resume --personal`, then `/nebuko run workflow --name epic` again."
     )
 
 
-def _notice_needed(state: EpicState, reason: str) -> bool:
-    """False when the stop is an already-pinged blocked task, so a run does not re-post."""
+def _notice_needed(state: EpicState, plan: LoopPlan) -> bool:
+    """False when the stop was already announced, so a run does not re-post.
+
+    A budget stop is announced once (``limit_notified``); a blocked task keeps
+    its own per-task dedupe (``pinged``). A halt was announced by the stop
+    command itself, so the loop stays silent.
+    """
+    if state.halted:
+        return False
+    if plan.budget and state.limit_notified:
+        return False
     if any(task.state == "blocked" and task.id in state.pinged for task in state.tasks):
         return False
-    return bool(reason)
+    return bool(plan.stop_reason)
+
+
+def _mark_limit_notified(epic: EpicRef) -> None:
+    """Record the budget notice so a later run at the limit posts nothing."""
+
+    def mark(current: EpicState) -> EpicState:
+        if current.limit_notified:
+            return current
+        return current.model_copy(update={"limit_notified": True})
+
+    _write(epic, mark)
+
+
+def _record_child_totals(epic: EpicRef, issue: int) -> None:
+    """Fold one finished child's agent turns and cost into the epic's counters (R2).
+
+    ``child_totals`` keeps what was already folded per child: a resumed child
+    reports its whole history again, so only the increase is added.
+    """
+    try:
+        totals = fold_child_totals(
+            getattr(_last_state(issue, epic.repo), "history", None) or (),
+            get_issue_comments(epic.repo, issue),
+        )
+    except Exception as exc:  # noqa: BLE001 - an unreadable child must not stop the epic
+        print(f"epic loop: could not fold totals of #{issue}: {exc}", file=sys.stderr)
+        return
+    key = str(issue)
+
+    def mark(current: EpicState) -> EpicState:
+        seen = current.child_totals.get(key) or Totals()
+        turns = max(0, totals.agent_turns - seen.agent_turns)
+        cost = max(0.0, totals.cost_usd - seen.cost_usd)
+        if not (turns or cost):
+            return current
+        counters = Totals(
+            child_runs=current.counters.child_runs,
+            agent_turns=current.counters.agent_turns + turns,
+            cost_usd=current.counters.cost_usd + cost,
+        )
+        return current.model_copy(
+            update={
+                "counters": counters,
+                "child_totals": {**current.child_totals, key: totals},
+            }
+        )
+
+    _write(epic, mark)
+
+
+def _halt(epic: EpicRef) -> bool:
+    """Halt the epic's dispatch; False when it was already halted (R3).
+
+    Raises ``LookupError`` when the issue carries no dashboard: a stop command
+    must never turn an ordinary issue into an epic.
+    """
+    if _existing_state(epic) is None:
+        raise LookupError(f"{epic} is not an epic (no dashboard region)")
+
+    changed: list[bool] = []
+
+    def mark(current: EpicState) -> EpicState:
+        if current.halted:
+            return current
+        changed.append(True)
+        return current.model_copy(update={"halted": True})
+
+    _write(epic, mark)
+    return bool(changed)
+
+
+def _reset_halt(epic: EpicRef) -> bool:
+    """Clear a stop and the one-shot budget notice; False when neither was set (R4).
+
+    Counters are kept: raising a limit means editing ``epic:`` in the manifest.
+    """
+    if _existing_state(epic) is None:
+        raise LookupError(f"{epic} is not an epic (no dashboard region)")
+
+    changed: list[bool] = []
+
+    def mark(current: EpicState) -> EpicState:
+        if not (current.halted or current.limit_notified):
+            return current
+        changed.append(True)
+        return current.model_copy(update={"halted": False, "limit_notified": False})
+
+    _write(epic, mark)
+    return bool(changed)
+
+
+def _existing_state(epic: EpicRef) -> Optional[EpicState]:
+    """The epic's stored state, or None when the issue has no dashboard region."""
+    issue = get_issue(epic.repo, epic.number)
+    if issue is None:
+        raise LookupError(f"could not read epic {epic}")
+    return region.extract(issue.get("body") or "")
 
 
 def _load_limits(root: Path = Path(".")) -> EpicLimits:
@@ -530,14 +648,19 @@ def main(argv: Optional[list[str]] = None) -> int:
             _, state = _read(epic)
             plan = plan_next(state, merged_refs(repo, number), limits, state.counters)
             if plan.task_id is None:
-                if _notice_needed(state, plan.stop_reason or ""):
-                    post_comment(repo, number, _limit_notice(plan.stop_reason or ""))
+                if _notice_needed(state, plan):
+                    post_comment(repo, number, _limit_notice(plan.stop_reason or "", state.counters))
+                    if plan.budget:
+                        _mark_limit_notified(epic)
                 break
             claimed = _claim(epic, plan.task_id)
             if claimed is None:
                 break
             ran.append(claimed.id)
             result, outcome = _run_task(epic, claimed, limits, env_snapshot)
+            child_issue = _child_issue(claimed, repo)
+            if child_issue is not None:
+                _record_child_totals(epic, child_issue)
             note = neutralise(result.note)
             if result.kind == "done":
                 _set_state(epic, claimed.id, "done", evidence=_evidence(claimed, outcome))
