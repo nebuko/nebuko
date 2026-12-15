@@ -593,3 +593,42 @@ class TestIsFreshRun(unittest.TestCase):
 
     def test_absent_command_is_not_fresh(self):
         self.assertFalse(self._fresh("just a comment"))
+
+
+class TestChildIssues(unittest.TestCase):
+    """The epic's child list round-trips and stays empty for every other run (#1592)."""
+
+    def test_defaults_to_empty_and_serializes_to_nothing(self):
+        state = WorkflowState(workflow="epic", step="collect", agent="script")
+
+        self.assertEqual(state.child_issues, [])
+        self.assertNotIn("child_issues", state.model_dump_json(exclude_defaults=True))
+
+    def test_round_trips_urls_and_states(self):
+        from nebuko.engine.lib.workflow_state import ChildIssueRef
+
+        state = WorkflowState(
+            workflow="epic",
+            step="child_implementation",
+            agent="script",
+            child_issues=[
+                ChildIssueRef(url="https://github.com/o/r/issues/912", state="done"),
+                ChildIssueRef(url="https://github.com/o/r/issues/913", state="running"),
+            ],
+        )
+
+        restored = WorkflowState.model_validate_json(state.model_dump_json())
+
+        self.assertEqual(
+            [(ref.url, ref.state) for ref in restored.child_issues],
+            [
+                ("https://github.com/o/r/issues/912", "done"),
+                ("https://github.com/o/r/issues/913", "running"),
+            ],
+        )
+
+    def test_an_unknown_state_is_refused(self):
+        from nebuko.engine.lib.workflow_state import ChildIssueRef
+
+        with self.assertRaises(ValueError):
+            ChildIssueRef(url="https://github.com/o/r/issues/912", state="blocked")

@@ -87,6 +87,10 @@ class FakeGhClient:
         self.deleted.append(comment_id)
         return True
 
+    def unsubscribe_issue(self, repo, issue_number, token=None, dry_run=False):
+        self.calls.append(("unsubscribe_issue", repo, issue_number))
+        return True
+
 
 def _event_file(tmp_path, payload):
     path = tmp_path / "event.json"
@@ -830,3 +834,42 @@ class TestStateTrust:
         )
         assert snapshot.state is None
         assert snapshot.untrusted_state_only is True
+
+
+class TestTargetIssueBinding:
+    """An adapter bound to N reads and writes N, never the trigger's issue (#1606)."""
+
+    @staticmethod
+    def _bound_adapter(tmp_path, client, target_issue):
+        return GitHubAdapter(
+            repo="olivier-norture/git-flow-ai",
+            event_path=_event_file(tmp_path, ISSUE_COMMENT_PAYLOAD),
+            client=client,
+            target_issue=target_issue,
+        )
+
+    def test_every_read_and_write_targets_the_bound_issue(self, tmp_path, monkeypatch):
+        from nebuko.adapters.base import RunStatus
+
+        monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+        client = FakeGhClient()
+        adapter = self._bound_adapter(tmp_path, client, 912)
+
+        adapter.post("state")
+        adapter.load_raw_thread()
+        adapter.load_history()
+        adapter.set_status(RunStatus.RUNNING)
+        adapter.unsubscribe_thread()
+
+        named = [call[2] for call in client.calls if len(call) > 2 and isinstance(call[2], int)]
+        assert named and set(named) == {912}
+        assert adapter.bound_target_issue() == 912
+
+    def test_without_a_binding_the_trigger_issue_is_used(self, tmp_path):
+        client = FakeGhClient()
+        adapter = self._bound_adapter(tmp_path, client, None)
+
+        adapter.post("state")
+
+        assert ("post_comment", "olivier-norture/git-flow-ai", 590, "state") in client.calls
+        assert adapter.bound_target_issue() is None

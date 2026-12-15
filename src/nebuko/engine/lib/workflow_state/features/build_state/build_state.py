@@ -28,6 +28,7 @@ from ...step_output_record import STEP_OUTPUTS_KEY, StepOutputRecord
 from ...sub_domains.thread_record.thread_record import ThreadRecord
 from ...sub_domains.step_input_record.step_input_record import StepInputRecord
 from ...sub_domains.turn_outcome.turn_outcome import IncompleteReason, TurnOutcome
+from ...sub_domains.child_issue_ref.child_issue_ref import ChildIssueRef
 
 
 def _position_refs(position: Optional[dict]) -> list[StepRef]:
@@ -225,6 +226,7 @@ def build_state(
     complexity_policy: Optional[ComplexityPolicy] = None,
     thread: Optional[list[ThreadRecord]] = None,
     inputs: Optional[list[StepInputRecord]] = None,
+    child_issues: Optional[list[ChildIssueRef]] = None,
 ) -> WorkflowState:
     """
     Build a new WorkflowState by advancing from a previous state.
@@ -311,6 +313,9 @@ def build_state(
         inputs: Deterministically materialized step inputs of THIS step
             (issue #872), recorded verbatim on the new history entry. None/empty
             for a step that declares none.
+        child_issues: The epic's child-issue progress list (issue #1592). None
+            preserves the previous list (every non-epic state keeps its empty
+            default); a non-None value replaces it wholesale.
 
     Returns:
         A new WorkflowState instance.
@@ -341,6 +346,7 @@ def build_state(
         base_complexity_policy: Optional[ComplexityPolicy] = None
         base_secret_scan: Optional[SecretScan] = None
         base_thread: list[ThreadRecord] = []
+        base_child_issues: list[ChildIssueRef] = []
     else:
         base_run_id = prev_state.run_id
         base_history = list(prev_state.history)
@@ -367,6 +373,7 @@ def build_state(
         base_complexity_policy = prev_state.complexity_policy
         base_secret_scan = prev_state.secret_scan
         base_thread = list(prev_state.thread)
+        base_child_issues = list(prev_state.child_issues)
 
     # Build history entry for the current step
     # Normalize the position block to the flat v3 refs list (issue #638);
@@ -581,4 +588,7 @@ def build_state(
         # value without the warning showing up again.
         secret_scan=base_secret_scan,
         thread=thread if thread is not None else base_thread,
+        child_issues=(
+            list(child_issues) if child_issues is not None else base_child_issues
+        ),
     )

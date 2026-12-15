@@ -21,6 +21,7 @@ from .sub_domains.git_info.git_info import GitInfo
 from .sub_domains.function_call import FunctionCall
 from .sub_domains.step_resolution.step_resolution import StepResolution
 from .sub_domains.thread_record.thread_record import ThreadRecord
+from .sub_domains.child_issue_ref.child_issue_ref import ChildIssueRef
 
 STATE_MARKER_START = "<!-- WORKFLOW_STATE_START -->"
 STATE_MARKER_END = "<!-- WORKFLOW_STATE_END -->"
@@ -242,6 +243,11 @@ class WorkflowState(BaseModel):
         credential_owner: Login bound to the credential of a per-user lane, from
             ``CLAUDE_CREDENTIAL_OWNER``. A login only, never a secret. None when
             no owner is bound.
+        child_issues: The child issues an epic runs itself, in plan order
+            (issue #1592). Epic state only: each child keeps its own full state
+            in its own thread, so this list carries just its URL and the
+            epic's ``todo``/``running``/``done`` progress. Empty on every
+            non-epic blob, which serializes unchanged (``exclude_defaults``).
     """
 
     run_id: int = 0
@@ -309,6 +315,9 @@ class WorkflowState(BaseModel):
     # Carried forward by every transition; None on legacy blobs.
     lane: Optional[str] = None  # @stub-protected
     credential_owner: Optional[str] = None  # @stub-protected
+    # Epic progress over the child issues it runs itself (issue #1592).
+    # default_factory keeps every non-epic blob loadable and byte-identical.
+    child_issues: list[ChildIssueRef] = Field(default_factory=list)  # @stub-protected
     # The agent-config line this run already announced (issue #1493). Kept while
     # the run continues and cleared when it stops, so its later steps stay quiet
     # and the next run announces again. Legacy blobs load with "".

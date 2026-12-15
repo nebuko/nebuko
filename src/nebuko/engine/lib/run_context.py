@@ -21,6 +21,17 @@ def target_number_from_env(env: Mapping[str, str]) -> Optional[int]:
     return int(raw) if raw.isdigit() else None
 
 
+def target_issue_from_env(env: Mapping[str, str]) -> Optional[int]:
+    """The issue this run acts on when it is not the triggering one (issue #1606).
+
+    An epic subcall triggered on issue E runs its workflow against a child
+    issue N; ``TARGET_ISSUE=N`` makes every adapter read/write and every
+    branch/PR-related variable follow N. ``None`` keeps the trigger's issue.
+    """
+    raw = (env.get("TARGET_ISSUE") or "").strip()
+    return int(raw) if raw.isdigit() else None
+
+
 @dataclass(frozen=True)
 class RunContext:
     """The target of one run. ``runner_repo`` is set only on the personal lane."""
@@ -28,6 +39,8 @@ class RunContext:
     target_repo: str
     target_number: Optional[int]
     runner_repo: Optional[str] = None
+    # The issue this run acts on when it is not the trigger's (issue #1606).
+    target_issue: Optional[int] = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "RunContext":
@@ -41,17 +54,20 @@ class RunContext:
             target_repo=target_repo_from_env(env),
             target_number=target_number_from_env(env),
             runner_repo=runner if runner and personal_run_from_env(env) else None,
+            target_issue=target_issue_from_env(env),
         )
 
     def target_ref(self) -> str:
-        """``owner/repo#N`` for the target epic, or the repo alone when N is unknown."""
-        if self.target_number is None:
+        """``owner/repo#N`` for the issue the run acts on, or the repo alone."""
+        number = self.target_issue if self.target_issue is not None else self.target_number
+        if number is None:
             return self.target_repo
-        return f"{self.target_repo}#{self.target_number}"
+        return f"{self.target_repo}#{number}"
 
     def facts_block(self) -> str:
         """The target facts the ``plan`` prompt states, as a bullet list."""
-        number = self.target_number if self.target_number is not None else "unknown"
+        number = self.target_issue if self.target_issue is not None else self.target_number
+        number = number if number is not None else "unknown"
         lines = [
             f"- Target epic issue: `{self.target_ref()}` (the issue this plan is for; epic number {number}).",
             f"- Project repo: `{self.target_repo or 'unknown'}`. It is the repo of every task, and the default `repo` of a task.",
