@@ -142,6 +142,7 @@ ACTIONS: Tuple[str, ...] = (
     "update",
     "approve",
     "reject",
+    "stop",
 )
 
 #: Resources each action accepts (empty ⇒ no resource token). ``run`` takes
@@ -154,6 +155,7 @@ RESOURCES_BY_ACTION: Dict[str, FrozenSet[str]] = {
     "update": frozenset({"circuit-breaker"}),
     "approve": frozenset({"gate"}),
     "reject": frozenset({"gate"}),
+    "stop": frozenset(),
 }
 
 FLAGS_BY_ACTION: Dict[str, Set[str]] = {
@@ -164,6 +166,7 @@ FLAGS_BY_ACTION: Dict[str, Set[str]] = {
     "update": {"value"},
     "approve": {"feedback", "personal", "project"},
     "reject": {"feedback", "personal", "project"},
+    "stop": {"personal", "project"},
 }
 
 #: Per-resource flag grammar where it differs from ``FLAGS_BY_ACTION``
@@ -207,6 +210,7 @@ COMMAND_REGISTRY: Dict[str, CommandClass] = {
     "update": "local",
     "approve": "engine",
     "reject": "engine",
+    "stop": "engine",
 }
 
 #: Required flags per action (absent ⇒ malformed ⇒ None).
@@ -397,6 +401,7 @@ _USAGE_BY_ACTION: Dict[str, str] = {
     "update": "/nebuko update circuit-breaker --value <n>",
     "approve": "/nebuko approve gate [--feedback <text>]",
     "reject": "/nebuko reject gate [--feedback <text>]",
+    "stop": "/nebuko stop",
 }
 
 #: Usage shown when the action is missing or unrecognized.
@@ -405,7 +410,7 @@ _USAGE_UNKNOWN_ACTION = (
     "/nebuko run workflow --name <workflow>, /nebuko resume, "
     "/nebuko force-step step --name <step>, /nebuko delete comments, "
     "/nebuko update circuit-breaker --value <n>, /nebuko approve gate, "
-    "/nebuko reject gate"
+    "/nebuko reject gate, /nebuko stop"
 )
 
 #: Usage shown for a leading ``/`` that is not a ``/nebuko`` invocation.

@@ -119,23 +119,36 @@ approves the plan and merges each child PR.
   retried in the loop up to `max_attempts_per_task`.
 - **Stops.** The loop ends on a human gate, `max_attempts_per_task`,
   `max_review_rounds` rejects, `max_child_runs` / `max_agent_turns` /
-  `max_cost_usd` via `reached()`, a dependency that is not merged, or `halted`.
-  It posts **one** notice reusing the blocked ping and the `EpicState.pinged`
-  dedupe. A dependency wait needs no human action: its notice says the engine
-  re-runs the epic when the PR merges.
+  `max_cost_usd` (via `reached()`), a dependency that is not merged, or
+  `halted`. A budget stop posts **one** notice carrying the totals and setting
+  `EpicState.limit_notified`; a later run at the same limit stays silent. A
+  blocked task reuses the blocked ping and the `EpicState.pinged` dedupe. A
+  dependency wait needs no human action: its notice says the engine re-runs the
+  epic when the PR merges.
 - **Dependency gating is merge-only.** `_dependency_done` reads
   `collect_status`: a dependent starts when its dependency's tracked PR reports
   `merged`, never on the dashboard's `done` alone (a row turns `done` on child
   approval, which may precede the merge).
 - **Limits** (`epic:` in `.nebuko/nebuko.yaml`): `max_attempts_per_task` (5) and
-  `max_review_rounds` (4) bound one task; `max_child_runs` (20) bounds the whole
-  epic; `max_agent_turns` (400) and `max_cost_usd` are read but not enforced yet,
-  because the epic does not record their totals (issue #1581). `max_concurrent`
+  `max_review_rounds` (4) bound one task; `max_child_runs` (20),
+  `max_agent_turns` (400) and the optional `max_cost_usd` (none) bound the whole
+  epic. Each finished child folds its totals into `EpicState.counters`: agent
+  turns are the child thread's `bot-agent-` markers `// 2` (the circuit-breaker
+  rule), and cost sums the `StateMetrics.cost` recorded in the child's history
+  entries, so unmeasured spend stays 0 and is never estimated. `max_concurrent`
   is kept for state compatibility only: the loop is strictly sequential.
+- **Stop.** `/nebuko stop` (human-only) sets `EpicState.halted`, so no further
+  task is dispatched; a child already running finishes its step, because the
+  loop is sequential and the flag only blocks the *next* dispatch. It is
+  epic-only: a target without a dashboard region is refused. A non-terminal
+  `/nebuko stop` posted by a bot is ignored.
+- **Resume.** `/nebuko resume --personal` on a halted epic (or one whose budget
+  notice was posted) clears `halted` and `limit_notified`; the counters are
+  kept, because raising a limit means editing `epic:`. Run
+  `/nebuko run workflow --name epic` afterwards to dispatch again.
 
-Not yet wired: the `/nebuko stop` action and limit resets on resume, cost and
-turn totals (#1581), and parallel execution (out of scope for #1607; the only
-case in which a broker `/dispatch` becomes relevant again).
+Not yet wired: parallel execution (out of scope for #1607; the only case in
+which a broker `/dispatch` becomes relevant again).
 
 ## Merge wake
 
@@ -170,9 +183,10 @@ cut short: a later epic run resumes the task that was in flight.
 - **Autonomy is opt-in and incomplete.** `epic` ends with the in-process `run`
   loop that executes one task at a time only when `epic.autonomous` is true; a
   task's claim is a write plus read-back, and the loop is strictly sequential.
-  Interrupting the epic job is recoverable (a later epic run resumes), but the
-  `/nebuko stop` action and limit resets are not wired yet. Agent turns and cost
-  are not recorded, so only `max_child_runs` can stop the loop by budget today.
+  Interrupting the epic job is recoverable (a later epic run resumes), and
+  `/nebuko stop` plus `/nebuko resume --personal` halt and lift the loop.
+  Agent turns and cost are recorded per child, so every budget in `epic:` can
+  stop the loop.
 - **No integration branch.** Child PRs do not target `epic/<N>` and there is no
   final review PR. Both are phase 3.
 - **Thread noise.** Each script step posts a start notice and a completion
@@ -264,8 +278,10 @@ The `epic` workflow's last step, `run` (`epic/loop.py`):
 4. Record the summary on E (`done` / `gated` / `blocked` / retry) and continue.
 
 Exit on a human gate, the attempt or review cap, a budget limit, an unmerged
-dependency or a halted epic — one notice, deduped in `EpicState.pinged`. A
-`gated`/interrupted task found at resume is re-run from its own state on N.
+dependency or a halted epic. A budget stop posts one notice with the totals
+(deduped by `EpicState.limit_notified`); a blocked task keeps the `pinged`
+dedupe. A `gated`/interrupted task found at resume is re-run from its own state
+on N.
 
 ### Out of scope here
 

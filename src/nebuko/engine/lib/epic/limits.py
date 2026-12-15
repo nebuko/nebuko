@@ -1,7 +1,8 @@
 """Per-epic budget for autonomous child runs (phase 2 of #1543).
 
 ``EpicLimits`` is the ``epic:`` block of ``.nebuko/nebuko.yaml``; ``Totals`` are the
-counters kept in the epic state. ``reached`` names the first limit that stops the loop.
+counters kept in the epic state. ``reached`` names the first limit that stops the loop;
+``fold_child_totals`` turns one child issue into the counters it contributes.
 """
 
 from __future__ import annotations
@@ -31,6 +32,23 @@ class Totals(BaseModel):
     child_runs: int = 0
     agent_turns: int = 0
     cost_usd: float = 0.0
+
+
+def fold_child_totals(history, comments) -> Totals:
+    """The counters one child issue contributes to the epic's totals.
+
+    Agent turns reuse the circuit-breaker rule (``bot_markers // 2`` on the child
+    thread), so both counters agree; cost sums the ``StateMetrics.cost`` recorded
+    on the child's history entries. Unmeasured spend stays 0 — nothing is estimated.
+    """
+    from nebuko.engine.lib.circuit_breaker import count_bot_markers
+
+    cost = 0.0
+    for entry in history or ():
+        metrics = getattr(entry, "metrics", None)
+        if metrics is not None:
+            cost += float(getattr(metrics, "cost", 0.0) or 0.0)
+    return Totals(agent_turns=count_bot_markers(list(comments or ())) // 2, cost_usd=cost)
 
 
 def reached(limits: EpicLimits, totals: Totals) -> str | None:

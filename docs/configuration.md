@@ -21,6 +21,7 @@ engine.
 | `circuit_breaker_threshold` | `CIRCUIT_BREAKER_THRESHOLD` | | Agent calls allowed per issue. |
 | `history_comment_count` | `HISTORY_COMMENT_COUNT` | | Comments read as history. |
 | `pin_comment` | `PIN_COMMENT` | `false` | Pin the bot's comment. |
+| `epic` | none | see below | Autonomous epic budget: `autonomous` (`false`), `max_child_runs` (`20`), `max_agent_turns` (`400`), `max_cost_usd` (none = no ceiling, read from recorded run metrics), plus the per-task caps `max_attempts_per_task` (`5`) and `max_review_rounds` (`4`). See [`docs/epic-workflow.md`](epic-workflow.md). |
 | `features.secret_scan` | | `false` | Opt-in secret scanning. |
 
 Precedence is explicit env or workflow input, then the manifest, then the

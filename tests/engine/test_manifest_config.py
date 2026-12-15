@@ -408,3 +408,24 @@ def test_personal_manifest_load_survives_a_malformed_access(tmp_path):
     assert manifest.access == []
     assert manifest.agent_config == "dev"
     assert ignored == []
+
+
+class TestEpicLimits:
+    """``epic:`` is optional, defaults fill in, and unknown keys are rejected (K1)."""
+
+    def test_absent_block_takes_the_defaults(self):
+        epic = NebukoManifest.model_validate({}).epic
+        assert (epic.autonomous, epic.max_child_runs, epic.max_agent_turns) == (False, 20, 400)
+        assert epic.max_cost_usd is None
+
+    def test_a_partial_block_fills_the_rest(self):
+        epic = NebukoManifest.model_validate(
+            {"epic": {"autonomous": True, "max_cost_usd": 12.5}}
+        ).epic
+        assert epic.autonomous is True
+        assert epic.max_cost_usd == 12.5
+        assert epic.max_child_runs == 20
+
+    def test_an_unknown_key_in_the_block_is_rejected(self):
+        with pytest.raises(ValidationError):
+            NebukoManifest.model_validate({"epic": {"max_widgets": 3}})

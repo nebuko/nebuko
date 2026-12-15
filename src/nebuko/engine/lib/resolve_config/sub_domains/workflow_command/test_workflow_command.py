@@ -32,6 +32,7 @@ class TestTables:
             "update",
             "approve",
             "reject",
+            "stop",
         )
 
     def test_resources_by_action(self):
@@ -43,6 +44,7 @@ class TestTables:
             "update": frozenset({"circuit-breaker"}),
             "approve": frozenset({"gate"}),
             "reject": frozenset({"gate"}),
+            "stop": frozenset(),
         }
 
     def test_flags_by_action(self):
@@ -54,6 +56,7 @@ class TestTables:
             "update": {"value"},
             "approve": {"feedback", "personal", "project"},
             "reject": {"feedback", "personal", "project"},
+            "stop": {"personal", "project"},
         }
 
 
@@ -233,6 +236,23 @@ class TestParseValid:
             resource="circuit-breaker",
             params={"value": "35"},
         )
+
+    # /nebuko stop (issue #1581) — engine-owned, human-only epic halt.
+    def test_stop_bare(self):
+        cmd = parse_workflow_command("/nebuko stop")
+        assert cmd == WorkflowCommand(action="stop", resource=None, params={})
+
+    def test_stop_accepts_a_lane_flag(self):
+        cmd = parse_workflow_command("/nebuko stop --personal")
+        assert cmd == WorkflowCommand(action="stop", resource=None, params={"personal": "true"})
+
+    def test_stop_rejects_a_resource(self):
+        result = parse_command("/nebuko stop epic")
+        assert result.status == "malformed" and result.detail == "unknown_flag"
+
+    def test_stop_rejects_an_unknown_flag(self):
+        result = parse_command("/nebuko stop --value 3")
+        assert result.status == "malformed" and result.detail == "unknown_flag"
 
 
 class TestParseMalformed:

@@ -167,6 +167,82 @@ def _update_circuit_breaker_env(value_param: Optional[str]) -> dict:
     }
 
 
+def _epic_target(repo: Optional[str], issue_number: Optional[int]):
+    """The epic an engine command targets, or None when the issue is unknown."""
+    if not repo or not issue_number:
+        return None
+    from nebuko.engine.lib.epic.target import EpicRef
+
+    return EpicRef(repo, issue_number)
+
+
+def _resolve_epic_stop(repo: Optional[str], issue_number: Optional[int]) -> dict:
+    """Halt an epic's dispatch: `/nebuko stop` (issue #1581).
+
+    Human-only and agent-free. The flag is a write to the epic dashboard, read
+    by the next run of the in-process loop: a child already running finishes its
+    step, so nothing is interrupted. A non-epic target is refused rather than
+    turned into an epic.
+    """
+    target = _epic_target(repo, issue_number)
+    if target is None:
+        return {
+            "SKIP_AGENT": "true",
+            "COMMAND_ERROR": "true",
+            "REASON": "stop: no issue to halt (repo and issue number are required)",
+        }
+    from nebuko.engine.lib.epic.loop import _halt
+
+    try:
+        newly = _halt(target)
+    except Exception as exc:  # noqa: BLE001 - an unwritable or non-epic target is a refusal
+        return {
+            "SKIP_AGENT": "true",
+            "COMMAND_ERROR": "true",
+            "REASON": f"stop refused: {exc}",
+        }
+    state = (
+        f"epic {target} halted: no further task is dispatched (a running child finishes its step)"
+        if newly
+        else f"epic {target} was already halted"
+    )
+    return {
+        "SKIP_AGENT": "true",
+        "SKIP_KIND": "terminal",
+        "REASON": f"{state}. Run `/nebuko resume --personal` here to lift the stop.",
+    }
+
+
+def _resolve_epic_resume(repo: Optional[str], issue_number: Optional[int]) -> Optional[dict]:
+    """Lift an epic's stop on `/nebuko resume --personal` (issue #1581).
+
+    Only a halted epic (or one whose budget notice was posted) is intercepted:
+    ``halted`` and ``limit_notified`` are cleared, the counters are kept, and the
+    human starts the next epic run. Any other target falls through to the normal
+    resume handling.
+    """
+    target = _epic_target(repo, issue_number)
+    if target is None:
+        return None
+    from nebuko.engine.lib.epic.loop import _reset_halt
+
+    try:
+        cleared = _reset_halt(target)
+    except Exception:  # noqa: BLE001 - not an epic, or unreadable: normal resume path
+        return None
+    if not cleared:
+        return None
+    return {
+        "SKIP_AGENT": "true",
+        "SKIP_KIND": "terminal",
+        "REASON": (
+            f"epic {target} resumed: the stop and the budget notice are lifted "
+            "(counters are kept; raise a limit in `epic:` of `.nebuko/nebuko.yaml`). "
+            "Run `/nebuko run workflow --name epic` to dispatch again."
+        ),
+    }
+
+
 def _apply_dispatch_fields(
     wf_cmd: Optional[WorkflowCommand],
     step: Optional[str],
@@ -527,7 +603,35 @@ def resolve_config(
         trigger_body, consume_lane_flag=personal_lane or bool(is_bot)
     )
     if command_intent.kind == "personal_dispatch":
+        # Except on an epic: `/nebuko resume --personal` there lifts the stop on
+        # the epic itself (issue #1581), an engine-owned write like `/nebuko stop`
+        # — there is no run to hand to the personal lane.
+        resumed = (
+            _resolve_epic_resume(repo, issue_number)
+            if wf_cmd is not None and wf_cmd.action == "resume" and not is_bot
+            else None
+        )
+        if resumed is not None:
+            return resumed
         return {"SKIP_AGENT": "true", "REASON": "personal dispatch: handled by the personal lane"}
+
+    # /nebuko stop — human-only halt of an epic's dispatch (issue #1581). Like
+    # the circuit-breaker update it must short-circuit before the agent cascade,
+    # and the ``not is_bot`` gate keeps a bot from stopping its own chain.
+    if wf_cmd is not None and wf_cmd.action == "stop" and not is_bot:
+        return _resolve_epic_stop(repo, issue_number)
+
+    # /nebuko resume --personal on a halted epic reached through the personal
+    # repo's own run: same reset, keyed on that run's resolved target.
+    if (
+        wf_cmd is not None
+        and wf_cmd.action == "resume"
+        and not is_bot
+        and (personal_lane or wf_cmd.lane_flag == "personal")
+    ):
+        resumed = _resolve_epic_resume(repo, issue_number)
+        if resumed is not None:
+            return resumed
     # Lane stickiness (issue #1479) guards a comment that would run something
     # (a nebuko command or an agent trigger). The personal repo's own run is a
     # repository_dispatch: its actor is checked against the owner GitHub reports.
