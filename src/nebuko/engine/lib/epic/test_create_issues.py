@@ -5,9 +5,13 @@ from types import SimpleNamespace
 import pytest
 
 from nebuko.engine.lib.epic import create_issues as ci
+from nebuko.engine.lib.epic import region
+from nebuko.engine.lib.epic.artifacts import EpicDocLinks
+from nebuko.engine.lib.epic.state import EpicState
 from nebuko.engine.lib.epic.issues import ScanError, find_existing, marker
 from nebuko.engine.lib.github_client import ApiCallResult, CommentsFetchResult
 
+_real_recorded_docs = ci.recorded_docs
 REPO = "owner/repo"
 EPIC = 7
 BOT = "nebuko-bot"
@@ -78,6 +82,7 @@ def _bot_issue(number, task_id, *, epic=EPIC, author=BOT, pull=False):
 @pytest.fixture(autouse=True)
 def _no_bot_login_override(monkeypatch):
     monkeypatch.delenv("GH_BOT_LOGIN", raising=False)
+    monkeypatch.setattr(ci, "recorded_docs", lambda *a, **k: None)
 
 
 def _run_with(monkeypatch, transport, plan_text):
@@ -295,3 +300,34 @@ class TestEngineOwnedFacts:
 
         err = capsys.readouterr().err
         assert re.search(r"^plan digest: [0-9a-f]{64}$", err, re.M)
+
+
+class TestEpicDocs:
+    SHA = "a" * 40
+
+    def test_new_issue_bodies_link_the_docs_at_the_recorded_commit(self, monkeypatch):
+        bodies = []
+        plan = _plan_text([_task("T1")])
+        monkeypatch.setattr(ci, "read_plan", lambda *a, **k: ci.RecordedPlan(plan, BOT))
+        monkeypatch.setattr(ci, "find_existing", lambda *a, **k: {})
+        monkeypatch.setattr(
+            ci, "create_issue", lambda repo, title, body, **k: bodies.append(body) or {"number": 101}
+        )
+        docs = EpicDocLinks(repo=REPO, epic=EPIC, ref=self.SHA)
+
+        ci.run(REPO, EPIC, docs=docs)
+
+        assert f"blob/{self.SHA}/.nebuko/epics/{EPIC}/architecture.md" in bodies[0]
+        assert f"blob/{self.SHA}/.nebuko/epics/{EPIC}/tasks/T1-" in bodies[0]
+
+    def test_recorded_docs_reads_the_dashboard_and_is_none_without_docs(self, monkeypatch):
+        docs = EpicDocLinks(repo=REPO, epic=EPIC, ref=self.SHA)
+        state = EpicState(docs=docs)
+        monkeypatch.setattr(ci, "recorded_docs", _real_recorded_docs)
+        monkeypatch.setattr(
+            ci, "get_issue", lambda *a, **k: {"body": region.replace("", state)}
+        )
+        assert ci.recorded_docs(REPO, EPIC) == docs
+
+        monkeypatch.setattr(ci, "get_issue", lambda *a, **k: {"body": region.replace("", EpicState())})
+        assert ci.recorded_docs(REPO, EPIC) is None

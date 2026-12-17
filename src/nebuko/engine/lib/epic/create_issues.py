@@ -16,10 +16,12 @@ import re
 import sys
 from typing import Any, NamedTuple, Optional
 
+from nebuko.engine.lib.epic import region
+from nebuko.engine.lib.epic.artifacts import EpicDocLinks
 from nebuko.engine.lib.epic.issues import ScanError, build_body, find_existing, neutralise
 from nebuko.engine.lib.epic.plan import PlanInvalid, PlanTask, parse_plan, plan_digest, topo_order
 from nebuko.engine.lib.epic.target import add_target_args, resolve_target
-from nebuko.engine.lib.github_client import create_issue, fetch_issue_comments
+from nebuko.engine.lib.github_client import create_issue, fetch_issue_comments, get_issue
 from nebuko.engine.lib.prepare_comment import ANSWER_CONTINUATION_TOKEN
 from nebuko.engine.lib.replay import load_state_from_issue
 from nebuko.engine.lib.workflow_state.step_output_record import StepOutputRecord
@@ -104,10 +106,26 @@ def _dep_label(dep: str, refs: dict[str, Optional[str]], by_id: dict[str, PlanTa
     return f"{dep} ({by_id[dep].repo}, proposal, not created)"
 
 
+def recorded_docs(repo: str, number: int, *, transport: Any = None) -> Optional[EpicDocLinks]:
+    """The epic docs links recorded on the dashboard, or None when the epic has none."""
+    epic = get_issue(repo, number, transport=transport)
+    if epic is None:
+        raise LookupError(f"could not read epic {repo}#{number}")
+    state = region.extract(epic.get("body") or "")
+    return state.docs if state is not None else None
+
+
 def run(
-    repo: str, number: int, *, transport: Any = None
+    repo: str,
+    number: int,
+    *,
+    docs: Optional[EpicDocLinks] = None,
+    transport: Any = None,
 ) -> tuple[dict[str, Optional[str]], list[PlanTask]]:
     """Create the missing project-repo issues. Returns ``(refs, proposals)``.
+
+    ``docs`` (the epic's recorded document links) is written into each new issue body;
+    ``None`` leaves the bodies as they were before epic docs existed.
 
     Raises :class:`PlanInvalid` before any write when the plan is invalid, and
     :class:`ScanError` or :class:`IssueWriteError` when GitHub cannot be read or
@@ -136,7 +154,7 @@ def run(
         created = create_issue(
             repo,
             neutralise(task.title),
-            build_body(task, repo, number, dep_refs),
+            build_body(task, repo, number, dep_refs, docs),
             transport=transport,
         )
         if created is None or created.get("number") is None:
@@ -151,7 +169,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     try:
         repo, number = resolve_target(args)
-        refs, proposals = run(repo, number)
+        refs, proposals = run(repo, number, docs=recorded_docs(repo, number))
     except PlanInvalid as exc:
         print("epic create_issues: the plan is invalid; nothing was created:", file=sys.stderr)
         for error in exc.errors:

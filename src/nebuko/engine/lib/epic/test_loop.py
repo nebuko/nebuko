@@ -8,6 +8,7 @@ import pytest
 
 from nebuko.engine.lib.epic import loop as loop_mod
 from nebuko.engine.lib.epic import region
+from nebuko.engine.lib.epic.artifacts import EpicDocLinks
 from nebuko.engine.lib.epic.limits import EpicLimits, Totals
 from nebuko.engine.lib.epic.loop import LoopPlan, TaskResult, classify, plan_next, runnable
 from nebuko.engine.lib.epic.state import EpicState, EpicTask
@@ -428,3 +429,34 @@ def test_a_halted_epic_posts_no_notice(epic, monkeypatch):
 
     assert loop_mod.main([]) == 0
     assert fake.posted == []
+
+
+class TestEpicDocsPayload:
+    @staticmethod
+    def _state(docs=None):
+        task = EpicTask(id="T1", ref="owner/repo#12", title="Add the parser")
+        return EpicState(tasks=[task], docs=docs), task
+
+    def test_doc_links_are_none_without_recorded_docs(self):
+        state, _ = self._state()
+
+        assert loop_mod._doc_links(state) is None
+
+    def test_payload_carries_the_docs_and_the_task_file_when_recorded(self, monkeypatch):
+        monkeypatch.setattr(loop_mod, "_plan_link", lambda epic: "plan-link")
+        docs = EpicDocLinks(repo="owner/repo", epic=7, ref="c" * 40)
+        state, task = self._state(docs)
+
+        payload = loop_mod._payload(EpicRef("owner/repo", 7), state, task, 12)
+
+        assert payload["docs"] == {"repo": "owner/repo", "epic": 7, "ref": "c" * 40}
+        assert payload["task_file"] == "T1-add-the-parser.md"
+
+    def test_payload_without_docs_is_unchanged(self, monkeypatch):
+        monkeypatch.setattr(loop_mod, "_plan_link", lambda epic: "plan-link")
+        state, task = self._state()
+
+        payload = loop_mod._payload(EpicRef("owner/repo", 7), state, task, 12)
+
+        assert "docs" not in payload
+        assert "task_file" not in payload

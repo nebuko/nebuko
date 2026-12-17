@@ -69,6 +69,10 @@ DEFAULT_TIMEOUT = 120
 #: module — it mirrors ``handoff_store.HANDOFF_RELATIVE_PATH``.
 ENGINE_OWNED_PATHS = frozenset({".nebuko/handoff.md"})
 
+#: Directories whose files never join the run's branch. Epic documents are published
+#: to their own never-merged epic branch by ``epic.publish_docs`` (#1616).
+ENGINE_EXCLUDED_PREFIXES = (".nebuko/epics/",)
+
 
 def _repo_root() -> Optional[str]:
     """Checkout the git/gh commands must run in, or ``None`` for the process cwd.
@@ -805,7 +809,7 @@ def _dirty_paths() -> tuple[str, ...]:
     """Working-tree paths git reports, minus the engine-owned ones."""
     paths = []
     for path, _code in _status_entries():
-        if not path or path in ENGINE_OWNED_PATHS:
+        if not path or path in ENGINE_OWNED_PATHS or path.startswith(ENGINE_EXCLUDED_PREFIXES):
             continue
         paths.append(path)
     return tuple(paths)

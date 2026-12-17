@@ -10,7 +10,7 @@ same way it renders ``{{ target_facts }}``; a non-epic run renders nothing.
 from __future__ import annotations
 
 import logging
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 from nebuko.engine.lib.epic.artifacts import EpicDocLinks
 
@@ -80,12 +80,18 @@ def _docs_from_payload(docs_raw: Any) -> Optional[EpicDocLinks]:
         return None
 
 
-def from_payload(payload: Mapping[str, Any]) -> str:
+def from_payload(
+    payload: Mapping[str, Any],
+    *,
+    reader: Optional[Callable[[EpicDocLinks, Optional[str]], str]] = None,
+) -> str:
     """Render the epic context of a ``repository_dispatch`` payload, or ``""``.
 
     Reads the dispatch fields from ``client_payload``; a payload without both an
     ``epic`` and a ``task`` is not an epic child dispatch and renders to empty,
-    so the token stays safe in any workflow.
+    so the token stays safe in any workflow. When the payload carries epic ``docs``
+    and a ``reader`` is given, the reader's text (the document sections a child
+    receives) follows the link lines.
     """
     client = payload.get("client_payload")
     if not isinstance(client, Mapping):
@@ -103,4 +109,9 @@ def from_payload(payload: Mapping[str, Any]) -> str:
     plan_link = client.get("plan_link")
     docs_raw = client.get("docs")
     docs = _docs_from_payload(docs_raw)
-    return block(epic, task, str(plan_link) if plan_link else None, dep_refs, docs)
+    text = block(epic, task, str(plan_link) if plan_link else None, dep_refs, docs)
+    if docs is None or reader is None:
+        return text
+    task_file = str(client.get("task_file") or "") or None
+    content = reader(docs, task_file)
+    return f"{text}\n\n{content}" if content else text

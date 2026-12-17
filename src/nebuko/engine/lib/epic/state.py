@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from nebuko.engine.lib.epic.artifacts import EpicDocLinks
 from nebuko.engine.lib.epic.limits import Totals
 
 EPIC_STATE_VERSION = 1
@@ -51,6 +52,9 @@ class EpicState(BaseModel):
     limit_notified: bool = False
     # Legacy wake keys (#1568); the in-process loop no longer writes them.
     wakes: list[str] = Field(default_factory=list)
+    # The epic docs branch (#1616): links pinned to its commit, and its draft PR.
+    docs: EpicDocLinks | None = None
+    docs_pr: int | None = None
 
     def to_json(self) -> str:
         payload = self.model_dump(mode="json")
