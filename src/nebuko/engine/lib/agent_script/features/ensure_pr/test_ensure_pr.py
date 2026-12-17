@@ -464,6 +464,14 @@ class TestDirtyPaths(unittest.TestCase):
         ):
             self.assertEqual(_dirty_paths(), ("src/a.py",))
 
+    def test_epic_documents_are_never_committed_to_the_run_branch(self):
+        porcelain = _porcelain_z("?? .nebuko/epics/7/architecture.md\n?? .nebuko/epics/7/tasks/T1-a.md\n M src/a.py")
+        with patch(
+            "nebuko.engine.lib.agent_script.features.ensure_pr.ensure_pr._run_git",
+            return_value=porcelain,
+        ):
+            self.assertEqual(_dirty_paths(), ("src/a.py",))
+
 
 class TestEnsurePr(unittest.TestCase):
     """End-to-end behaviour of ensure_pr with subprocess mocked out."""

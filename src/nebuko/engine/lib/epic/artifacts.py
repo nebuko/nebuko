@@ -88,6 +88,14 @@ class EpicDocLinks(BaseModel):
         return f"https://github.com/{self.repo}/tree/{self.ref}/{folder}"
 
 
+class PublishedDocs(BaseModel):
+    """What a publish recorded: the docs branch, its draft PR and the links pinned to the commit."""
+
+    branch: str
+    pr: int
+    links: EpicDocLinks
+
+
 class EpicArtifacts:
     """Writes epic documents under ``<root>/.nebuko/epics/<epic>/`` and nowhere else."""
 
@@ -119,3 +127,31 @@ class EpicArtifacts:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         return target
+
+
+#: Section ids a child receives (format doc: sections 0-3 and 5a); shared with the validator.
+CHILD_DOC_SECTIONS: tuple[str, ...] = ("0", "1", "2", "3", "3.1", "5a")
+
+_SECTION_OPEN = re.compile(r"<!--\s*nebuko:section\b([^>]*?)-->")
+_SECTION_CLOSE = re.compile(r"<!--\s*/nebuko:section\s*-->")
+
+
+def extract_child_sections(text: str) -> str:
+    """The sections a child receives, selected by their ``<!-- nebuko:section <id> -->`` markers.
+
+    A section runs to its closing marker, the next opening marker, or the end of the text.
+    A document without any matching section is returned whole, so the child still gets it.
+    """
+    opens = list(_SECTION_OPEN.finditer(text))
+    kept: list[str] = []
+    for index, opened in enumerate(opens):
+        ids = opened.group(1).split()
+        if not ids or ids[0] not in CHILD_DOC_SECTIONS:
+            continue
+        end = opens[index + 1].start() if index + 1 < len(opens) else len(text)
+        body = text[opened.end() : end]
+        closed = _SECTION_CLOSE.search(body)
+        if closed is not None:
+            body = body[: closed.start()]
+        kept.append(body.strip())
+    return "\n\n".join(kept) if kept else text

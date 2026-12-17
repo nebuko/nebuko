@@ -99,3 +99,35 @@ def test_from_payload_with_malformed_docs_renders_without_links_and_warns(docs, 
     )
     assert "/blob/" not in text
     assert "malformed epic docs payload" in caplog.text
+
+
+def test_reader_text_follows_the_links_when_docs_are_present():
+    seen = []
+
+    def reader(docs, task_file):
+        seen.append((docs.ref, task_file))
+        return "SECTIONS"
+
+    payload = {
+        "client_payload": {
+            "epic": "owner/repo#7",
+            "task": "T1",
+            "docs": {"repo": "owner/repo", "epic": 7, "ref": "abc"},
+            "task_file": "T1-parser.md",
+        }
+    }
+
+    text = from_payload(payload, reader=reader)
+
+    assert "blob/abc/.nebuko/epics/7/architecture.md" in text
+    assert text.endswith("\n\nSECTIONS")
+    assert seen == [("abc", "T1-parser.md")]
+
+
+def test_without_docs_the_reader_is_never_called():
+    payload = {"client_payload": {"epic": "owner/repo#7", "task": "T1"}}
+
+    def reader(docs, task_file):
+        raise AssertionError("no docs, so no reader")
+
+    assert from_payload(payload, reader=reader) == from_payload(payload)

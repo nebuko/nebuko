@@ -30,6 +30,7 @@ from nebuko.engine.finalize import (
     SectionExtractionError,
     step_output_contract,
 )
+from nebuko.engine.lib.epic.doc_content import child_context
 from nebuko.engine.lib.epic.prompt_context import EPIC_CONTEXT_TOKEN, from_payload as render_epic_context
 from nebuko.engine.lib.loop_step import handed_over_state
 from nebuko.engine.lib.repo_resolution import resolve_repo
@@ -2906,13 +2907,16 @@ class Engine:
 
         An epic child dispatch carries the epic, its task, the plan link and the
         dependency refs in ``client_payload``; any other run renders the token
-        to empty, so the workflow stays usable outside the epic.
+        to empty, so the workflow stays usable outside the epic. An epic with
+        docs also gets the document text the child reads (#1616).
         """
         if EPIC_CONTEXT_TOKEN not in step_prompt:
             return step_prompt
         trigger = self._get(resolved, _TRIGGER_KEY)
         payload = trigger.payload if isinstance(trigger, Trigger) else {}
-        return step_prompt.replace(EPIC_CONTEXT_TOKEN, render_epic_context(payload))
+        return step_prompt.replace(
+            EPIC_CONTEXT_TOKEN, render_epic_context(payload, reader=child_context)
+        )
 
     def _render_step_output(self, resolved: Any) -> str:
         """The declared step-output section prompt block (issue #973).

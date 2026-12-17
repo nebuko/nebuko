@@ -33,10 +33,12 @@ from pydantic import BaseModel
 
 from nebuko.engine.lib.epic import region
 from nebuko.engine.lib.epic.apply import EpicWriteError
+from nebuko.engine.lib.epic.artifacts import EpicDocLinks
 from nebuko.engine.lib.epic.collect import collect_status
 from nebuko.engine.lib.epic.issues import neutralise
 from nebuko.engine.lib.epic.limits import EpicLimits, Totals, fold_child_totals, reached
 from nebuko.engine.lib.epic.prompt_context import PLAN_NOT_RECORDED
+from nebuko.engine.lib.epic.render_plan import task_file_name
 from nebuko.engine.lib.epic.state import EpicState, EpicTask, TaskState
 from nebuko.engine.lib.epic.target import EpicRef, add_target_args, resolve_target
 from nebuko.engine.lib.github_client import (
@@ -530,11 +532,16 @@ def _child_command(resume_state) -> str:
     return f"{CHILD_START} --step {step}"
 
 
+def _doc_links(state: EpicState) -> Optional[EpicDocLinks]:
+    """The epic docs links the dashboard records, or None when the epic has no docs (Q2)."""
+    return state.docs
+
+
 def _payload(
     epic: EpicRef, state: EpicState, task: EpicTask, issue: int, command: str = CHILD_START
 ) -> dict:
     """The synthetic dispatch payload: the child's command plus its epic context block."""
-    return {
+    payload = {
         "prompt_body": command,
         "actor": epic.repo.split("/", 1)[0],
         "epic": str(epic),
@@ -544,6 +551,11 @@ def _payload(
         "plan_link": _plan_link(epic),
         "dep_refs": [_dep_ref(state, dep) for dep in task.depends_on],
     }
+    docs = _doc_links(state)
+    if docs is not None:
+        payload["docs"] = docs.model_dump(mode="json")
+        payload["task_file"] = task_file_name(task)
+    return payload
 
 
 def _child_env(

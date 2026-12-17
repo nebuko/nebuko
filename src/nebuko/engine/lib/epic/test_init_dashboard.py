@@ -4,6 +4,8 @@ import re
 import pytest
 
 from nebuko.engine.lib.epic import apply, collect, init_dashboard
+from nebuko.engine.lib.epic.artifacts import EpicDocLinks
+from nebuko.engine.lib.epic.state import EpicState
 from nebuko.engine.lib.epic.create_issues import RecordedPlan
 from nebuko.engine.lib.epic import region
 from nebuko.engine.lib.epic.plan import PlanInvalid
@@ -140,3 +142,38 @@ class TestInitDashboard:
         assert by_id["T3"]["kind"] == "proposal"
         assert by_id["T3"]["status"] == "not_tracked"
         assert all(row["status"] != "invalid_ref" for row in status["refs"])
+
+
+class TestRecordsDocs:
+    DOCS = EpicDocLinks(repo=REPO, epic=EPIC, ref="d" * 40)
+
+    @staticmethod
+    def _patch_dashboard_write(monkeypatch, st):
+        def fake_update(repo, number, body, *args, **kwargs):
+            st["writes"] += 1
+            st["body"] = body
+            return True
+
+        monkeypatch.setattr(init_dashboard, "update_issue_body", fake_update)
+
+    def test_docs_and_their_pr_are_stored_on_the_dashboard(self, store, monkeypatch):
+        self._patch_dashboard_write(monkeypatch, store)
+
+        init_dashboard.run(REPO, EPIC, docs=self.DOCS, docs_pr=12)
+
+        state = region.extract(store["body"])
+        assert state.docs == self.DOCS
+        assert state.docs_pr == 12
+
+    def test_recording_is_idempotent_and_runs_when_no_row_is_missing(self, store, monkeypatch):
+        self._patch_dashboard_write(monkeypatch, store)
+        init_dashboard.run(REPO, EPIC, docs=self.DOCS, docs_pr=12)
+        writes = store["writes"]
+
+        ops = init_dashboard.run(REPO, EPIC, docs=self.DOCS, docs_pr=12)
+
+        assert ops == []
+        assert store["writes"] == writes
+
+    def test_state_written_before_docs_existed_still_parses(self):
+        assert EpicState.from_json('{"v":1,"tasks":[]}').docs is None
