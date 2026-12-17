@@ -58,7 +58,7 @@ agents:
     prompt_file: "defaults/prompts/architect.md"
     skills:
       - inject: ["call-agent", "planning", "complexity", "posting-contract"]
-    tools: ["think", "finish", "finalize", "complexity_review", "fetch_comment_bodies"]
+    tools: ["think", "finish", "finalize", "complexity_review", "fetch_comment_bodies", "write_epic_doc"]
     complexity_overrides:
       low:
         model: "${llms.claude-sonnet}"

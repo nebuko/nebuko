@@ -53,6 +53,7 @@ KNOWN_TOOLS_EXPECTED = frozenset(
         "complexity_review",
         "fetch_comment_bodies",
         "handoff",
+        "write_epic_doc",
     }
 )
 

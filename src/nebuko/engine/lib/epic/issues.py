@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any
+from typing import Any, Optional
 
+from nebuko.engine.lib.epic.artifacts import EpicDocLinks
 from nebuko.engine.lib.epic.plan import PlanTask
+from nebuko.engine.lib.epic.render_plan import task_file_name
 from nebuko.engine.lib.github_client import get_issue, list_issues
 
 PAGE_SIZE = 100
@@ -39,11 +41,24 @@ def neutralise(text: str) -> str:
     return text.replace("@", "@​").replace("/nebuko", "/​nebuko")
 
 
-def build_body(task: PlanTask, repo: str, epic: int, dep_refs: list[str]) -> str:
-    """The task body neutralised, then the epic back-link, dependencies and marker."""
+def build_body(
+    task: PlanTask,
+    repo: str,
+    epic: int,
+    dep_refs: list[str],
+    docs: Optional[EpicDocLinks] = None,
+) -> str:
+    """The task body neutralised, then the epic back-link, dependencies, epic docs and marker.
+
+    ``docs`` (the epic's document links) adds the architecture and this task's file; ``None``
+    leaves the body unchanged.
+    """
     lines = [neutralise(task.body), "", f"Part of {repo}#{epic}"]
     if dep_refs:
         lines.append(f"Depends on: {', '.join(dep_refs)}")
+    if docs is not None:
+        lines.append(f"Epic architecture: {docs.blob_url('architecture.md')}")
+        lines.append(f"Epic task file: {docs.blob_url(f'tasks/{task_file_name(task)}')}")
     lines.extend(["", marker(repo, epic, task.id)])
     return "\n".join(lines)
 

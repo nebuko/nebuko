@@ -69,6 +69,7 @@ ENGINE_TOOL_NAMES = frozenset(
         "complexity_review",
         "fetch_comment_bodies",
         "report_scaffold_branch",
+        "write_epic_doc",
     }
 )
 

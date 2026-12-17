@@ -42,13 +42,19 @@ steps:
       {{ target_facts }}
 
       Then emit the `epic_plan` section: one `<epicPlan>` JSON block, the machine-readable artifact
-      the engine turns into issues after the human approves it:
+      the engine turns into issues after the human approves it. Wrap it in `<details>` with a readable
+      summary line, so the reader sees the plan first and the JSON stays collapsed:
+      <details>
+      <summary>Epic plan: machine-readable JSON (N tasks)</summary>
+
       <epicPlan>
       {"epic": N, "tasks": [
         {"id": "T1", "repo": "owner/repo", "title": "…", "body": "…problem, acceptance criteria…",
          "depends_on": [], "complexity": "medium"}
       ]}
       </epicPlan>
+
+      </details>
       Rules: IDs are stable and unique (T1, T2, …); `depends_on` names only existing IDs and must not
       form a cycle; `epic` and `repo` may be omitted (the engine uses the target epic and the project
       repo), and a given `epic` must be the target epic; `title` and `body` are copied verbatim into
@@ -57,7 +63,8 @@ steps:
 
       End with `finalize(turn_outcome={appreciation:'approved', complexity:…})` on the same turn.
       Never `hold` on this gated step. The `epic_plan` validator refuses the turn until the block is valid;
-      the error names the problem, so fix it and call `finalize` again.
+      the error names the problem, so fix it and call `finalize` again. Keep the `<epicPlan>` block
+      exactly as specified, inside the `<details>` wrapper.
     output:
       fields:
         - name: plan
