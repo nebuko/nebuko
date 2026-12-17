@@ -12,6 +12,7 @@ implementation, two transports, never a copy.
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Optional
 
@@ -155,6 +156,7 @@ class EngineToolServer:
             self._complexity_review,
             self._fetch_comment_bodies,
             self._report_scaffold_branch,
+            self._write_epic_doc,
         ]
 
     # ── handlers ─────────────────────────────────────────────────
@@ -245,7 +247,26 @@ class EngineToolServer:
             is_error=bool(getattr(observation, "is_error", False)),
         )
 
+    async def _write_epic_doc(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Write one epic document into the run's epic folder (epic-plan only)."""
+        from nebuko.engine.lib.agent_script.features.epic_doc_tool.epic_doc_tool import (  # noqa: PLC0415
+            write_epic_doc,
+        )
+
+        path, content = args.get("path"), args.get("content")
+        if not isinstance(path, str) or not isinstance(content, str):
+            return _text("write_epic_doc rejected: path and content must be strings", is_error=True)
+        try:
+            text = write_epic_doc(path, content, root=self._workspace())
+        except (ValueError, OSError) as exc:
+            return _text(f"write_epic_doc rejected: {exc}", is_error=True)
+        return _text(text)
+
     # ── helpers ──────────────────────────────────────────────────
+    def _workspace(self) -> Optional[Path]:
+        workspace = getattr(self.agent_context, "workspace", None)
+        return Path(str(workspace)) if workspace else None
+
     def _run_id(self) -> str:
         return str(getattr(self.agent_context, "id", "default"))
 
@@ -314,6 +335,18 @@ class EngineToolServer:
                 "report_scaffold_branch",
                 "Report the pushed scaffold feature branch ref.",
                 {"type": "object", "properties": {}},
+            ),
+            (
+                "write_epic_doc",
+                "Write one document of the epic (architecture, plan files) to the epic branch. Epic-plan workflow only.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "content": {"type": "string"},
+                    },
+                    "required": ["path", "content"],
+                },
             ),
         ]
 

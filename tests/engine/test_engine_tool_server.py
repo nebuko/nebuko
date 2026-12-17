@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -52,7 +53,7 @@ def test_finalize_sink_reset_clears_the_result():
 def test_engine_tool_server_exposes_finalize_with_schema():
     sink = _sink()
     handlers = _server(sink).handlers()
-    assert len(handlers) == 5
+    assert len(handlers) == 6
     result = asyncio.run(
         handlers[0]({"report": "r", "turn_outcome": {"appreciation": "rejected"}})
     )
@@ -66,6 +67,27 @@ def test_engine_tool_server_finalize_error_is_returned_to_the_agent():
     result = asyncio.run(handler({"report": "r", "turn_outcome": {}}))
     assert result["is_error"] is True
     assert "finalize rejected" in result["content"][0]["text"]
+
+
+def test_engine_tool_server_writes_epic_docs_through_the_scoped_writer(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKFLOW_NAME", "epic-plan")
+    monkeypatch.setenv("ISSUE_NUMBER", "7")
+    sink = _sink()
+    server = EngineToolServer(
+        role_name="architect",
+        agent_cfg=None,
+        agent_context=SimpleNamespace(workspace=str(tmp_path)),
+        sink=sink,
+    )
+    handler = server.handlers()[5]
+    written = asyncio.run(handler({"path": "architecture.md", "content": "# Arch"}))
+    assert "is_error" not in written
+    assert (tmp_path / ".nebuko/epics/7/architecture.md").read_text() == "# Arch"
+
+    refused = asyncio.run(handler({"path": "../escape.md", "content": "x"}))
+    assert refused["is_error"] is True
+    assert "write_epic_doc rejected" in refused["content"][0]["text"]
+    assert "write_epic_doc" in [name for name, _, _ in EngineToolServer.tool_specs()]
 
 
 def _walk(node):

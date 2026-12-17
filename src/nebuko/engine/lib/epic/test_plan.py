@@ -7,9 +7,11 @@ import json
 import pytest
 
 from nebuko.engine.lib.epic.plan import (
+    BLOCK_PATTERN,
     EpicPlan,
     PlanInvalid,
     parse_plan,
+    plan_digest,
     topo_order,
     validate_epic_plan,
 )
@@ -41,6 +43,17 @@ VALID = _text(
         _task("T3", repo="other/repo", depends_on=["T1", "T2"]),
     ]
 )
+
+
+def test_epic_plan_collapsed_in_details_still_parses():
+    text = (
+        "Architecture prose.\n\n<details>\n<summary>Epic plan: machine-readable JSON (1 task)</summary>\n\n"
+        '<epicPlan>{"tasks": [{"id": "T1", "repo": "owner/repo", "title": "t", "body": "b"}]}</epicPlan>'
+        "\n\n</details>"
+    )
+    assert BLOCK_PATTERN.search(text) is not None
+    assert parse_plan(text).tasks[0].id == "T1"
+    assert plan_digest(text) is not None
 
 
 def test_valid_plan_is_parsed():

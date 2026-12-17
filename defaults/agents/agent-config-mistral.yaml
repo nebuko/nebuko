@@ -56,7 +56,7 @@ agents:
     skills:
       - inject: ["call-agent", "planning"]
       - discover: ["complexity", "posting-contract"]
-    tools: ["finish", "finalize", "complexity_review", "fetch_comment_bodies"]
+    tools: ["finish", "finalize", "complexity_review", "fetch_comment_bodies", "write_epic_doc"]
     complexity_overrides:
       low:
         model: "${llms.mistral-large-4}"

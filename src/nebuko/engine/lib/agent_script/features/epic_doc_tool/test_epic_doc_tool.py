@@ -1,0 +1,81 @@
+"""write_epic_doc: workflow and epic guards, path scope, SDK tool spec (epic artifacts)."""
+
+import pytest
+
+from nebuko.engine.lib.agent_script.features.epic_doc_tool import (
+    EpicDocRefused,
+    WriteEpicDocAction,
+    WriteEpicDocExecutor,
+    WriteEpicDocTool,
+    write_epic_doc,
+)
+from nebuko.engine.lib.agent_script.sub_domains.tool_resolution.tool_resolution import (
+    resolve_toolset,
+)
+
+GOOD_ENV = {"WORKFLOW_NAME": "epic-plan", "ISSUE_NUMBER": "7"}
+
+
+def test_writes_into_the_epic_folder_of_the_issue(tmp_path):
+    text = write_epic_doc("architecture.md", "# A", root=tmp_path, environ=GOOD_ENV)
+    assert text == "Epic doc written: .nebuko/epics/7/architecture.md"
+    assert (tmp_path / ".nebuko/epics/7/architecture.md").read_text() == "# A"
+
+
+@pytest.mark.parametrize("workflow", ["default", "dev-review-loop", "", None])
+def test_refuses_outside_the_epic_plan_workflow(tmp_path, workflow):
+    env = {"ISSUE_NUMBER": "7"}
+    if workflow is not None:
+        env["WORKFLOW_NAME"] = workflow
+    with pytest.raises(EpicDocRefused, match="epic-plan"):
+        write_epic_doc("architecture.md", "# A", root=tmp_path, environ=env)
+    assert not (tmp_path / ".nebuko").exists()
+
+
+@pytest.mark.parametrize("issue", [None, "", "abc", "0", "-3", "７"])
+def test_refuses_without_a_known_epic_number(tmp_path, issue):
+    env = {"WORKFLOW_NAME": "epic-plan"}
+    if issue is not None:
+        env["ISSUE_NUMBER"] = issue
+    with pytest.raises(EpicDocRefused, match="ISSUE_NUMBER"):
+        write_epic_doc("architecture.md", "# A", root=tmp_path, environ=env)
+    assert not (tmp_path / ".nebuko").exists()
+
+
+def test_rejects_paths_outside_the_scope(tmp_path):
+    with pytest.raises(ValueError):
+        write_epic_doc("../../escape.md", "x", root=tmp_path, environ=GOOD_ENV)
+    assert not (tmp_path / "escape.md").exists()
+
+
+def test_executor_returns_a_correctable_error_observation(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKFLOW_NAME", "default")
+    monkeypatch.setenv("ISSUE_NUMBER", "7")
+    observation = WriteEpicDocExecutor(root=tmp_path)(
+        WriteEpicDocAction(path="architecture.md", content="x")
+    )
+    assert observation.is_error
+    assert "rejected" in observation.text
+
+
+def test_executor_writes_under_the_run_workspace(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKFLOW_NAME", "epic-plan")
+    monkeypatch.setenv("ISSUE_NUMBER", "7")
+    observation = WriteEpicDocExecutor(root=tmp_path)(
+        WriteEpicDocAction(path="tasks/T1-a.md", content="task")
+    )
+    assert not observation.is_error
+    assert (tmp_path / ".nebuko/epics/7/tasks/T1-a.md").read_text() == "task"
+
+
+def test_tool_is_named_write_epic_doc_and_takes_no_parameters():
+    assert WriteEpicDocTool.name == "write_epic_doc"
+    (tool,) = WriteEpicDocTool.create()
+    assert tool.name == "write_epic_doc"
+    with pytest.raises(ValueError):
+        WriteEpicDocTool.create(unexpected=True)
+
+
+def test_resolve_toolset_serves_write_epic_doc():
+    resolved = resolve_toolset(["write_epic_doc"], "architect")
+    assert [tool.name for tool in resolved.sdk_tools] == ["write_epic_doc"]

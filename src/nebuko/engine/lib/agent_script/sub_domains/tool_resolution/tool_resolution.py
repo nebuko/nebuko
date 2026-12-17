@@ -49,6 +49,7 @@ _SCAFFOLD_BRANCH_TOOL_NAME = "ScaffoldBranchReportTool"
 _COMPLEXITY_REVIEW_TOOL_NAME = "ComplexityReviewTool"
 _HANDOFF_TOOL_NAME = "HandoffTool"
 _FETCH_COMMENT_BODIES_TOOL_NAME = "fetch_comment_bodies"
+_WRITE_EPIC_DOC_TOOL_NAME = "write_epic_doc"
 
 
 @dataclass(frozen=True)
@@ -249,6 +250,25 @@ def _ensure_handoff_tool_registered() -> None:
 
 # Module-level guard: register_tool logs a warning on re-registration, so in
 # long-lived processes (or repeated test runs) we register only once.
+_write_epic_doc_tool_registered = False
+
+
+def _ensure_write_epic_doc_tool_registered() -> None:
+    """Register the ``write_epic_doc`` ToolDefinition with the SDK registry.
+
+    Idempotent — safe to call on every agent run.
+    """
+    global _write_epic_doc_tool_registered
+    if _write_epic_doc_tool_registered:
+        return
+    from nebuko.engine.lib.agent_script.features.epic_doc_tool import WriteEpicDocTool
+
+    register_tool(WriteEpicDocTool.name, WriteEpicDocTool)
+    _write_epic_doc_tool_registered = True
+
+
+# Module-level guard: register_tool logs a warning on re-registration, so in
+# long-lived processes (or repeated test runs) we register only once.
 _fetch_comment_bodies_tool_registered = False
 
 
@@ -357,6 +377,9 @@ def resolve_toolset(
         elif tool_name == "handoff":
             _ensure_handoff_tool_registered()
             sdk_tools.append(Tool(name=_HANDOFF_TOOL_NAME))
+        elif tool_name == "write_epic_doc":
+            _ensure_write_epic_doc_tool_registered()
+            sdk_tools.append(Tool(name=_WRITE_EPIC_DOC_TOOL_NAME))
         elif tool_name == "fetch_comment_bodies":
             _ensure_fetch_comment_bodies_tool_registered()
             sdk_tools.append(
