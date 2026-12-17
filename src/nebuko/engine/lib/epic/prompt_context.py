@@ -9,9 +9,12 @@ same way it renders ``{{ target_facts }}``; a non-epic run renders nothing.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Mapping, Optional, Sequence
 
 from nebuko.engine.lib.epic.artifacts import EpicDocLinks
+
+logger = logging.getLogger(__name__)
 
 #: Prompt token the epic child workflow writes where its epic context belongs.
 EPIC_CONTEXT_TOKEN = "{{ epic_context }}"
@@ -62,6 +65,21 @@ def block(
     return "\n".join(lines)
 
 
+def _docs_from_payload(docs_raw: Any) -> Optional[EpicDocLinks]:
+    """The payload's ``docs`` links, or ``None`` when absent or malformed.
+
+    A malformed ``docs`` value must not break the child prompt: the epic context
+    still renders, just without the document links.
+    """
+    if not docs_raw:
+        return None
+    try:
+        return EpicDocLinks.model_validate(docs_raw)
+    except ValueError as exc:
+        logger.warning("ignoring malformed epic docs payload; rendering without doc links: %s", exc)
+        return None
+
+
 def from_payload(payload: Mapping[str, Any]) -> str:
     """Render the epic context of a ``repository_dispatch`` payload, or ``""``.
 
@@ -84,5 +102,5 @@ def from_payload(payload: Mapping[str, Any]) -> str:
     )
     plan_link = client.get("plan_link")
     docs_raw = client.get("docs")
-    docs = EpicDocLinks.model_validate(docs_raw) if docs_raw else None
+    docs = _docs_from_payload(docs_raw)
     return block(epic, task, str(plan_link) if plan_link else None, dep_refs, docs)

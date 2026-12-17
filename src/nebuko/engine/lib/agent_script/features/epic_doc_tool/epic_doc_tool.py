@@ -1,7 +1,7 @@
 """write_epic_doc tool: the architect's path-scoped write into the epic folder (epic artifacts).
 
 Only the ``epic-plan`` workflow may write, and only into the epic the run is for
-(``ISSUE_NUMBER``). A normal run that wrote ``.nebuko/epics/<n>/`` would ship those docs
+(``TARGET_NUMBER``, the issue the workflow runs against). A normal run that wrote ``.nebuko/epics/<n>/`` would ship those docs
 on a feature branch that gets merged, so the refusal is enforced here, for every transport.
 """
 
@@ -21,6 +21,7 @@ from pydantic import Field
 from rich.text import Text
 
 from nebuko.engine.lib.epic.artifacts import EpicArtifacts
+from nebuko.engine.lib.run_context import target_number_from_env
 
 EPIC_PLAN_WORKFLOW = "epic-plan"
 
@@ -38,7 +39,7 @@ def write_epic_doc(
 ) -> str:
     """Write one epic doc for this run and return the confirmation text.
 
-    ``root`` is the checkout (default: the current directory); ``environ`` defaults to
+    ``root`` is the run's checkout and must be known; ``environ`` defaults to
     ``os.environ``. Raises :class:`EpicDocRefused` or :class:`ArtifactPathError` (both
     ``ValueError``) when the write is not allowed.
     """
@@ -49,11 +50,13 @@ def write_epic_doc(
             f"write_epic_doc is only available in the '{EPIC_PLAN_WORKFLOW}' workflow "
             f"(this run is '{workflow or 'unset'}')"
         )
-    raw = env.get("ISSUE_NUMBER", "").strip()
-    if not (raw.isascii() and raw.isdigit()) or int(raw) == 0:
-        raise EpicDocRefused("the epic number is unknown: ISSUE_NUMBER is missing or not a number")
-    epic = int(raw)
-    EpicArtifacts(root if root is not None else Path.cwd(), epic).write(path, content)
+    raw = (env.get("TARGET_NUMBER") or "").strip()
+    epic = target_number_from_env(env) if raw.isascii() else None
+    if not epic:
+        raise EpicDocRefused("the epic number is unknown: TARGET_NUMBER is missing or not a number")
+    if root is None:
+        raise EpicDocRefused("the run's workspace is unknown, so the epic doc cannot be placed")
+    EpicArtifacts(root, epic).write(path, content)
     return f"Epic doc written: .nebuko/epics/{epic}/{PurePosixPath(path).as_posix()}"
 
 

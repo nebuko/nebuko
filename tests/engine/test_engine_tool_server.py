@@ -71,7 +71,7 @@ def test_engine_tool_server_finalize_error_is_returned_to_the_agent():
 
 def test_engine_tool_server_writes_epic_docs_through_the_scoped_writer(tmp_path, monkeypatch):
     monkeypatch.setenv("WORKFLOW_NAME", "epic-plan")
-    monkeypatch.setenv("ISSUE_NUMBER", "7")
+    monkeypatch.setenv("TARGET_NUMBER", "7")
     sink = _sink()
     server = EngineToolServer(
         role_name="architect",
