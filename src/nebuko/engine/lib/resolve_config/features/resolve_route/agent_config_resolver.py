@@ -269,7 +269,9 @@ class PersonalSnapshot:
         layer: ``"personal"`` when ``config_name`` is in ``agents``,
             ``"shipped"`` when it is not, ``None`` without a name.
         secret_names: ``api_token_env`` names the ``config_name`` config needs.
-        manifest_ignored: Manifest keys other than ``agent_config``, sorted.
+        manifest_ignored: Manifest keys the run does not read, sorted.
+        max_run_time: The manifest's raw ``max_run_time`` (validated by the driver), or ``None``.
+        max_run_steps: The manifest's raw ``max_run_steps``, or ``None``.
         note: Why part of the personal repo was skipped, or ``None``.
     """
 
@@ -279,6 +281,8 @@ class PersonalSnapshot:
     layer: Optional[str]
     secret_names: tuple[str, ...]
     manifest_ignored: tuple[str, ...] = ()
+    max_run_time: object = None
+    max_run_steps: object = None
     note: Optional[str] = None
 
     def in_agents_dir(self, path: str | Path) -> bool:
@@ -309,6 +313,8 @@ class PersonalSnapshot:
                 "layer": self.layer,
                 "secret_names": list(self.secret_names),
                 "manifest_ignored": list(self.manifest_ignored),
+                "max_run_time": self.max_run_time,
+                "max_run_steps": self.max_run_steps,
                 "note": self.note,
             },
             sort_keys=True,
@@ -324,6 +330,8 @@ class PersonalSnapshot:
             layer=data.get("layer"),
             secret_names=tuple(data.get("secret_names") or ()),
             manifest_ignored=tuple(data.get("manifest_ignored") or ()),
+            max_run_time=data.get("max_run_time"),
+            max_run_steps=data.get("max_run_steps"),
             note=data.get("note"),
         )
 
@@ -342,6 +350,8 @@ def resolve_personal_snapshot(workspace: Path) -> Optional[PersonalSnapshot]:
     notes: list[str] = []
     config_name: Optional[str] = None
     ignored: tuple[str, ...] = ()
+    max_run_time: object = None
+    max_run_steps: object = None
     manifest = root / ".nebuko" / "nebuko.yaml"
     if manifest.is_file():
         try:
@@ -350,7 +360,10 @@ def resolve_personal_snapshot(workspace: Path) -> Optional[PersonalSnapshot]:
                 raise ValueError("must contain a YAML mapping")
             name = raw.get("agent_config")
             config_name = name.strip() if isinstance(name, str) and name.strip() else None
-            ignored = tuple(sorted(str(key) for key in raw if key != "agent_config"))
+            read = ("agent_config", "max_run_time", "max_run_steps")
+            ignored = tuple(sorted(str(key) for key in raw if key not in read))
+            max_run_time = raw.get("max_run_time")
+            max_run_steps = raw.get("max_run_steps")
         except (OSError, ValueError, yaml.YAMLError) as exc:
             notes.append(f"unreadable personal manifest ({exc})")
 
@@ -384,6 +397,8 @@ def resolve_personal_snapshot(workspace: Path) -> Optional[PersonalSnapshot]:
         layer=layer,
         secret_names=secret_names,
         manifest_ignored=ignored,
+        max_run_time=max_run_time,
+        max_run_steps=max_run_steps,
         note="; ".join(notes) or None,
     )
 

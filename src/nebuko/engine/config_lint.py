@@ -52,6 +52,7 @@ _RULE_UNKNOWN_BACKEND = "C9-unknown-backend"
 _RULE_BACKEND_TOOL = "C10-backend-tool"
 _RULE_SKILLS_DISCOVER = "C11-skills-discover"
 _RULE_CLAUDE_CREDENTIALS = "C12-claude-credentials"
+_RULE_RUN_LIMITS = "C13-run-limits"
 
 RULE_SEVERITY: dict[str, str] = {
     _RULE_SCHEMA: _SEVERITY_ERROR,
@@ -66,6 +67,7 @@ RULE_SEVERITY: dict[str, str] = {
     _RULE_BACKEND_TOOL: _SEVERITY_ERROR,
     _RULE_SKILLS_DISCOVER: _SEVERITY_ERROR,
     _RULE_CLAUDE_CREDENTIALS: _SEVERITY_ERROR,
+    _RULE_RUN_LIMITS: _SEVERITY_ERROR,
 }
 
 # Canonical tool names accepted at run time. Source of truth:
@@ -490,6 +492,33 @@ class ConfigLinter:
         if self._strict:
             return [_promote_to_error(issue) for issue in issues]
         return issues
+
+    def lint_manifest(self, path: Path) -> list[LintIssue]:
+        """C13: ``max_run_time`` and ``max_run_steps`` in the repo manifest must parse.
+
+        Only these two keys are reported; the manifest's other keys are not linted here.
+        """
+        _ensure_runtime()
+        from nebuko.engine.models import NebukoManifest
+
+        raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        if not isinstance(raw, dict):
+            return []
+        try:
+            NebukoManifest.model_validate(raw)
+        except ValidationError as exc:
+            return [
+                _make_issue(
+                    _RULE_RUN_LIMITS,
+                    detail["msg"],
+                    f"{path.name}: {detail['loc'][0]}",
+                    "Use 0, a number of seconds, or a duration such as 30m or 5h "
+                    "(max_run_steps: a count, 0 for no cap)",
+                )
+                for detail in exc.errors()
+                if detail["loc"] and detail["loc"][0] in ("max_run_time", "max_run_steps")
+            ]
+        return []
 
     def lint_all(self, paths: list[Path]) -> list[LintIssue]:
         """Run :meth:`lint` over every path and concatenate the issues."""

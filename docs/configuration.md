@@ -21,11 +21,40 @@ engine.
 | `circuit_breaker_threshold` | `CIRCUIT_BREAKER_THRESHOLD` | | Agent calls allowed per issue. |
 | `history_comment_count` | `HISTORY_COMMENT_COUNT` | | Comments read as history. |
 | `pin_comment` | `PIN_COMMENT` | `false` | Pin the bot's comment. |
+| `max_run_time` | `WORKFLOW_WALL_CLOCK_S` (seconds) | about 30 min (`3000` s) | Longest single-job run, see [Run limits](#run-limits-max_run_time-and-max_run_steps). `30m`, `5h`, `90m`, seconds, or `0` (no Nebuko limit). |
+| `max_run_steps` | `WORKFLOW_MAX_STEPS` | `6` | Most steps a single-job run starts; `0` for no cap. |
 | `epic` | none | see below | Autonomous epic budget: `autonomous` (`false`), `max_child_runs` (`20`), `max_agent_turns` (`400`), `max_cost_usd` (none = no ceiling, read from recorded run metrics), plus the per-task caps `max_attempts_per_task` (`5`) and `max_review_rounds` (`4`). See [`docs/epic-workflow.md`](epic-workflow.md). |
 | `features.secret_scan` | | `false` | Opt-in secret scanning. |
 
 Precedence is explicit env or workflow input, then the manifest, then the
 built-in default. An empty input counts as unset.
+
+## Run limits (`max_run_time` and `max_run_steps`)
+
+Both keys bound a single-job user-repo run (see
+[`docs/claude-code.md`](claude-code.md#single-job-user-repo-runs)).
+
+- `max_run_time` accepts `30m`, `5h`, `90m`, `45s`, a number of seconds, or `0`.
+  `0` means Nebuko sets no run-time limit: the run then stops only on a gate, a
+  hold, the terminal step, a new human comment, the step cap, or the runner's job
+  timeout. Unset, it is 3000 s, so a run stops after about 30 minutes.
+- `max_run_steps` is a step count; `0` means no cap. Unset, it is 6.
+- Precedence: the env vars (`WORKFLOW_WALL_CLOCK_S`, `WORKFLOW_MAX_STEPS`, kept for
+  compatibility) > the personal repo's `.nebuko/nebuko.yaml` (personal-lane runs
+  only; it is per user and does not change other users' runs) > this repo's
+  manifest > the default. An env value of `0` means no limit.
+- A value the driver cannot read is a lint error in this manifest (`lint-config`
+  reports rule `C13-run-limits`). In the personal manifest it is logged and the next
+  layer is used, because nothing lints the personal repo.
+- The runner's job limit caps every run. On GitHub-hosted runners a job is killed at
+  6 h, so Nebuko starts a step only if it finishes at least 10 min before that
+  (`WORKFLOW_JOB_CEILING_S` overrides the ceiling, for self-hosted runners). A value
+  above the job's `timeout-minutes` has no effect beyond that timeout.
+- Token life: the org token lasts one hour. A run longer than that may fail
+  mid-step with a 401. Until token refresh between steps lands (#1635), a value
+  above one hour (or `0`) is accepted, but the run logs a warning and posts it once,
+  in its first notice: `max_run_time … exceeds the token life`. The expired-token
+  check before each step still stops the run cleanly between steps.
 
 ## Script steps read the committed manifest
 

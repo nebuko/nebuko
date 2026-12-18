@@ -33,6 +33,7 @@ RULE_SEVERITY_EXPECTED = {
     "C10-backend-tool": "error",
     "C11-skills-discover": "error",
     "C12-claude-credentials": "error",
+    "C13-run-limits": "error",
 }
 
 FILE_RULES = ("C4-prompt-file", "C5-skill-file")
@@ -256,7 +257,8 @@ class TestRuleScenarios:
 
     def test_multi_error_covers_every_rule(self):
         rules = {issue.rule for issue in _lint("multi_error.yaml")}
-        assert set(RULE_SEVERITY_EXPECTED) <= rules
+        # C13 reads the repo manifest, not an agent config, so no agent fixture hits it.
+        assert set(RULE_SEVERITY_EXPECTED) - {"C13-run-limits"} <= rules
 
     def test_lint_all_concatenates_per_file_issues(self):
         issues = ConfigLinter().lint_all(

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -83,7 +84,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_USAGE
 
     try:
-        issues = ConfigLinter(strict=args.strict).lint_all(targets)
+        linter = ConfigLinter(strict=args.strict)
+        issues = linter.lint_all(targets)
+        from nebuko.engine.paths import ConfigPathAnchor
+
+        manifest = ConfigPathAnchor.resolve_caller_root(os.environ) / ".nebuko" / "nebuko.yaml"
+        if manifest.is_file():
+            issues.extend(linter.lint_manifest(manifest))
     except (OSError, ValueError, yaml.YAMLError) as exc:
         print(f"lint-config: {exc}", file=sys.stderr)
         return EXIT_USAGE

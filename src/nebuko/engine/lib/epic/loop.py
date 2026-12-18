@@ -51,6 +51,7 @@ from nebuko.engine.lib.github_client import (
 from nebuko.engine.lib.replay import load_state_from_issue
 from nebuko.engine.lib.workflow_state.step_output_record import StepOutputRecord
 from nebuko.engine.models import ExitCode, RunOutcome, SkipKind
+from nebuko.engine.run_limits import child_can_start
 
 CHILD_WORKFLOW = "epic-task"
 #: The step whose recorded comment is the approved architecture (R3).
@@ -699,6 +700,14 @@ def merged_refs(repo: str, number: int) -> set[str]:
     return merged
 
 
+def _run_time_notice(task_id: str) -> str:
+    """The notice for a loop that stops because the job has no run time left for a child."""
+    return neutralise(
+        f"Epic loop paused before task {task_id}: the job's remaining run time cannot fit "
+        "another child task. Dispatch the epic again to continue."
+    )
+
+
 def _evidence(task: EpicTask, outcome: Optional[RunOutcome]) -> str:
     """The link a ``done`` task records: its PR when the child opened one."""
     pr = getattr(getattr(outcome, "state", None), "pull_request", None)
@@ -742,6 +751,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                         post_comment(repo, number, _limit_notice(plan.stop_reason or "", state.counters))
                         if plan.budget:
                             _mark_limit_notified(epic)
+                break
+            if not child_can_start():
+                post_comment(repo, number, _run_time_notice(plan.task_id))
                 break
             claimed = _claim(epic, plan.task_id)
             if claimed is None:

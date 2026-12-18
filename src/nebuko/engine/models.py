@@ -13,7 +13,7 @@ import re
 import signal
 import subprocess
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from enum import Enum, IntEnum
@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any, Literal, Mapping
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from nebuko.engine.lib.epic.limits import EpicLimits
+from nebuko.engine.run_limits import parse_duration_s, parse_step_cap
 
 if TYPE_CHECKING:  # pragma: no cover - import bootstrap only
     from nebuko.engine.lib.workflow_state.sub_domains.turn_outcome.turn_outcome import TurnOutcome
@@ -107,12 +108,30 @@ class NebukoManifest(BaseModel):
     test_timeout_minutes: int | None = Field(None, ge=1)
     #: Extra env names the ``run_tests`` child may inherit: exact names or ``prefix*``.
     test_env: list[str] | None = None
+    #: Longest single-job run: ``30m``, ``5h``, seconds, or ``0`` (no Nebuko limit).
+    max_run_time: str | int | float | None = None
+    #: Most steps a single-job run starts: a count, ``0`` for no cap.
+    max_run_steps: int | None = None
 
     @field_validator("access", mode="before")
     @classmethod
     def _check_access(cls, value: object) -> list[str]:
         """Drop invalid ``access`` entries with a warning; the engine never reads them."""
         return _keep_access_repos(value)
+
+    @field_validator("max_run_time", mode="before")
+    @classmethod
+    def _check_max_run_time(cls, value: object) -> object:
+        """Reject a value the driver cannot read (lint error; the run stops at load)."""
+        if value is not None:
+            parse_duration_s(value)
+        return value
+
+    @field_validator("max_run_steps", mode="before")
+    @classmethod
+    def _check_max_run_steps(cls, value: object) -> int | None:
+        """Reject a value that is not a non-negative count."""
+        return None if value is None else parse_step_cap(value)
 
     @field_validator("test_env", mode="before")
     @classmethod
@@ -250,23 +269,37 @@ def _is_true(value: str | None) -> bool:
 class PersonalManifest(BaseModel):
     """The personal repo's ``.nebuko/nebuko.yaml`` (issue #1479).
 
-    Only ``agent_config`` and ``access`` are read (``access`` is the list of
-    extra repos the token broker reads from this file). Every other key belongs
-    to the project manifest (workflows, gates, guards, tests) and is ignored,
-    with a warning naming it, so a copied project manifest cannot change the
-    project's behaviour from the personal repo.
+    Only ``agent_config``, ``access`` (the list of extra repos the token broker
+    reads from this file) and the run limits ``max_run_time`` / ``max_run_steps``
+    are read. Every other key belongs to the project manifest (workflows, gates,
+    guards, tests) and is ignored, with a warning naming it, so a copied project
+    manifest cannot change the project's behaviour from the personal repo.
     """
 
     model_config = ConfigDict(extra="ignore")
 
     agent_config: str | None = None
     access: list[str] = Field(default_factory=list)
+    max_run_time: str | int | float | None = None
+    max_run_steps: int | None = None
 
     @field_validator("access", mode="before")
     @classmethod
     def _check_access(cls, value: object) -> list[str]:
         """Drop invalid ``access`` entries with a warning; a typo must not stop the run."""
         return _keep_access_repos(value)
+
+    @field_validator("max_run_time", mode="before")
+    @classmethod
+    def _check_max_run_time(cls, value: object) -> object:
+        """Drop an unreadable value with a warning: nothing lints the personal repo."""
+        return _readable_or_none("max_run_time", value, parse_duration_s)
+
+    @field_validator("max_run_steps", mode="before")
+    @classmethod
+    def _check_max_run_steps(cls, value: object) -> int | None:
+        """Drop an unreadable value with a warning: nothing lints the personal repo."""
+        return _readable_or_none("max_run_steps", value, parse_step_cap)
 
     @classmethod
     def load(cls, path: Path) -> tuple["PersonalManifest", list[str]]:
@@ -281,11 +314,31 @@ class PersonalManifest(BaseModel):
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         if not isinstance(raw, dict):
             raise ValueError(f"{path} must contain a YAML mapping")
-        ignored = sorted(str(key) for key in raw if key not in ("agent_config", "access"))
+        read = ("agent_config", "access", "max_run_time", "max_run_steps")
+        ignored = sorted(str(key) for key in raw if key not in read)
         return (
-            cls.model_validate({"agent_config": raw.get("agent_config"), "access": raw.get("access") or []}),
+            cls.model_validate(
+                {
+                    "agent_config": raw.get("agent_config"),
+                    "access": raw.get("access") or [],
+                    "max_run_time": raw.get("max_run_time"),
+                    "max_run_steps": raw.get("max_run_steps"),
+                }
+            ),
             ignored,
         )
+
+
+def _readable_or_none(key: str, value: object, parse: Callable[[object], object]) -> object:
+    """``value`` (raw, so ``5h`` round-trips) when ``parse`` reads it, else ``None`` with a warning."""
+    if value is None:
+        return None
+    try:
+        parse(value)
+    except ValueError as exc:
+        log.warning("ignoring invalid personal manifest %s: %s", key, exc)
+        return None
+    return value
 
 
 @dataclass(frozen=True)
