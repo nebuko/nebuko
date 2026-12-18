@@ -13,6 +13,7 @@ import os
 from typing import Any, Callable, Iterator, Mapping
 
 from nebuko.engine.engine_tools import FinalizeToolError, FinalizeToolHandler
+from nebuko.engine.lib.epic.architecture_doc import EPIC_DOC_REPAIR_NOTE, epic_doc_tool_allowed
 from nebuko.engine.lib.run_context import RunContext
 from nebuko.engine.finalize import (
     MarkerInjectionError,
@@ -470,8 +471,15 @@ def finalize_route(conversation: Any) -> RouteDecision | None:
 
 
 def run_closing_turn(conversation: Any, prompt: str) -> None:
-    """Run one closing turn with the tool surface narrowed to the terminal tool."""
-    with tools_only(conversation, FINALIZE_TOOL_NAMES):
+    """Run one closing turn with the tool surface narrowed to the terminal tool.
+
+    An epic-plan closing turn also keeps ``write_epic_doc``, so a refused field can be repaired in its retry.
+    """
+    allowed = set(FINALIZE_TOOL_NAMES)
+    if epic_doc_tool_allowed():
+        allowed.add("write_epic_doc")
+        prompt = EPIC_DOC_REPAIR_NOTE + prompt
+    with tools_only(conversation, frozenset(allowed)):
         drive_turn(OpenHandsSession(conversation), prompt)
 
 

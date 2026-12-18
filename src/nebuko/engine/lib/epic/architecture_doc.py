@@ -9,6 +9,7 @@ the file: it never writes.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from nebuko.engine.lib.epic.artifacts import (
@@ -28,6 +29,22 @@ GENERATED_SECTION = "6"
 REQUIRED_SECTIONS: tuple[str, ...] = (
     "0", "1", "2", "3", "3.1", "4", "5a", "5b", "6", "7", "8", "9", "10",
 )
+#: The four concerns section 8 must cover; each needs a non-empty body (presence only).
+CONCERN_HEADINGS: tuple[str, ...] = (
+    "### Secrets",
+    "### Network and external services",
+    "### Cost and limits",
+    "### Failure modes",
+)
+#: Leading markdown noise an edge line may carry (list markers, backticks).
+EPIC_PLAN_WORKFLOW = "epic-plan"
+#: Added to a closing turn that may repair the document, since its finalize refusal names the gap.
+EPIC_DOC_REPAIR_NOTE = (
+    "Exception: if a refused field names a gap in architecture.md, repair it with "
+    "`write_epic_doc` (path `architecture.md`, the full content), then call the finalize tool again.\n\n"
+)
+_EDGE_LEAD = re.compile(r"^[\s\-*`]+")
+_H3 = re.compile(r"^###(?!#)")
 
 
 def _spans(text: str) -> list[tuple[str, int, int, int]]:
@@ -68,6 +85,36 @@ def section_body(text: str, section_id: str) -> str:
     return ""
 
 
+def _heading_key(line: str) -> str:
+    """A heading compared case-insensitively, with runs of spaces collapsed."""
+    return " ".join(line.lstrip("#").split()).lower()
+
+
+def missing_concerns(text: str) -> list[str]:
+    """The :data:`CONCERN_HEADINGS` absent from section 8 or with no body line under them."""
+    filled: set[str] = set()
+    current: str | None = None
+    for raw in section_body(text, "8").splitlines():
+        line = raw.strip()
+        if _H3.match(line):
+            current = _heading_key(line)
+        elif line and current is not None:
+            filled.add(current)
+    return [heading for heading in CONCERN_HEADINGS if _heading_key(heading) not in filled]
+
+
+def missing_edges(text: str, plan: EpicPlan) -> list[str]:
+    """The ``A→B`` labels of ``depends_on`` pairs with no ``A→B:`` (or ``A->B:``) line in 5a."""
+    lines = [_EDGE_LEAD.sub("", line) for line in section_body(text, "5a").splitlines()]
+    missing: list[str] = []
+    for task in plan.tasks:
+        for dependency in task.depends_on:
+            prefixes = (f"{dependency}→{task.id}:", f"{dependency}->{task.id}:")
+            if not any(line.startswith(prefixes) for line in lines):
+                missing.append(f"{dependency}→{task.id}")
+    return missing
+
+
 def replace_section_body(text: str, section_id: str, body: str) -> str:
     """``text`` with the body of section ``section_id`` replaced by ``body``; markers are kept.
 
@@ -86,6 +133,45 @@ def render_section_six(plan: EpicPlan) -> str:
     return render_summary(plan)
 
 
+def epic_doc_tool_allowed(environ: dict[str, str] | None = None) -> bool:
+    """True when this run is an epic-plan run, the only workflow that may write epic docs."""
+    env = os.environ if environ is None else environ
+    return env.get("WORKFLOW_NAME", "").strip() == EPIC_PLAN_WORKFLOW
+
+
+def architecture_feedback(content: str) -> str:
+    """One line for the writer: the section gaps in ``content``, and the 5a edge reminder."""
+    gaps = []
+    sections = missing_sections(content)
+    if sections:
+        gaps.append("missing section markers: " + ", ".join(sections))
+    concerns = missing_concerns(content)
+    if concerns:
+        gaps.append("section 8 is missing or has empty: " + ", ".join(concerns))
+    status = "; ".join(gaps) if gaps else "none"
+    return (
+        f"Gaps in {ARCHITECTURE_FILE}: {status}. "
+        "Reminder: each depends_on edge needs an `A→B:` line in section 5a."
+    )
+
+
+def resolve_architecture_path(ctx: RunContext | None) -> Path | None:
+    """The target epic's ``architecture.md``, or ``None`` when the run has no target epic.
+
+    Raises:
+        ValueError: The file name does not resolve inside the epic folder.
+    """
+    from nebuko.engine.lib.agent_script.features.ensure_pr.ensure_pr import _repo_root
+
+    if ctx is None or ctx.target_number is None:
+        return None
+    root = Path(_repo_root() or os.getcwd())
+    try:
+        return EpicArtifacts(root, ctx.target_number).resolve(ARCHITECTURE_FILE)
+    except ArtifactPathError as exc:
+        raise ValueError(str(exc)) from exc
+
+
 def validate_architecture_doc(body: str, ctx: RunContext | None = None) -> None:
     """Field validator: refuse the ``plan`` step until the epic's ``architecture.md`` is complete.
 
@@ -93,23 +179,24 @@ def validate_architecture_doc(body: str, ctx: RunContext | None = None) -> None:
     read from the epic folder of the target epic, and nothing is written.
 
     Raises:
-        ValueError: No target epic, no file, or section markers missing (named in the message).
+        ValueError: No target epic, no file, section markers missing, or a section 8 concern
+            missing or empty (each named in the message).
     """
-    from nebuko.engine.lib.agent_script.features.ensure_pr.ensure_pr import _repo_root
-
-    if ctx is None or ctx.target_number is None:
+    path = resolve_architecture_path(ctx)
+    if path is None:
         raise ValueError("no target epic: cannot locate architecture.md")
-    root = Path(_repo_root() or os.getcwd())
-    try:
-        path = EpicArtifacts(root, ctx.target_number).resolve(ARCHITECTURE_FILE)
-    except ArtifactPathError as exc:
-        raise ValueError(str(exc)) from exc
     if not path.is_file():
         raise ValueError(
             f"{ARCHITECTURE_FILE} is missing: write the epic document with write_epic_doc first"
         )
-    missing = missing_sections(path.read_text(encoding="utf-8"))
+    text = path.read_text(encoding="utf-8")
+    missing = missing_sections(text)
     if missing:
         raise ValueError(
             f"{ARCHITECTURE_FILE} is missing section markers: " + ", ".join(missing)
+        )
+    gaps = missing_concerns(text)
+    if gaps:
+        raise ValueError(
+            f"{ARCHITECTURE_FILE} section 8 is missing or has empty: " + ", ".join(gaps)
         )

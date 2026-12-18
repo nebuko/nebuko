@@ -20,10 +20,13 @@ from openhands.sdk.tool.tool import (
 from pydantic import Field
 from rich.text import Text
 
+from nebuko.engine.lib.epic.architecture_doc import (
+    ARCHITECTURE_FILE,
+    EPIC_PLAN_WORKFLOW,
+    architecture_feedback,
+)
 from nebuko.engine.lib.epic.artifacts import EpicArtifacts
 from nebuko.engine.lib.run_context import target_number_from_env
-
-EPIC_PLAN_WORKFLOW = "epic-plan"
 
 
 class EpicDocRefused(ValueError):
@@ -57,7 +60,10 @@ def write_epic_doc(
     if root is None:
         raise EpicDocRefused("the run's workspace is unknown, so the epic doc cannot be placed")
     EpicArtifacts(root, epic).write(path, content)
-    return f"Epic doc written: .nebuko/epics/{epic}/{PurePosixPath(path).as_posix()}"
+    text = f"Epic doc written: .nebuko/epics/{epic}/{PurePosixPath(path).as_posix()}"
+    if PurePosixPath(path).as_posix() == ARCHITECTURE_FILE:
+        text += "\n" + architecture_feedback(content)
+    return text
 
 
 class WriteEpicDocAction(Action):

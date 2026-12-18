@@ -14,7 +14,11 @@ from typing import Any, Callable, Literal, Optional
 
 from pydantic import BaseModel, Field, ValidationError
 
-from nebuko.engine.lib.epic.architecture_doc import validate_architecture_doc
+from nebuko.engine.lib.epic.architecture_doc import (
+    missing_edges,
+    resolve_architecture_path,
+    validate_architecture_doc,
+)
 from nebuko.engine.lib.epic.plan import PlanInvalid, parse_plan
 from nebuko.engine.lib.run_context import RunContext
 
@@ -73,7 +77,8 @@ def validate_epic_plan(body: str, ctx: RunContext | None = None) -> None:
 
     With a run context the plan's ``epic`` must be the target epic, a task's
     omitted ``repo`` defaults to the project repo, and no task may name the
-    personal lane's runner repo.
+    personal lane's runner repo. With a target epic whose ``architecture.md`` exists, every
+    ``depends_on`` pair must have an ``A→B:`` line in its section 5a.
     """
     target_repo = ctx.target_repo if ctx is not None else ""
     target_number = ctx.target_number if ctx is not None else None
@@ -91,6 +96,14 @@ def validate_epic_plan(body: str, ctx: RunContext | None = None) -> None:
         ]
         if errors:
             raise ValueError("; ".join(errors))
+    try:
+        path = resolve_architecture_path(ctx)
+    except ValueError:
+        path = None  # validate_architecture_doc reports an unresolvable path
+    if path is not None and path.is_file():
+        missing = missing_edges(path.read_text(encoding="utf-8"), plan)
+        if missing:
+            raise ValueError("section 5a is missing interfaces for: " + ", ".join(missing))
 
 
 #: Validators an ``OutputField`` may name (``validator: <key>``).

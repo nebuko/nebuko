@@ -20,7 +20,7 @@ GOOD_ENV = {"WORKFLOW_NAME": "epic-plan", "TARGET_NUMBER": "7"}
 
 def test_writes_into_the_epic_folder_of_the_issue(tmp_path):
     text = write_epic_doc("architecture.md", "# A", root=tmp_path, environ=GOOD_ENV)
-    assert text == "Epic doc written: .nebuko/epics/7/architecture.md"
+    assert text.startswith("Epic doc written: .nebuko/epics/7/architecture.md\n")
     assert (tmp_path / ".nebuko/epics/7/architecture.md").read_text() == "# A"
 
 
@@ -107,3 +107,33 @@ def test_tool_is_named_write_epic_doc_and_takes_no_parameters():
 def test_resolve_toolset_serves_write_epic_doc():
     resolved = resolve_toolset(["write_epic_doc"], "architect")
     assert [tool.name for tool in resolved.sdk_tools] == ["write_epic_doc"]
+
+
+def test_architecture_write_names_the_gaps_and_the_edge_reminder(tmp_path):
+    from nebuko.engine.lib.epic.architecture_doc import CONCERN_HEADINGS
+
+    content = "<!-- nebuko:section 0 -->\nheader\n<!-- /nebuko:section -->\n"
+    text = write_epic_doc("architecture.md", content, root=tmp_path, environ=GOOD_ENV)
+
+    assert text.startswith("Epic doc written: .nebuko/epics/7/architecture.md\n")
+    assert "missing section markers: 1, 2, 3, 3.1" in text
+    assert "section 8 is missing or has empty: " + ", ".join(CONCERN_HEADINGS) in text
+    assert text.endswith("Reminder: each depends_on edge needs an `A→B:` line in section 5a.")
+
+
+def test_architecture_write_reports_no_gaps_for_a_complete_document(tmp_path):
+    from nebuko.engine.lib.epic.architecture_doc import CONCERN_HEADINGS, REQUIRED_SECTIONS
+
+    concerns = "\n".join(f"{heading}\nNone, because local." for heading in CONCERN_HEADINGS)
+    content = "\n".join(
+        f"<!-- nebuko:section {sid} -->\n{concerns if sid == '8' else 'body'}\n<!-- /nebuko:section -->"
+        for sid in REQUIRED_SECTIONS
+    )
+    text = write_epic_doc("architecture.md", content, root=tmp_path, environ=GOOD_ENV)
+
+    assert "Gaps in architecture.md: none." in text
+
+
+def test_other_writes_get_no_feedback(tmp_path):
+    text = write_epic_doc("tasks/T1-setup.md", "# T1", root=tmp_path, environ=GOOD_ENV)
+    assert text == "Epic doc written: .nebuko/epics/7/tasks/T1-setup.md"
