@@ -6182,22 +6182,39 @@ def main(argv: Sequence[str] | None = None) -> int:
     # The manifest fills any setting the workflow left unset (issue #1094):
     # explicit env / workflow input > .nebuko/nebuko.yaml > built-in default.
     caller_root = ConfigPathAnchor.resolve_caller_root(os.environ)
-    env = load_manifest(caller_root / ".nebuko" / "nebuko.yaml").overlay_env(
-        os.environ
-    )
+    manifest = load_manifest(caller_root / ".nebuko" / "nebuko.yaml")
+    env = manifest.overlay_env(os.environ)
     window = HistoryWindowConfig.from_env(env)
     init_ms = round((time.monotonic() - init_started) * 1000.0, 2)
     from nebuko.engine.step_driver import DriverConfig, StepDriver, read_dispatch_payload
     from nebuko.engine.lib.git.token_refresh import TokenRefresher
     from nebuko.engine.lib.workflow_state.workflow_state import lane_binding_from_env
+    from nebuko.engine.lib.resolve_config.features.resolve_route.agent_config_resolver import (
+        resolve_personal_snapshot,
+    )
+    from nebuko.engine.run_limits import JobClock, begin_job, bounded_by
 
     payload = read_dispatch_payload(os.environ)
     lane, _owner = lane_binding_from_env(env, str(payload.get("actor") or "") or None)
+    workspace = session_workspace()
     driver_cfg = DriverConfig.from_env(
         env,
         lane=lane,
         event=os.environ.get("GITHUB_EVENT_NAME", ""),
         payload=payload,
+        repo=manifest,
+        personal=resolve_personal_snapshot(workspace) if workspace else None,
+    )
+    # The epic loop runs its children inside one step; it checks this clock before each.
+    begin_job(
+        JobClock(
+            started=job_started,
+            limit_s=bounded_by(
+                driver_cfg.wall_clock_s if driver_cfg.enabled else 0.0,
+                driver_cfg.job_ceiling_s,
+            ),
+            step_budget_s=driver_cfg.step_budget_s,
+        )
     )
 
     def make_engine(index: int) -> Engine:

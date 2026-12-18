@@ -265,6 +265,24 @@ def test_a_gated_task_is_pinged_only_once(epic, monkeypatch):
     assert len(fake.posted) == 1
 
 
+def test_a_child_that_cannot_fit_in_the_job_run_time_is_not_started(epic, monkeypatch):
+    # The epic run is one step: the loop itself must stop before a child outlives the job.
+    from types import SimpleNamespace
+
+    import nebuko.engine.run_limits as run_limits
+
+    fake = epic(EpicState(tasks=[_task("t1")]))
+    calls = _run_loop(monkeypatch, [_outcome()])
+    monkeypatch.setattr(
+        run_limits, "_job", run_limits.JobClock(started=0.0, limit_s=3000.0, step_budget_s=1200.0)
+    )
+    monkeypatch.setattr(run_limits, "time", SimpleNamespace(monotonic=lambda: 1801.0))
+
+    assert loop_mod.main([]) == 0
+    assert calls == []
+    assert "remaining run time" in fake.posted[-1]
+
+
 def test_mechanical_failures_retry_up_to_the_cap(epic, monkeypatch):
     fake = epic(EpicState(tasks=[_task("t1")]))
     calls = _run_loop(monkeypatch, [_outcome(code=ExitCode.ERROR)] * 5)

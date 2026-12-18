@@ -149,14 +149,25 @@ The loop stops at the first of:
   its own notice) — a standalone `run agent` / `@@agent` turn also ends here,
   unless the agent hands off (issue #1594);
 - a new human comment on the issue (it is left in the thread, not acted on);
-- the step cap `WORKFLOW_MAX_STEPS` (default 6; 20 when the token comes from the
-  broker);
-- the wall-clock budget `WORKFLOW_WALL_CLOCK_S` (default 3000 s; 5 h 30 min when the
-  token comes from the broker): a step starts only
-  if `elapsed + step budget` fits, where the step budget is
+- the step cap `max_run_steps` (manifest) or `WORKFLOW_MAX_STEPS` (default 6, or 20
+  when the token comes from the broker; `0` means no cap);
+- the run-time limit `max_run_time` (manifest) or `WORKFLOW_WALL_CLOCK_S` (default
+  3000 s, about 30 minutes, or 5 h 30 min when the token comes from the broker; `0`
+  means no Nebuko limit). A step starts only if
+  `elapsed + step budget` fits, where the step budget is
   `AGENT_SOFT_TIMEOUT_MINUTES` + `WIND_DOWN_TIMEOUT_MINUTES` (defaults 20 + 8 = 28 min
   when unset: the soft run and its wind-down). Before each step the token is checked
   with a cheap authenticated read; a 401 stops the run.
+- the runner's job limit: on GitHub-hosted runners a job is killed at 6 h, so a step
+  starts only if it finishes 10 min before that (`WORKFLOW_JOB_CEILING_S` overrides
+  this on self-hosted runners).
+
+Set `max_run_time` and `max_run_steps` in `.nebuko/nebuko.yaml` of the repo, or in
+the personal repo's manifest to change them for your own runs only. Formats,
+precedence and the token caveat are in
+[Run limits](configuration.md#run-limits-max_run_time-and-max_run_steps).
+The epic loop applies the same run time to its child tasks: it starts a child only if
+the child's step budget fits before the limit.
 
 A broker token lasts one hour, so the engine re-mints it from the OIDC broker
 before each step that follows a completed one (`NEBUKO_TOKEN_SOURCE=broker`). It
@@ -297,8 +308,11 @@ Current behaviour and the follow-ups still open:
   `step=<next step>` dispatch does not check the gate lock (see "Manual dispatch").
 - The bridge is not deployed (token-broker#53).
 - Per-run Actions minutes apply to the user's repo. The 6 h job cap applies to
-  the single job, so the wall-clock budget (`WORKFLOW_WALL_CLOCK_S`, default 3000 s)
-  is what bounds a loop run (3000 s, or 5 h 30 min with a refreshed broker token).
+  the single job. The wall-clock budget (`max_run_time` / `WORKFLOW_WALL_CLOCK_S`,
+  default about 30 min, or 5 h 30 min with a broker token) bounds a loop run unless it
+  is set to `0`; then only the job
+  limit bounds it, and a value above the job's `timeout-minutes` has no effect past
+  that timeout.
 
 Update this section after the dispatch-branch issue (not yet filed) and the
 continuation routing land. #1388's done-when criterion that every troubleshooting row

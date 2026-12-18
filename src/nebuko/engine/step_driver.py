@@ -34,19 +34,22 @@ from nebuko.engine.models import (
     base_snapshot_scope,
     session_workspace,
 )
+from nebuko.engine.run_limits import (
+    TOKEN_LIFE_S,
+    LimitSource,
+    bounded_by,
+    broker_run_limits,
+    default_run_limits,
+    fits_before,
+    job_ceiling_s,
+    resolve_run_limits,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - import bootstrap only
     from nebuko.engine.run_loop import Engine
 
 log = logging.getLogger(__name__)
 
-_DEFAULT_MAX_STEPS = 6
-# The org token lives one hour; the budget keeps the job inside it (issue #1457).
-_DEFAULT_WALL_CLOCK_S = 50 * 60.0
-# A broker token is re-minted between steps (issue #1635), so the job can outlive one
-# token; 5 h 30 min stays under the 6 h limit of GitHub-hosted runners.
-_BROKER_WALL_CLOCK_S = 5.5 * 60 * 60.0
-_BROKER_MAX_STEPS = 20
 _TRUE_VALUES = ("1", "true", "yes")
 _FALSE_VALUES = ("0", "false", "no")
 
@@ -59,7 +62,8 @@ class StopReason(Enum):
     TERMINAL = "terminal"  # terminal step or no next agent: the workflow ended
     HUMAN_COMMENT = "human_comment"  # a human posted on the issue during the run
     STEP_CAP = "step_cap"
-    WALL_CLOCK = "wall_clock"  # next step would outlive the org token
+    WALL_CLOCK = "wall_clock"  # next step would outlive the configured max_run_time
+    RUNNER_LIMIT = "runner_limit"  # next step would outlive the runner's job limit
     TOKEN_EXPIRED = "token_expired"  # the thread probe was rejected (401)
     PROBE_FAILED = "probe_failed"  # thread unreadable: cannot rule out a human comment
 
@@ -72,6 +76,7 @@ _DRIVER_NOTICE_REASONS = frozenset(
         StopReason.HUMAN_COMMENT,
         StopReason.STEP_CAP,
         StopReason.WALL_CLOCK,
+        StopReason.RUNNER_LIMIT,
         StopReason.TOKEN_EXPIRED,
         StopReason.PROBE_FAILED,
     }
@@ -80,14 +85,18 @@ _DRIVER_NOTICE_REASONS = frozenset(
 
 @dataclass(frozen=True)
 class DriverConfig:
-    """Opt-in and budgets for single-job mode (env ``WORKFLOW_*``)."""
+    """Opt-in and budgets for single-job mode (env ``WORKFLOW_*`` and the manifests)."""
 
     enabled: bool
     # Always derived from the engine budget (``_step_budget_s``): no default, so no drift.
     step_budget_s: float
-    max_steps: int = _DEFAULT_MAX_STEPS
-    # Token life fallback: the step budget must fit before this elapsed mark.
-    wall_clock_s: float = _DEFAULT_WALL_CLOCK_S
+    max_steps: int = default_run_limits().max_steps  # 0 = no cap
+    # The step must fit before this elapsed mark (``max_run_time``); 0 = no limit.
+    wall_clock_s: float = default_run_limits().wall_clock_s
+    # The runner's job limit (``job_ceiling_s``); 0 = no limit.
+    job_ceiling_s: float = 0.0
+    # Set once a credential refresh exists (#1635): no token-life warning then.
+    token_refresh_available: bool = False
 
     @classmethod
     def from_env(
@@ -96,11 +105,14 @@ class DriverConfig:
         lane: str | None,
         event: str,
         payload: Mapping[str, object] | None = None,
+        repo: LimitSource | None = None,
+        personal: LimitSource | None = None,
     ) -> "DriverConfig":
         """On for the user-repo lane on a dispatch; ``WORKFLOW_SINGLE_JOB`` overrides.
 
         A dispatch with ``client_payload.single_step`` (or ``WORKFLOW_SINGLE_STEP``)
-        runs exactly one step, as before the loop existed.
+        runs exactly one step, as before the loop existed. The run limits come from
+        env, then the personal and repo manifests, then the defaults (``run_limits``).
         """
         forced = str(env.get("WORKFLOW_SINGLE_JOB", "")).strip().lower()
         if forced in _TRUE_VALUES:
@@ -115,16 +127,15 @@ class DriverConfig:
         if single_step:
             enabled = False
         broker = str(env.get(TOKEN_SOURCE_ENV, "")).strip().lower() == BROKER_SOURCE
+        limits = resolve_run_limits(
+            env, personal, repo, broker_run_limits() if broker else default_run_limits()
+        )
         return cls(
             enabled=enabled,
-            max_steps=_positive_int(
-                env.get("WORKFLOW_MAX_STEPS"),
-                _BROKER_MAX_STEPS if broker else _DEFAULT_MAX_STEPS,
-            ),
-            wall_clock_s=_positive_float(
-                env.get("WORKFLOW_WALL_CLOCK_S"),
-                _BROKER_WALL_CLOCK_S if broker else _DEFAULT_WALL_CLOCK_S,
-            ),
+            max_steps=int(limits.max_steps),
+            wall_clock_s=float(limits.wall_clock_s),
+            job_ceiling_s=job_ceiling_s(env),
+            token_refresh_available=broker,
             step_budget_s=_step_budget_s(env),
         )
 
@@ -167,15 +178,19 @@ class StopPolicy:
             return StopReason.TERMINAL
         if ctx.new_human_comments:
             return StopReason.HUMAN_COMMENT
-        if ctx.step_index >= self._cfg.max_steps:
+        if self._cfg.max_steps and ctx.step_index >= self._cfg.max_steps:
             return StopReason.STEP_CAP
-        if ctx.elapsed_s + self._cfg.step_budget_s > self._cfg.wall_clock_s:
+        if not fits_before(ctx.elapsed_s, self._cfg.step_budget_s, self._cfg.wall_clock_s):
             return StopReason.WALL_CLOCK
+        if not fits_before(ctx.elapsed_s, self._cfg.step_budget_s, self._cfg.job_ceiling_s):
+            return StopReason.RUNNER_LIMIT
         return None
 
 
 class StepDriver:
     """Runs steps in one process until :class:`StopPolicy` says stop."""
+
+    _pending_warning: str | None = None
 
     def __init__(
         self,
@@ -198,6 +213,8 @@ class StepDriver:
         self._origin = origin
         self._notify = notify
         self._env_snapshot: dict[str, str] = {}
+        # Prepended to the first notice the driver posts, then cleared: posted once.
+        self._pending_warning: str | None = None
         self.step_timings: list[dict[str, float]] = []
 
     def run(self) -> RunOutcome:
@@ -211,6 +228,9 @@ class StepDriver:
                 # Outside the loop the step runs exactly as before: same env, same token.
                 return self._run_step(1, looping=False)
             self._env_snapshot = dict(os.environ)
+            self._pending_warning = token_life_warning(self._cfg)
+            if self._pending_warning:
+                log.warning("[driver] %s", self._pending_warning)
             try:
                 return self._run_loop()
             finally:
@@ -325,6 +345,9 @@ class StepDriver:
         text = _NOTICE_TEXT[reason].format(
             step=ctx.step_index, minutes=ctx.elapsed_s / 60, approve_gate=approve_gate
         )
+        if self._pending_warning:
+            text = f"{self._pending_warning}\n\n{text}"
+            self._pending_warning = None
         # The marker keeps the notice out of the trigger path; no continue token.
         try:
             self._notify(f"{BOT_MARKER}\n{text}")
@@ -359,6 +382,10 @@ _NOTICE_TEXT: dict[StopReason, str] = {
         "Token expiring, re-dispatch: the single-job run stopped after step {step} "
         "({minutes:.0f} min) so the next step does not outlive the credential. "
         + _CONTINUE_TODAY
+    ),
+    StopReason.RUNNER_LIMIT: (
+        "Single-job run stopped after step {step} ({minutes:.0f} min): the next step would "
+        "not finish before the runner's job limit. " + _CONTINUE_TODAY
     ),
     StopReason.TOKEN_EXPIRED: (
         "Token expiring, re-dispatch: the credential was rejected before step "
@@ -398,20 +425,29 @@ def _is_auth_error(exc: BaseException) -> bool:
     return status == 401 or "Bad credentials" in str(exc)
 
 
-def _positive_int(raw: str | None, default: int) -> int:
-    try:
-        value = int(str(raw).strip())
-    except (TypeError, ValueError):
-        return default
-    return value if value > 0 else default
+def token_life_warning(cfg: DriverConfig) -> str | None:
+    """Warn when the run may outlive the one-hour token and no refresh exists (#1636).
+
+    Checks the tighter of ``max_run_time`` and the runner ceiling, so an unlimited
+    run on a hosted runner is still flagged.
+    """
+    if cfg.token_refresh_available:
+        return None
+    limit = bounded_by(cfg.wall_clock_s, cfg.job_ceiling_s)
+    if limit and limit <= TOKEN_LIFE_S:
+        return None
+    shown = "0 (no limit)" if not limit else _format_duration(limit)
+    return (
+        f"max_run_time {shown} exceeds the token life; the run may stop with an expired token"
+    )
 
 
-def _positive_float(raw: str | None, default: float) -> float:
-    try:
-        value = float(str(raw).strip())
-    except (TypeError, ValueError):
-        return default
-    return value if value > 0 else default
+def _format_duration(seconds: float) -> str:
+    if seconds % 3600 == 0:
+        return f"{seconds / 3600:.0f}h"
+    if seconds % 60 == 0:
+        return f"{seconds / 60:.0f}m"
+    return f"{seconds:g}s"
 
 
 def _step_budget_s(env: Mapping[str, str]) -> float:
@@ -444,4 +480,5 @@ __all__ = [
     "StopPolicy",
     "StopReason",
     "read_dispatch_payload",
+    "token_life_warning",
 ]

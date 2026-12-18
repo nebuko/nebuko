@@ -38,6 +38,12 @@ _LIVE_RUN_ENV = (
     # Set in-process by the single-job driver (step_driver.py) so the posted
     # comments carry no continue token; inherited, it fails ~26 marker tests.
     "WORKFLOW_NO_CONTINUE",
+    # Set in-process by the epic/single-job loop (loop_step.py) and read by the
+    # artifact stager; inherited, it switches timings.json to the per-step list.
+    "WORKFLOW_LOOP_STEP",
+    # Run-limit overrides: inherited from a live run they change the driver budgets.
+    "WORKFLOW_WALL_CLOCK_S",
+    "WORKFLOW_MAX_STEPS",
 )
 
 
