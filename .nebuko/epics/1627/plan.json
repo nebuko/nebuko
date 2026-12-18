@@ -1,0 +1,65 @@
+{
+  "epic": 1627,
+  "tasks": [
+    {
+      "body": "Run `nebuko --adapter local --run-dir <dir>` end to end in a temp git repo with a stub or real LLM and no GitHub token. List what fails. Check the human-gate behaviour, and whether ensure_pr needs `gh`. Check the current Harbor agent interface (installed-agent class, install and run hooks) and pin a version. Write the findings and the document for `ENGINE_ADAPTER`, `ENGINE_RUN_DIR` and `--target-issue` in docs/bench-harbor.md. Acceptance: the doc exists with the findings. Gaps found are listed as follow-up notes.",
+      "complexity": "medium",
+      "depends_on": [],
+      "id": "T1",
+      "repo": "nebuko/nebuko",
+      "title": "Spike: verify headless local-adapter run and Harbor agent API"
+    },
+    {
+      "body": "Add src/nebuko/adapters/mirror.py. It delegates all PlatformAdapter methods to LocalAdapter. On `post` it also posts to a GitHub issue in NEBUKO_MIRROR_REPO, creating one issue per task (`[bench] <dataset>/<task_id>`) on first post. Mirror errors are logged and swallowed. Register `mirror` in build_adapter and the `--adapter` choices in run_loop.main. Acceptance: unit tests show that history and state come only from the local side, and that mirror failures do not raise. The `github` and `local` adapters are unchanged.",
+      "complexity": "medium",
+      "depends_on": [
+        "T1"
+      ],
+      "id": "T2",
+      "repo": "nebuko/nebuko",
+      "title": "Add `mirror` platform adapter (local authoritative, GitHub mirrored best-effort)"
+    },
+    {
+      "body": "Add defaults/workflows/bench.yaml: dev→review loop with bounded rounds, no human_gate, and an automatic close summary step. Acceptance: it passes `nebuko lint`, and a test shows that no step is gated.",
+      "complexity": "low",
+      "depends_on": [
+        "T1"
+      ],
+      "id": "T3",
+      "repo": "nebuko/nebuko",
+      "title": "Add bench.yaml workflow without human gates"
+    },
+    {
+      "body": "In ensure_pr.py add `NEBUKO_PR_MODE=patch|pr`. `patch` writes the diff to an artifact through the adapter and makes no push or `gh` call. `pr` keeps the current behaviour, which stays the default when the variable is unset. Acceptance: tests cover both modes. In patch mode, `gh` is never invoked.",
+      "complexity": "medium",
+      "depends_on": [
+        "T1"
+      ],
+      "id": "T4",
+      "repo": "nebuko/nebuko",
+      "title": "ensure_pr: add patch mode via NEBUKO_PR_MODE"
+    },
+    {
+      "body": "Add integrations/harbor/ with a NebukoAgent class for the Harbor interface confirmed in T1. It installs Nebuko, writes the instruction into trigger.json, runs `nebuko --adapter mirror --run-dir D` with workflow bench, NEBUKO_PR_MODE=patch and the LLM and GH env passed through, then copies latest_answer.md, logs and the patch to Harbor's log dir. Acceptance: unit tests with a faked environment cover command construction and artifact collection.",
+      "complexity": "medium",
+      "depends_on": [
+        "T2",
+        "T3",
+        "T4"
+      ],
+      "id": "T5",
+      "repo": "nebuko/nebuko",
+      "title": "Harbor agent shim package (integrations/harbor)"
+    },
+    {
+      "body": "Add a smoke test: fake Harbor environment, temp git repo, stub LLM. It runs the shim, checks that the answer and patch are collected, and checks that a mirror failure does not fail the run. Finish docs/bench-harbor.md (setup, env vars, how to read the mirror issues, SWE-bench and Terminal-Bench examples). Acceptance: the full pytest command is green.",
+      "complexity": "medium",
+      "depends_on": [
+        "T5"
+      ],
+      "id": "T6",
+      "repo": "nebuko/nebuko",
+      "title": "Offline end-to-end smoke test and bench docs"
+    }
+  ]
+}
