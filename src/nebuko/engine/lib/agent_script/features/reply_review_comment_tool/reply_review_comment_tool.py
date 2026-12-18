@@ -15,11 +15,16 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from nebuko.engine.lib.epic import region
+from nebuko.engine.lib.github_client import get_issue
 from nebuko.engine.lib.prepare_comment import escape_agent_triggers
-from nebuko.engine.lib.run_context import target_repo_from_env
+from nebuko.engine.lib.run_context import target_number_from_env, target_repo_from_env
 
 #: Only files under this folder may be discussed or suggested on (R3).
 EPICS_PREFIX = ".nebuko/epics/"
+
+#: The only workflow whose run may use these tools.
+EPIC_DOC_UPDATE_WORKFLOW = "epic-doc-update"
 
 #: Most threads one ``list_pending_review_comments`` call returns.
 DEFAULT_LIMIT = 10
@@ -204,3 +209,22 @@ def list_pending_review_comments(
         if len(pending) >= limit:
             break
     return pending
+
+
+def docs_pr_from_env(environ: Mapping[str, str]) -> Optional[int]:
+    """``EPIC_STATE.docs_pr`` of the run's epic; only the epic-doc-update workflow may ask."""
+    workflow = (environ.get("WORKFLOW_NAME") or "").strip()
+    if workflow != EPIC_DOC_UPDATE_WORKFLOW:
+        raise ReplyRefused(
+            f"review-thread tools are only available in '{EPIC_DOC_UPDATE_WORKFLOW}' "
+            f"(this run is '{workflow or 'unset'}')"
+        )
+    number = target_number_from_env(environ)
+    if number is None:
+        raise ReplyRefused("the epic number is unknown: TARGET_NUMBER is missing or not a number")
+    repo = _env_repo(environ)
+    issue = get_issue(repo, number)
+    if issue is None:
+        raise ReplyRefused(f"could not read epic {repo}#{number}")
+    state = region.extract(issue.get("body") or "")
+    return state.docs_pr if state is not None else None

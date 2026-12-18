@@ -89,6 +89,8 @@ KNOWN_TOOLS: frozenset[str] = frozenset(
         "fetch_comment_bodies",
         "handoff",
         "write_epic_doc",
+        "reply_review_comment",
+        "list_pending_review_comments",
     }
 )
 
@@ -101,6 +103,8 @@ ENGINE_TOOLS: frozenset[str] = frozenset(
         "complexity_review",
         "fetch_comment_bodies",
         "write_epic_doc",
+        "reply_review_comment",
+        "list_pending_review_comments",
     }
 )
 

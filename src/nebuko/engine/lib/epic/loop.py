@@ -35,6 +35,7 @@ from nebuko.engine.lib.epic import region
 from nebuko.engine.lib.epic.apply import EpicWriteError
 from nebuko.engine.lib.epic.artifacts import EpicDocLinks, epic_branch_name
 from nebuko.engine.lib.epic.collect import collect_status
+from nebuko.engine.lib.epic.docs_sync import current_docs_pr_head, repin_docs_ref
 from nebuko.engine.lib.epic.issues import neutralise
 from nebuko.engine.lib.epic.limits import EpicLimits, Totals, fold_child_totals, reached
 from nebuko.engine.lib.epic.prompt_context import PLAN_NOT_RECORDED
@@ -709,6 +710,22 @@ def _evidence(task: EpicTask, outcome: Optional[RunOutcome]) -> str:
     return str(getattr(pr, "url", "") or "") or task.ref
 
 
+def _repin_docs(epic: EpicRef) -> None:
+    """Pin the docs links to the docs PR head, so a human-applied suggestion is what a child sees.
+
+    A failed lookup keeps the old ref and warns: the docs bookkeeping never blocks a task.
+    """
+    _, state = _read(epic)
+    if state.docs is None or state.docs_pr is None:
+        return
+    head = current_docs_pr_head(epic.repo, state.docs_pr)
+    if head is None:
+        print(f"epic loop: could not read the docs PR head; keeping docs ref {state.docs.ref}", file=sys.stderr)
+        return
+    if head != state.docs.ref:
+        _write(epic, lambda current: repin_docs_ref(current, head))
+
+
 def _run_task(
     epic: EpicRef, task: EpicTask, limits: EpicLimits, env_snapshot: Mapping[str, str]
 ) -> tuple[TaskResult, Optional[RunOutcome]]:
@@ -756,6 +773,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             if claimed is None:
                 break
             ran.append(claimed.id)
+            _repin_docs(epic)
             result, outcome = _run_task(epic, claimed, limits, env_snapshot)
             if refresher is not None:
                 # A child can outlive the token it started with; the outer calls after it need a fresh one.
