@@ -384,8 +384,8 @@ def _completion_notice(state: EpicState) -> str:
         f"Epic complete: all {len(state.tasks)} tasks are done.\n\n"
         "Nothing has been merged, closed or deleted. Choose one:\n\n"
         f"- **Merge**: refactor the epic docs into project documentation, then merge the docs PR {pr}.\n"
-        f"- **Delete**: close the docs PR {pr} with `python -m nebuko.engine.lib.epic.publish_docs close`, "
-        f"then delete the branch `{branch}`. The links stay valid: they are pinned to a commit that "
+        f"- **Delete**: close the docs PR {pr} on GitHub, then delete the branch `{branch}`. "
+        "The links stay valid: they are pinned to a commit that "
         "`refs/pull/<n>/head` keeps reachable."
     )
 

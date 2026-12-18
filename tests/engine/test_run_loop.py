@@ -6666,22 +6666,44 @@ class TestEpicContextToken:
 class TestEpicDocsPublishBeforeGate:
     """The ``epic-plan`` run publishes its epic docs in PR finalize, before the gate (#1616)."""
 
+    PLAN = (
+        '<epicPlan>{"epic": 7, "tasks": [{"id": "T1", "repo": "owner/repo", "title": "Parse",'
+        ' "body": "Parse the input.", "depends_on": [], "complexity": "low"}]}</epicPlan>'
+    )
+    ANSWER = (
+        "<!-- nebuko:section plan -->\nshort plan\n<!-- /nebuko:section -->\n"
+        "<!-- nebuko:section epic_plan -->\n" + PLAN + "\n<!-- /nebuko:section -->\n"
+    )
+
     @staticmethod
-    def _engine(tmp_path, monkeypatch, workflow):
+    def _document() -> str:
+        return "".join(
+            f"<!-- nebuko:section {section} -->\nbody\n<!-- /nebuko:section -->\n"
+            for section in ("0", "1", "2", "3", "3.1", "4", "5a", "5b", "6", "7", "8", "9", "10")
+        )
+
+    @classmethod
+    def _engine(cls, tmp_path, monkeypatch, workflow, finalize_result=None):
         root = tmp_path / "repo"
         (root / ".nebuko" / "epics" / "7").mkdir(parents=True)
-        (root / ".nebuko" / "epics" / "7" / "architecture.md").write_text("# arch\n")
+        (root / ".nebuko" / "epics" / "7" / "architecture.md").write_text(cls._document())
         monkeypatch.setenv("GFA_REPO_ROOT", str(root))
         engine = _engine_at_root(
             tmp_path, root, env={"TARGET_NUMBER": "7", "REPO_NAME": "owner/repo"}
         )
-        monkeypatch.setattr(Engine, "_resolved_config", lambda self: {"WORKFLOW_NAME": workflow})
+        step_output = json.dumps(
+            {"fields": [{"name": "plan"}, {"name": "epic_plan", "validator": "epic_plan"}]}
+        )
+        monkeypatch.setattr(
+            Engine,
+            "_resolved_config",
+            lambda self: {"WORKFLOW_NAME": workflow, "STEP_OUTPUT": step_output},
+        )
         monkeypatch.setattr(
             pr_finalize.PrFinalizer,
             "finalize",
-            lambda self: pr_finalize.PrFinalizeResult(
-                ok=True, skipped=True, detail="nothing to commit"
-            ),
+            lambda self: finalize_result
+            or pr_finalize.PrFinalizeResult(ok=True, skipped=True, detail="nothing to commit"),
         )
         return engine, root
 
@@ -6698,12 +6720,60 @@ class TestEpicDocsPublishBeforeGate:
             finalize_publish, "record_docs_error", lambda repo, n, reason, **k: recorded.append(reason)
         )
 
-        result = engine._pr_finalize()
+        result = engine._pr_finalize(self.ANSWER)
 
         assert result.ok is False
         assert "epic docs were not published: boom" in result.detail
         assert "republish" in result.detail
         assert recorded == [result.detail]
+
+    def test_both_ensure_pr_and_publish_errors_are_reported(self, tmp_path, monkeypatch):
+        failed = pr_finalize.PrFinalizeResult(ok=False, detail="push rejected", pr_url="")
+        engine, _ = self._engine(tmp_path, monkeypatch, "epic-plan", finalize_result=failed)
+        def failing_run(*args, **kwargs):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(publish_docs, "run", failing_run)
+        monkeypatch.setattr(finalize_publish, "record_docs_error", lambda *a, **k: None)
+
+        result = engine._pr_finalize(self.ANSWER)
+
+        assert result.ok is False
+        assert "push rejected" in result.detail
+        assert "epic docs were not published: boom" in result.detail
+
+    def test_the_derived_files_exist_before_the_docs_are_published(self, tmp_path, monkeypatch):
+        engine, root = self._engine(tmp_path, monkeypatch, "epic-plan")
+        seen = {}
+
+        def fake_run(repo, number, *, root, **kwargs):
+            seen["plan"] = (root / ".nebuko" / "epics" / "7" / "plan.json").is_file()
+            seen["tasks"] = (root / ".nebuko" / "epics" / "7" / "tasks" / "T1-parse.md").is_file()
+            return PublishedDocs(
+                branch="epic/7-docs", pr=12, links=EpicDocLinks(repo=repo, epic=number, ref="c" * 40)
+            )
+
+        monkeypatch.setattr(publish_docs, "run", fake_run)
+        monkeypatch.setattr(finalize_publish, "record_docs", lambda *a, **k: None)
+
+        engine._pr_finalize(self.ANSWER)
+
+        assert seen == {"plan": True, "tasks": True}
+
+    def test_a_published_epic_queues_its_docs_link_for_the_plan_comment(self, tmp_path, monkeypatch):
+        engine, _ = self._engine(tmp_path, monkeypatch, "epic-plan")
+        monkeypatch.setattr(
+            publish_docs,
+            "run",
+            lambda repo, number, **k: PublishedDocs(
+                branch="epic/7-docs", pr=12, links=EpicDocLinks(repo=repo, epic=number, ref="c" * 40)
+            ),
+        )
+        monkeypatch.setattr(finalize_publish, "record_docs", lambda *a, **k: None)
+
+        engine._pr_finalize(self.ANSWER)
+
+        assert engine._publish_state["docs_link"].startswith("Epic docs: PR #12, ")
 
     def test_a_published_epic_is_recorded_before_the_gate_and_the_run_passes(
         self, tmp_path, monkeypatch
@@ -6722,7 +6792,7 @@ class TestEpicDocsPublishBeforeGate:
         monkeypatch.setattr(publish_docs, "run", fake_run)
         monkeypatch.setattr(finalize_publish, "record_docs", lambda *a, **k: seen.update(recorded=a))
 
-        result = engine._pr_finalize()
+        result = engine._pr_finalize(self.ANSWER)
 
         assert result.ok is True
         assert seen["repo"] == "owner/repo" and seen["number"] == 7
@@ -6735,5 +6805,5 @@ class TestEpicDocsPublishBeforeGate:
             publish_docs, "run", lambda *a, **k: pytest.fail("published outside epic-plan")
         )
 
-        assert engine._pr_finalize().ok is True
+        assert engine._pr_finalize(self.ANSWER).ok is True
 
