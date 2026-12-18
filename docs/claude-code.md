@@ -149,12 +149,22 @@ The loop stops at the first of:
   its own notice) — a standalone `run agent` / `@@agent` turn also ends here,
   unless the agent hands off (issue #1594);
 - a new human comment on the issue (it is left in the thread, not acted on);
-- the step cap `WORKFLOW_MAX_STEPS` (default 6);
-- the wall-clock budget `WORKFLOW_WALL_CLOCK_S` (default 3000 s): a step starts only
+- the step cap `WORKFLOW_MAX_STEPS` (default 6; 20 when the token comes from the
+  broker);
+- the wall-clock budget `WORKFLOW_WALL_CLOCK_S` (default 3000 s; 5 h 30 min when the
+  token comes from the broker): a step starts only
   if `elapsed + step budget` fits, where the step budget is
   `AGENT_SOFT_TIMEOUT_MINUTES` + `WIND_DOWN_TIMEOUT_MINUTES` (defaults 20 + 8 = 28 min
   when unset: the soft run and its wind-down). Before each step the token is checked
   with a cheap authenticated read; a 401 stops the run.
+
+A broker token lasts one hour, so the engine re-mints it from the OIDC broker
+before each step that follows a completed one (`NEBUKO_TOKEN_SOURCE=broker`). It
+updates `GH_TOKEN`, git's `http.<url>.extraheader` and the credential map file. A
+failed refresh stops the run with the "Token expiring, re-dispatch" notice, before
+the next step starts. The job's `timeout-minutes` is 360 to match. A `GH_PAT`
+forwarded by the personal caller is refreshed the same way. A `pat` or
+`github-token` run keeps the 50-minute budget, because its token is not refreshed.
 
 The driver posts a notice only for the stops it causes (human comment, step cap,
 wall clock, expired token, unreadable thread). Each notice says how to continue
@@ -288,7 +298,7 @@ Current behaviour and the follow-ups still open:
 - The bridge is not deployed (token-broker#53).
 - Per-run Actions minutes apply to the user's repo. The 6 h job cap applies to
   the single job, so the wall-clock budget (`WORKFLOW_WALL_CLOCK_S`, default 3000 s)
-  is what bounds a loop run.
+  is what bounds a loop run (3000 s, or 5 h 30 min with a refreshed broker token).
 
 Update this section after the dispatch-branch issue (not yet filed) and the
 continuation routing land. #1388's done-when criterion that every troubleshooting row
