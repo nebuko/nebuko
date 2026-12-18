@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from nebuko.engine.lib.epic import apply, collect, init_dashboard
+from nebuko.engine.lib.epic import apply, collect, init_dashboard, record
 from nebuko.engine.lib.epic.artifacts import EpicDocLinks
 from nebuko.engine.lib.epic.state import EpicState
 from nebuko.engine.lib.epic.create_issues import RecordedPlan
@@ -54,6 +54,8 @@ def store(monkeypatch):
     monkeypatch.setattr(apply, "get_issue", fake_get_issue)
     monkeypatch.setattr(apply, "update_issue_body", fake_update)
     monkeypatch.setattr(collect, "get_issue", fake_get_issue)
+    monkeypatch.setattr(record, "get_issue", fake_get_issue)
+    monkeypatch.setattr(record, "update_issue_body", fake_update)
     monkeypatch.setattr(
         init_dashboard, "read_plan", lambda *a, **k: RecordedPlan(st["plan"], "nebuko-bot")
     )
@@ -154,7 +156,7 @@ class TestRecordsDocs:
             st["body"] = body
             return True
 
-        monkeypatch.setattr(init_dashboard, "update_issue_body", fake_update)
+        monkeypatch.setattr(record, "update_issue_body", fake_update)
 
     def test_docs_and_their_pr_are_stored_on_the_dashboard(self, store, monkeypatch):
         self._patch_dashboard_write(monkeypatch, store)
@@ -174,6 +176,17 @@ class TestRecordsDocs:
 
         assert ops == []
         assert store["writes"] == writes
+
+    def test_rows_are_added_and_recorded_docs_are_kept_when_docs_were_recorded_first(self, store):
+        store["body"] = region.replace("", EpicState(docs=self.DOCS, docs_pr=12))
+
+        ops = init_dashboard.run(REPO, EPIC)
+
+        assert sorted(op.id for op in ops) == ["T1", "T2", "T3"]
+        state = region.extract(store["body"])
+        assert state.docs == self.DOCS
+        assert state.docs_pr == 12
+        assert sorted(task.id for task in state.tasks) == ["T1", "T2", "T3"]
 
     def test_state_written_before_docs_existed_still_parses(self):
         assert EpicState.from_json('{"v":1,"tasks":[]}').docs is None

@@ -122,6 +122,40 @@ class TestChildContext:
         assert any("architecture.md" in record.getMessage() for record in caplog.records)
 
 
+class TestOptionalContract:
+    def test_a_missing_contract_is_left_out_silently(self, gh, caplog):
+        gh({"architecture.md": "plain architecture"})
+
+        with caplog.at_level(logging.WARNING, logger=doc_content.__name__):
+            text = doc_content.child_context(DOCS)
+
+        assert "plain architecture" in text
+        assert "Interface contract" not in text
+        assert "unavailable" not in text
+        assert caplog.records == []
+
+    def test_a_contract_read_failure_keeps_the_line_and_the_warning(self, monkeypatch, caplog):
+        def failing(args, **kwargs):
+            if "contract.md" in args[1]:
+                raise RuntimeError("gh: Bad credentials (HTTP 401)")
+            return "plain architecture"
+
+        monkeypatch.setattr(ensure_pr, "_run_gh", failing)
+
+        with caplog.at_level(logging.WARNING, logger=doc_content.__name__):
+            text = doc_content.child_context(DOCS)
+
+        assert "epic docs unavailable: contract.md" in text
+        assert any("contract.md" in record.getMessage() for record in caplog.records)
+
+    def test_a_missing_architecture_is_still_visible(self, gh):
+        gh({"contract.md": "## 5a. Interface\nfn parse()"})
+
+        text = doc_content.child_context(DOCS)
+
+        assert "epic docs unavailable: architecture.md" in text
+
+
 def test_extract_child_sections_keeps_only_the_child_ids():
     text = extract_child_sections(ARCHITECTURE)
 

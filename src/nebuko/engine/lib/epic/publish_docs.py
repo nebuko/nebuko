@@ -63,8 +63,9 @@ def _pr_text(number: int) -> tuple[str, str]:
     title = f"Epic docs for #{number}, do not merge until the epic is complete"
     body = (
         f"Epic documents for #{number}: the architecture, the interface contract and the task files.\n\n"
-        "This draft is not to be merged. It keeps the epic's documents on a branch of their own, "
-        "so the links in the epic issue keep working. Close it when the epic completes."
+        "Do not merge until the epic is complete. Then either merge it after refactoring the docs "
+        "into project documentation, or close it. The branch keeps the epic's documents on its own, "
+        "so the links in the epic issue keep working."
     )
     return title, body
 

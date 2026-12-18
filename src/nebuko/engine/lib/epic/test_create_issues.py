@@ -5,13 +5,13 @@ from types import SimpleNamespace
 import pytest
 
 from nebuko.engine.lib.epic import create_issues as ci
-from nebuko.engine.lib.epic import region
+from nebuko.engine.lib.epic import record, region
 from nebuko.engine.lib.epic.artifacts import EpicDocLinks
 from nebuko.engine.lib.epic.state import EpicState
 from nebuko.engine.lib.epic.issues import ScanError, find_existing, marker
 from nebuko.engine.lib.github_client import ApiCallResult, CommentsFetchResult
 
-_real_recorded_docs = ci.recorded_docs
+_real_recorded_state = ci.recorded_state
 REPO = "owner/repo"
 EPIC = 7
 BOT = "nebuko-bot"
@@ -82,7 +82,7 @@ def _bot_issue(number, task_id, *, epic=EPIC, author=BOT, pull=False):
 @pytest.fixture(autouse=True)
 def _no_bot_login_override(monkeypatch):
     monkeypatch.delenv("GH_BOT_LOGIN", raising=False)
-    monkeypatch.setattr(ci, "recorded_docs", lambda *a, **k: None)
+    monkeypatch.setattr(ci, "recorded_state", lambda *a, **k: None)
 
 
 def _run_with(monkeypatch, transport, plan_text):
@@ -320,14 +320,54 @@ class TestEpicDocs:
         assert f"blob/{self.SHA}/.nebuko/epics/{EPIC}/architecture.md" in bodies[0]
         assert f"blob/{self.SHA}/.nebuko/epics/{EPIC}/tasks/T1-" in bodies[0]
 
-    def test_recorded_docs_reads_the_dashboard_and_is_none_without_docs(self, monkeypatch):
+    def test_recorded_state_reads_the_dashboard_and_is_none_without_docs(self, monkeypatch):
         docs = EpicDocLinks(repo=REPO, epic=EPIC, ref=self.SHA)
         state = EpicState(docs=docs)
-        monkeypatch.setattr(ci, "recorded_docs", _real_recorded_docs)
+        monkeypatch.setattr(ci, "recorded_state", _real_recorded_state)
         monkeypatch.setattr(
             ci, "get_issue", lambda *a, **k: {"body": region.replace("", state)}
         )
-        assert ci.recorded_docs(REPO, EPIC) == docs
+        assert ci.recorded_state(REPO, EPIC).docs == docs
 
         monkeypatch.setattr(ci, "get_issue", lambda *a, **k: {"body": region.replace("", EpicState())})
-        assert ci.recorded_docs(REPO, EPIC) is None
+        assert ci.recorded_state(REPO, EPIC).docs is None
+
+    def test_links_recorded_before_the_gate_reach_the_first_issue_bodies(self, monkeypatch):
+        # The publish records the links on the epic in the plan run; the approval run reads them.
+        store = {"body": "Epic description.\n"}
+        monkeypatch.setattr(
+            record, "get_issue", lambda *a, **k: {"number": EPIC, "body": store["body"]}
+        )
+        monkeypatch.setattr(
+            record, "update_issue_body", lambda repo, n, body, **k: store.update(body=body) or True
+        )
+        monkeypatch.setattr(ci, "get_issue", lambda *a, **k: {"body": store["body"]})
+        monkeypatch.setattr(ci, "recorded_state", _real_recorded_state)
+        bodies = []
+        monkeypatch.setattr(ci, "read_plan", lambda *a, **k: ci.RecordedPlan(_plan_text([_task("T1")]), BOT))
+        monkeypatch.setattr(ci, "find_existing", lambda *a, **k: {})
+        monkeypatch.setattr(
+            ci, "create_issue", lambda repo, title, body, **k: bodies.append(body) or {"number": 101}
+        )
+        docs = EpicDocLinks(repo=REPO, epic=EPIC, ref=self.SHA)
+        record.record_docs(REPO, EPIC, docs, 12)
+
+        assert ci.main(["--repo", REPO, "--epic", str(EPIC)]) == 0
+
+        assert f"blob/{self.SHA}/.nebuko/epics/{EPIC}/architecture.md" in bodies[0]
+
+    def test_a_failed_docs_publish_creates_no_issue(self, monkeypatch, capsys):
+        reason = "epic docs were not published: boom. Retry by rejecting the gate"
+        created = []
+        monkeypatch.setattr(
+            ci, "recorded_state", lambda *a, **k: EpicState(docs_error=reason)
+        )
+        monkeypatch.setattr(ci, "read_plan", lambda *a, **k: ci.RecordedPlan(_plan_text([_task("T1")]), BOT))
+        monkeypatch.setattr(ci, "find_existing", lambda *a, **k: {})
+        monkeypatch.setattr(ci, "create_issue", lambda *a, **k: created.append(a) or {"number": 101})
+
+        code = ci.main(["--repo", REPO, "--epic", str(EPIC)])
+
+        assert code == 1
+        assert created == []
+        assert reason in capsys.readouterr().err

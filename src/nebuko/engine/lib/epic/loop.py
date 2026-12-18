@@ -33,7 +33,7 @@ from pydantic import BaseModel
 
 from nebuko.engine.lib.epic import region
 from nebuko.engine.lib.epic.apply import EpicWriteError
-from nebuko.engine.lib.epic.artifacts import EpicDocLinks
+from nebuko.engine.lib.epic.artifacts import EpicDocLinks, epic_branch_name
 from nebuko.engine.lib.epic.collect import collect_status
 from nebuko.engine.lib.epic.issues import neutralise
 from nebuko.engine.lib.epic.limits import EpicLimits, Totals, fold_child_totals, reached
@@ -81,6 +81,8 @@ class LoopPlan(BaseModel):
     # A budget reason (`reached`); only this kind of stop is announced once.
     budget: bool = False
     stop_reason: str | None = None
+    # Every tracked task is done and nothing waits: the epic is complete (#1616, R4).
+    all_done: bool = False
 
 
 class TaskResult(BaseModel):
@@ -152,7 +154,9 @@ def plan_next(state: EpicState, merged: set[str], limits: EpicLimits, totals: To
         missing = _waiting_deps(state, merged, task)
         if missing:
             waits.append(f"task {task.id} {DEPENDENCY_WAIT} {', '.join(missing)} (not merged)")
-    return LoopPlan(stop_reason=waits[0]) if waits else LoopPlan()
+    if waits:
+        return LoopPlan(stop_reason=waits[0])
+    return LoopPlan(all_done=bool(state.tasks) and all(t.state == "done" for t in state.tasks))
 
 
 def _appreciation(outcome: Optional[object]) -> str:
@@ -369,15 +373,35 @@ def _limit_notice(reason: str, totals: Totals) -> str:
     )
 
 
+def _completion_notice(state: EpicState) -> str:
+    """The human-action notice once the epic is complete: merge the docs PR, or delete it.
+
+    The engine closes, merges and deletes nothing itself (K1); the human chooses.
+    """
+    pr = f"#{state.docs_pr}" if state.docs_pr is not None else "the docs PR"
+    branch = epic_branch_name(state.docs.epic, "docs") if state.docs is not None else "the docs branch"
+    return neutralise(
+        f"Epic complete: all {len(state.tasks)} tasks are done.\n\n"
+        "Nothing has been merged, closed or deleted. Choose one:\n\n"
+        f"- **Merge**: refactor the epic docs into project documentation, then merge the docs PR {pr}.\n"
+        f"- **Delete**: close the docs PR {pr} with `python -m nebuko.engine.lib.epic.publish_docs close`, "
+        f"then delete the branch `{branch}`. The links stay valid: they are pinned to a commit that "
+        "`refs/pull/<n>/head` keeps reachable."
+    )
+
+
 def _notice_needed(state: EpicState, plan: LoopPlan) -> bool:
     """False when the stop was already announced, so a run does not re-post.
 
     A budget stop is announced once (``limit_notified``); a blocked task keeps
     its own per-task dedupe (``pinged``). A halt was announced by the stop
-    command itself, so the loop stays silent.
+    command itself, so the loop stays silent. The completion notice needs the
+    epic docs and is posted once (``completion_notified``).
     """
     if state.halted:
         return False
+    if plan.all_done:
+        return state.docs is not None and not state.completion_notified
     if plan.budget and state.limit_notified:
         return False
     if any(task.state == "blocked" and task.id in state.pinged for task in state.tasks):
@@ -392,6 +416,17 @@ def _mark_limit_notified(epic: EpicRef) -> None:
         if current.limit_notified:
             return current
         return current.model_copy(update={"limit_notified": True})
+
+    _write(epic, mark)
+
+
+def _mark_completion_notified(epic: EpicRef) -> None:
+    """Record the completion notice so a later run of a complete epic posts nothing."""
+
+    def mark(current: EpicState) -> EpicState:
+        if current.completion_notified:
+            return current
+        return current.model_copy(update={"completion_notified": True})
 
     _write(epic, mark)
 
@@ -700,9 +735,13 @@ def main(argv: Optional[list[str]] = None) -> int:
             plan = plan_next(state, merged_refs(repo, number), limits, state.counters)
             if plan.task_id is None:
                 if _notice_needed(state, plan):
-                    post_comment(repo, number, _limit_notice(plan.stop_reason or "", state.counters))
-                    if plan.budget:
-                        _mark_limit_notified(epic)
+                    if plan.all_done:
+                        post_comment(repo, number, _completion_notice(state))
+                        _mark_completion_notified(epic)
+                    else:
+                        post_comment(repo, number, _limit_notice(plan.stop_reason or "", state.counters))
+                        if plan.budget:
+                            _mark_limit_notified(epic)
                 break
             claimed = _claim(epic, plan.task_id)
             if claimed is None:

@@ -22,30 +22,10 @@ from nebuko.engine.lib.epic.create_issues import read_plan
 from nebuko.engine.lib.epic.issues import ScanError, find_existing, neutralise
 from nebuko.engine.lib.epic.ops import AddOp, OpRejected
 from nebuko.engine.lib.epic.plan import PlanInvalid, parse_plan, plan_digest, topo_order
+from nebuko.engine.lib.epic.record import record_docs
 from nebuko.engine.lib.epic.state import EpicState
 from nebuko.engine.lib.epic.target import add_target_args, resolve_target
-from nebuko.engine.lib.github_client import get_issue, update_issue_body
-
-
-def _record_docs(
-    repo: str,
-    number: int,
-    docs: EpicDocLinks,
-    docs_pr: Optional[int],
-    *,
-    transport: Any = None,
-) -> None:
-    """Store the epic docs links and PR on the dashboard, unless they are already there."""
-    epic = get_issue(repo, number, transport=transport)
-    if epic is None:
-        raise ScanError(f"could not read epic {repo}#{number}")
-    body = epic.get("body") or ""
-    state = region.extract(body) or EpicState()
-    if state.docs == docs and state.docs_pr == docs_pr:
-        return
-    updated = state.model_copy(update={"docs": docs, "docs_pr": docs_pr})
-    if not update_issue_body(repo, number, region.replace(body, updated), transport=transport):
-        raise EpicWriteError(f"could not write the docs links to epic {repo}#{number}")
+from nebuko.engine.lib.github_client import get_issue
 
 
 def run(
@@ -113,7 +93,7 @@ def run(
             transport=transport,
         )
     if docs is not None:
-        _record_docs(repo, number, docs, docs_pr, transport=transport)
+        record_docs(repo, number, docs, docs_pr, transport=transport)
     return ops
 
 
