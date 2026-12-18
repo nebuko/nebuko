@@ -86,6 +86,19 @@ _TOKEN_ENV_VARS: tuple[str, ...] = ("NEBUKO_GIT_TOKEN", "GH_TOKEN", "GITHUB_TOKE
 #: Patch-only paths (mirrors ``workflow_patch.WORKFLOW_DIR``).
 _WORKFLOW_DIR = ".github/workflows/"
 
+#: Epic documents: published to their own epic branch by ``epic.publish_docs``,
+#: never committed to the run's branch (mirrors
+#: ``ensure_pr.ENGINE_EXCLUDED_PREFIXES``; that module is not imported here
+#: because it loads the agent SDK).
+_EPICS_DIR = ".nebuko/epics/"
+
+#: Pathspecs that keep the session's own commit and clean-tree check off the
+#: paths another publisher owns: workflow files (a patch) and epic documents.
+_ENGINE_OWNED_PATHSPECS: tuple[str, ...] = (
+    f":(exclude){_WORKFLOW_DIR}",
+    f":(exclude){_EPICS_DIR}",
+)
+
 _GIT_TIMEOUT_S = 30
 _PUSH_TIMEOUT_S = 120
 #: Prefixes of the remotes a token extraheader can authenticate.
@@ -290,7 +303,7 @@ class GitSessionGuard:
             auto_commit = self._commit_all_pending()
         except RuntimeError as exc:
             problems.append(str(exc))
-        if self._pending_paths(exclude_workflows=True):
+        if self._pending_paths(exclude_engine_owned=True):
             problems.append(
                 "the working tree still holds uncommitted changes after the "
                 "automatic commit (see `git status`)"
@@ -590,7 +603,9 @@ class GitSessionGuard:
 
         ``.gitignore`` still applies, so generated files never ride along, and
         ``.github/workflows/*`` is excluded: the agent token cannot push it
-        (the publisher delivers it as a patch, issue #1080). An already-clean
+        (the publisher delivers it as a patch, issue #1080). ``.nebuko/epics/``
+        is excluded too: epic documents are published to their own epic branch
+        and must never reach the run's branch (#1627). An already-clean
         tree returns ``""``. Raises ``RuntimeError`` with actionable prose when
         the commit could not be made (unresolved conflicts, no identity, a
         hook refusal).
@@ -604,9 +619,9 @@ class GitSessionGuard:
                 "unresolved merge conflicts, refusing to commit: " + ", ".join(paths)
             )
         try:
-            self._run_git(["add", "-A", "--", ".", f":(exclude){_WORKFLOW_DIR}"])
+            self._run_git(["add", "-A", "--", ".", *_ENGINE_OWNED_PATHSPECS])
             if not self._run_git(["diff", "--cached", "--name-only"]):
-                return ""  # only workflow paths were pending
+                return ""  # only workflow or epic-doc paths were pending
             self._run_git(
                 [
                     # ``--no-verify``: the scaffold's workflow hook targets
@@ -657,9 +672,7 @@ class GitSessionGuard:
             self._run_git(["reset", "--soft", base])
             redacted = redact_worktree(self.repo_root, {f.file for f in findings})
             if redacted:
-                self._run_git(
-                    ["add", "-A", "--", ".", f":(exclude){_WORKFLOW_DIR}"]
-                )
+                self._run_git(["add", "-A", "--", ".", *_ENGINE_OWNED_PATHSPECS])
             self._run_git(["commit", "--no-verify", "-m", message])
             remaining = scan_git_range(self.repo_root, rev_range)
         except (RuntimeError, OSError) as exc:
@@ -783,12 +796,13 @@ class GitSessionGuard:
         except (RuntimeError, OSError):
             return ""
 
-    def _pending_paths(self, *, exclude_workflows: bool = False) -> tuple[str, ...]:
+    def _pending_paths(self, *, exclude_engine_owned: bool = False) -> tuple[str, ...]:
         args = ["status", "--porcelain"]
-        if exclude_workflows:
-            # Workflow leftovers are the publisher's patch to deliver, never
-            # this guard's commit — they cannot fail the clean-tree check.
-            args += ["--", ".", f":(exclude){_WORKFLOW_DIR}"]
+        if exclude_engine_owned:
+            # Workflow leftovers are the publisher's patch to deliver and epic
+            # documents go to their own epic branch, never this guard's
+            # commit — they cannot fail the clean-tree check.
+            args += ["--", ".", *_ENGINE_OWNED_PATHSPECS]
         try:
             out = self._run_git(args)
         except (RuntimeError, OSError):

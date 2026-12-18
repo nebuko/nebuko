@@ -4207,11 +4207,26 @@ class Engine:
         return result
 
     def _epic_plan_of(self, agent_result: Any) -> str | None:
-        """The ``epic_plan`` section of the answer the validate phase checked, or ``None``."""
+        """The ``epic_plan`` section of the posted answer, or ``None``.
+
+        A step that declares an ``output:`` shape posts the engine-rendered body
+        (the ``deliverable``), which carries the section markers; the legacy
+        ``answer`` (``latest_answer.md``) is the agent's raw turn text and may not
+        (#1627). An extraction failure is logged with its reason, so the publish
+        error is not a bare "missing".
+        """
+        from nebuko.engine.finalize import OutputRenderer, SectionExtractionError
+
         contract = step_output_contract(self._get(self._resolved_config(), "STEP_OUTPUT"))
         if contract is None:
             return None
-        return self._extract_declared_section(_answer_of(agent_result), contract, "epic_plan")
+        try:
+            return OutputRenderer(contract).extract_section(
+                _posted_answer_of(agent_result), "epic_plan"
+            )
+        except SectionExtractionError as exc:
+            log.warning("[phase:state] epic_plan section not extracted: %s", exc)
+            return None
 
     def _record_scaffold_branch(self, state: WorkflowState) -> WorkflowState:
         """Record the engine-scaffolded dev branch in the persisted state.
