@@ -34,16 +34,26 @@ steps:
   - name: plan
     agent: architect
     prompt: |
-      Planning turn: @@context has returned. Write the high-level architecture of the epic: the
-      components, how they fit together, and the order of work. Keep each task small enough to be
-      one issue that a single focused run can finish.
+      Planning turn: @@context has returned. Plan the epic: its architecture, how the components
+      fit together, and the order of work. Keep each task small enough to be one issue that a
+      single focused run can finish.
 
       Target of this run:
       {{ target_facts }}
 
-      Then emit the `epic_plan` section: one `<epicPlan>` JSON block, the machine-readable artifact
-      the engine turns into issues after the human approves it. Wrap it in `<details>` with a readable
-      summary line, so the reader sees the plan first and the JSON stays collapsed:
+      1. Write the epic document with `write_epic_doc`, `path: "architecture.md"` (relative to the
+         epic folder). Write no other file: the engine derives the rest from your `<epicPlan>`.
+         The document has one `<!-- nebuko:section <id> -->` … `<!-- /nebuko:section -->` pair for
+         each of these 13 sections, in this order: 0 Header (status, epic, approval pending),
+         1 Context, 2 Goals / non-goals / requirements (R/K/NG/Q ids), 3 Decision, 3.1 Alternatives
+         considered, 4 Architecture details, 5a Interface contract, 5b Change map, 6 Implementation
+         plan, 7 Verification, 8 Risks and migration, 9 Open questions (each with a default),
+         10 Change log. Section 6 is generated from the plan: write its markers with an empty body.
+         Requirement ids are stable.
+      2. Then emit the `epic_plan` section: one `<epicPlan>` JSON block, the machine-readable artifact
+         the engine turns into issues after the human approves it. It must agree with section 6 of
+         the document, so write the tasks once here and nowhere else. Wrap it in `<details>` with a readable
+         summary line, so the reader sees the plan first and the JSON stays collapsed:
       <details>
       <summary>Epic plan: machine-readable JSON (N tasks)</summary>
 
@@ -61,15 +71,20 @@ steps:
       the issue, so write them for the issue reader. Use the project repo for every task unless the
       work truly belongs elsewhere (other repos are text proposals in v1); never use the runner repo.
 
+      The plan comment is short: section 0 (header), section 3 (decision) and section 9 (open
+      questions) of the document, then the collapsed `<epicPlan>`. Do not paste the full document
+      into the comment, and do not write a link to the document: the engine adds it.
+
       End with `finalize(turn_outcome={appreciation:'approved', complexity:…})` on the same turn.
-      Never `hold` on this gated step. The `epic_plan` validator refuses the turn until the block is valid;
-      the error names the problem, so fix it and call `finalize` again. Keep the `<epicPlan>` block
-      exactly as specified, inside the `<details>` wrapper.
+      Never `hold` on this gated step. The validators refuse the turn until `architecture.md` has all 13
+      section markers and the `<epicPlan>` block is valid; the error names the problem, so fix it and
+      call `finalize` again. Keep the `<epicPlan>` block exactly as specified, inside the `<details>` wrapper.
     output:
       fields:
         - name: plan
           heading: Planning artifact
-          description: "The architecture: components, how they fit together, and the order of work."
+          validator: epic_architecture_doc
+          description: "The short plan: sections 0 (header), 3 (decision) and 9 (open questions) of architecture.md. The full document lives in architecture.md, not here."
         - name: epic_plan
           validator: epic_plan
           description: "The `<epicPlan>` JSON block, verbatim. The engine creates the issues from this section only."

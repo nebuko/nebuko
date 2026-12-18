@@ -52,6 +52,27 @@ def test_plan_declares_the_plan_and_epic_plan_fields():
     assert fields["epic_plan"]["validator"] == "epic_plan"
 
 
+def test_plan_field_is_gated_on_the_architecture_document():
+    fields = {field["name"]: field for field in _steps()["plan"]["output"]["fields"]}
+    assert fields["plan"]["validator"] == "epic_architecture_doc"
+    assert "architecture" not in fields
+
+
+def test_plan_prompt_writes_only_architecture_md_through_write_epic_doc():
+    prompt = _steps()["plan"]["prompt"]
+    assert "write_epic_doc" in prompt
+    assert '"architecture.md"' in prompt
+    assert "13" in prompt
+    assert "Write no other file" in prompt
+    assert "do not write a link" in prompt.lower()
+
+
+def test_architect_role_prompt_stays_workflow_neutral():
+    role = (Path(checkout_root()) / "defaults" / "prompts" / "architect.md").read_text(encoding="utf-8")
+    assert "write_epic_doc" not in role
+    assert "architecture.md" not in role
+
+
 @pytest.mark.parametrize("name, module", [
     ("create_issues", "nebuko.engine.lib.epic.create_issues"),
     ("init_dashboard", "nebuko.engine.lib.epic.init_dashboard"),

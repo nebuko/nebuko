@@ -4163,7 +4163,7 @@ class Engine:
             # The step's start commit: the workflow patch diffs from it (#1504).
             session_base=str(self._scaffold_state.get("head_before") or ""),
         ).finalize()
-        result = self._publish_epic_docs(result)
+        result = self._publish_epic_docs(result, agent_result)
         if result.ok:
             log.info("[phase:state] pr finalize: %s", result.detail)
         else:
@@ -4171,30 +4171,47 @@ class Engine:
         return result
 
     def _publish_epic_docs(
-        self, result: pr_finalize.PrFinalizeResult
+        self, result: pr_finalize.PrFinalizeResult, agent_result: Any = None
     ) -> pr_finalize.PrFinalizeResult:
         """Publish the epic docs before the gate is armed (issue #1616).
 
         Runs whatever ``ensure_pr`` returned, so a skipped or already-open PR still
         publishes. A publish failure fails the run even when the PR opened: the approval
-        run would otherwise create child issues without their docs.
+        run would otherwise create child issues without their docs. When both fail, the
+        detail carries both errors. The docs link is queued for the plan comment, which is
+        posted only later, in the publish phase.
         """
         from nebuko.engine.lib.agent_script.features.ensure_pr.ensure_pr import _repo_root
-        from nebuko.engine.lib.epic.finalize_publish import PublishFailed, publish_for_gate
+        from nebuko.engine.lib.epic.finalize_publish import (
+            PublishFailed,
+            docs_link_line,
+            publish_for_gate,
+        )
         from nebuko.engine.lib.run_context import target_number_from_env, target_repo_from_env
 
         workflow = str(self._get(self._resolved_config(), "WORKFLOW_NAME") or "")
         try:
-            publish_for_gate(
+            published = publish_for_gate(
                 workflow,
                 target_repo_from_env(self.env),
                 target_number_from_env(self.env),
                 Path(_repo_root() or os.getcwd()),
+                epic_plan_body=self._epic_plan_of(agent_result),
             )
         except PublishFailed as exc:
             log.error("[phase:state] epic docs publish failed: %s", exc)
-            return pr_finalize.PrFinalizeResult(ok=False, detail=str(exc), pr_url=result.pr_url)
+            detail = str(exc) if result.ok else f"{result.detail}; {exc}"
+            return pr_finalize.PrFinalizeResult(ok=False, detail=detail, pr_url=result.pr_url)
+        if published is not None:
+            self._publish_state["docs_link"] = docs_link_line(published)
         return result
+
+    def _epic_plan_of(self, agent_result: Any) -> str | None:
+        """The ``epic_plan`` section of the answer the validate phase checked, or ``None``."""
+        contract = step_output_contract(self._get(self._resolved_config(), "STEP_OUTPUT"))
+        if contract is None:
+            return None
+        return self._extract_declared_section(_answer_of(agent_result), contract, "epic_plan")
 
     def _record_scaffold_branch(self, state: WorkflowState) -> WorkflowState:
         """Record the engine-scaffolded dev branch in the persisted state.
@@ -4843,6 +4860,10 @@ class Engine:
             secret_findings=comment_findings,
             secret_scan=scan_enabled,
         )
+        # The epic docs link is added here, before the split, so it is posted once and never edited.
+        docs_link = self._publish_state.get("docs_link")
+        if docs_link:
+            body = f"{body}\n\n{docs_link}"
         # Every continuation part must carry the bot marker too, or the ledger
         # reads it as human feedback and drops it from the next prompt (#913).
         marker = bridge.format_bot_marker(self._role_of(agent_result))

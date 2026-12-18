@@ -12,8 +12,9 @@ terminal `epic-task` child does (see Waking the epic).
 `epic-plan` turns one broad issue into an approved plan, child issues and a
 dashboard. Then `epic` tracks them. Run `epic-plan` first:
 
-1. **`analyze` → `context` → `plan`** (agent). The architect writes the high-level
-   architecture and ends with an `<epicPlan>` JSON block:
+1. **`analyze` → `context` → `plan`** (agent). The architect writes the epic document
+   `architecture.md` (see Epic documents) and a short plan comment, which ends with an
+   `<epicPlan>` JSON block:
 
    ```json
    {"epic": 12, "tasks": [
@@ -23,7 +24,9 @@ dashboard. Then `epic` tracks them. Run `epic-plan` first:
    ```
 
    `plan` is the only `human_gate`. Approving it is the one human approval of the
-   epic. The `epic_plan` validator refuses the turn until the block is valid.
+   epic. The `epic_plan` validator refuses the turn until the block is valid, and the
+   `epic_architecture_doc` validator refuses it until `architecture.md` has all 13 section
+   markers. The error names the missing sections.
 2. **`create_issues`** (script). Creates one issue per project-repo task, with
    `title` and `body` copied verbatim from the approved plan. No agent writes
    issue content after approval. Each body carries the marker
@@ -37,6 +40,37 @@ dashboard. Then `epic` tracks them. Run `epic-plan` first:
 
 Plan validation checks duplicate IDs, unknown `depends_on` IDs, cycles and
 missing fields. The repo is resolved from `REPO_NAME`, then `GITHUB_REPOSITORY`.
+
+### Epic documents
+
+The architect writes one hand-written source: `.nebuko/epics/<n>/architecture.md`,
+through `write_epic_doc`, in the 0–10 format of
+[epic-document-format.md](epic-document-format.md). Each section is wrapped in a
+`<!-- nebuko:section <id> -->` marker. The document lives on the epic's never-merged
+branch and draft PR, not in the issue. The plan comment carries only sections 0, 3
+and 9, the `<epicPlan>` block, and a link line the engine adds.
+
+Just before the gate, the engine publishes the documents in the `plan` step's PR
+finalize. It runs these steps in order:
+
+1. **`prepare_docs`** derives the rest from the validated `<epicPlan>`. It writes
+   `plan.json` and `tasks/*.md` (the same files `create_issues` reads), fills section 6
+   of `architecture.md`, and writes `contract.md` from section 5a when that has content.
+2. **`publish_docs`** commits the folder to `epic/<n>-docs` and opens or reuses one
+   draft PR. The PR is never merged by the engine.
+3. **`record_docs`** stores the PR and the commit-pinned links on the epic. The plan
+   comment then gets the line `Epic docs: PR #N, architecture.md at <sha>`, which is
+   added to the body before it is posted.
+
+If any step fails, the epic records `docs_error`, the run fails, and `create_issues`
+refuses to run. A rejected plan republishes on the next run.
+
+Children receive the epic context through the links: sections 0–3 of
+`architecture.md`, and the interface contract (`contract.md`) under
+`### Interface contract (section 5a)`, once. The contract is reviewed against the
+diff by `epic-task`. When the epic is complete, the completion notice asks a human
+to merge the docs PR, or to close it on GitHub and delete its branch. The engine
+closes and deletes nothing itself.
 
 ## How it works
 

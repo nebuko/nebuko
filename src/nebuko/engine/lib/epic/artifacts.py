@@ -129,8 +129,9 @@ class EpicArtifacts:
         return target
 
 
-#: Section ids a child receives (format doc: sections 0-3 and 5a); shared with the validator.
-CHILD_DOC_SECTIONS: tuple[str, ...] = ("0", "1", "2", "3", "3.1", "5a")
+#: Section ids a child receives from ``architecture.md`` (format doc: sections 0-3). The
+#: interface contract (5a) is not here: it reaches children once, as ``contract.md``.
+CHILD_DOC_SECTIONS: tuple[str, ...] = ("0", "1", "2", "3", "3.1")
 
 _SECTION_OPEN = re.compile(r"<!--\s*nebuko:section\b([^>]*?)-->")
 _SECTION_CLOSE = re.compile(r"<!--\s*/nebuko:section\s*-->")

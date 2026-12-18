@@ -14,6 +14,7 @@ from typing import Any, Callable, Literal, Optional
 
 from pydantic import BaseModel, Field, ValidationError
 
+from nebuko.engine.lib.epic.architecture_doc import validate_architecture_doc
 from nebuko.engine.lib.epic.plan import PlanInvalid, parse_plan
 from nebuko.engine.lib.run_context import RunContext
 
@@ -96,4 +97,5 @@ def validate_epic_plan(body: str, ctx: RunContext | None = None) -> None:
 FIELD_VALIDATORS: dict[str, Callable[[str, RunContext | None], None]] = {
     "plan_workflow": validate_plan_workflow,
     "epic_plan": validate_epic_plan,
+    "epic_architecture_doc": validate_architecture_doc,
 }
