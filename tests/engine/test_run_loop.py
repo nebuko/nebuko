@@ -6760,6 +6760,29 @@ class TestEpicDocsPublishBeforeGate:
 
         assert seen == {"plan": True, "tasks": True}
 
+    def test_the_plan_is_read_from_the_posted_deliverable_not_the_raw_answer(
+        self, tmp_path, monkeypatch
+    ):
+        # #1627: a step with an ``output:`` shape posts the engine-rendered body
+        # (``deliverable``); the raw ``latest_answer.md`` text has no markers.
+        engine, root = self._engine(tmp_path, monkeypatch, "epic-plan")
+        seen = {}
+
+        def fake_run(repo, number, *, root, **kwargs):
+            seen["plan"] = (root / ".nebuko" / "epics" / "7" / "plan.json").is_file()
+            return PublishedDocs(
+                branch="epic/7-docs", pr=12, links=EpicDocLinks(repo=repo, epic=number, ref="c" * 40)
+            )
+
+        monkeypatch.setattr(publish_docs, "run", fake_run)
+        monkeypatch.setattr(finalize_publish, "record_docs", lambda *a, **k: None)
+        agent_result = {"answer": "Epic plan delivered and recorded.", "deliverable": self.ANSWER}
+
+        result = engine._pr_finalize(agent_result)
+
+        assert result.ok is True
+        assert seen == {"plan": True}
+
     def test_a_published_epic_queues_its_docs_link_for_the_plan_comment(self, tmp_path, monkeypatch):
         engine, _ = self._engine(tmp_path, monkeypatch, "epic-plan")
         monkeypatch.setattr(

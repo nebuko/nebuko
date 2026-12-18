@@ -78,6 +78,30 @@ class TestDirtyTreeAutoCommit:
         assert GitSessionGuard(checkout, {})._commit_all_pending() == ""
         assert _git(checkout, "rev-list", "--count", "HEAD") == "1"
 
+    def test_epic_documents_are_never_committed(self, checkout):
+        # #1627: epic docs go to their own epic branch, never the run's branch.
+        epic = checkout / ".nebuko" / "epics" / "7"
+        epic.mkdir(parents=True)
+        (epic / "architecture.md").write_text("# doc\n", encoding="utf-8")
+        (checkout / "left.txt").write_text("left\n", encoding="utf-8")
+
+        sha = GitSessionGuard(checkout, {})._commit_all_pending()
+
+        assert sha
+        assert _git(checkout, "show", "--name-only", "--format=") == "left.txt"
+        assert (epic / "architecture.md").exists()
+
+    def test_epic_only_leftovers_make_no_commit_and_leave_the_tree_clean(self, checkout):
+        epic = checkout / ".nebuko" / "epics" / "7"
+        epic.mkdir(parents=True)
+        (epic / "architecture.md").write_text("# doc\n", encoding="utf-8")
+        guard = GitSessionGuard(checkout, {})
+
+        assert guard._commit_all_pending() == ""
+        assert _git(checkout, "rev-list", "--count", "HEAD") == "1"
+        # The clean-tree check must not count them as uncommitted work.
+        assert guard._pending_paths(exclude_engine_owned=True) == ()
+
     def test_unresolved_conflicts_are_never_committed(self, checkout):
         _git(checkout, "checkout", "-q", "-b", "side")
         (checkout / "a.txt").write_text("side\n", encoding="utf-8")
