@@ -30,11 +30,11 @@ Status: proposed (revision 2, after gate rejection with feedback). Approval pend
 
 <!-- nebuko:section 3 -->
 ## 3. Decision
-Both options, in layers: an adapter alone cannot be launched by Harbor, a workflow alone cannot keep the issue view.
-1. Harbor agent shim (`integrations/harbor`) installs Nebuko and runs the engine headless.
-2. `mirror` adapter: wraps `LocalAdapter` (authoritative), mirrors to a GitHub issue best effort.
+Option 1 only: record, then publish. A live mirror adapter and starting Harbor from an issue are dropped.
+1. Harbor agent shim (`integrations/harbor`) installs Nebuko and runs the engine headless with the `local` adapter. The run dir, in a dedicated nebuko folder, is the only output.
+2. `nebuko publish --run-dir D --repo R` replays a run dir into a GitHub issue: task as body, journal entries as comments, close summary, and `solution.patch` attached. v1 makes no PR. Publishing is separate from the trial, so GitHub never affects a trial.
 3. `bench.yaml`: analyze → context → plan → implement → review, no human gate, automatic close summary.
-4. `NEBUKO_PR_MODE=patch|pr` in `ensure_pr` (default `pr`, unchanged).
+4. `NEBUKO_PR_MODE=patch|pr` in `ensure_pr` (default `pr`, unchanged). Follow-up ideas: `publish` opens a PR from `solution.patch`; start a run from a saved state (e.g. after plan) to benchmark the dev step alone.
 <!-- /nebuko:section -->
 
 <!-- nebuko:section 3.1 -->
