@@ -4,4 +4,4 @@
 - **Complexity:** medium
 - **Depends on:** T1
 
-In ensure_pr.py add `NEBUKO_PR_MODE=patch|pr`. `patch` writes the diff to an artifact through the adapter and makes no push or `gh` call. `pr` keeps the current behaviour, which stays the default when the variable is unset. Acceptance: tests cover both modes. In patch mode, `gh` is never invoked.
+In ensure_pr.py add `NEBUKO_PR_MODE=patch|pr`; default stays `pr` (current behaviour unchanged when unset). `patch` mode writes the diff via adapter.write_artifact("solution.patch", text), landing at <run-dir>/artifacts/solution.patch (contract: architecture.md 5a(a)). Format: UTF-8 unified diff from `git diff --binary <base>` including new files; also write <run-dir>/artifacts/base_commit.txt (one line, the base sha). No push and no `gh` call in patch mode. Acceptance: tests cover both modes; in patch mode `gh` is never invoked; the patch contains no secret from the environment.

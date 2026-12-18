@@ -1,68 +1,87 @@
 <!-- nebuko:section 0 -->
-# Epic #1627: Run Nebuko on Harbor benchmarks (SWE-bench Verified/Pro, Terminal-Bench 2)
-Status: proposed. Approval pending.
+# Epic #1627: Nebuko on Harbor benchmarks (SWE-bench Verified/Pro, Terminal-Bench 2)
+Status: proposed (revision 2, after gate rejection with feedback). Approval pending.
 <!-- /nebuko:section -->
 
 <!-- nebuko:section 1 -->
 ## 1. Context
-Harbor runs an "agent" against each benchmark task inside a container and scores the result. Nebuko has no Harbor integration. Nebuko already has a `PlatformAdapter` seam with a network-free `LocalAdapter` (`--adapter local --run-dir`). It has `defaults/workflows/*.yaml` and `ensure_pr.py`, which calls `git` and `gh` directly. The owner wants runs to stay visible as GitHub issues: the task, agent answers, close summary and the PR.
-Unverified assumptions: Harbor's agent API (an installed-agent style class with an install step and a run command), and whether the local adapter runs end to end. Both are covered by T1.
+- Harbor launches an agent inside a task container. Nebuko is GitHub-issue driven.
+- `PlatformAdapter` is the single platform seam; `LocalAdapter` is network-free (run dir: `trigger.json`, `journal.md`, `state.json`, `latest_answer.md`, `console.txt`). `--adapter local --run-dir` exists in `run_loop.main` but is undocumented and unverified end to end.
+- `ensure_pr.py` calls `git`/`gh` directly (no adapter indirection).
+- Nothing about Harbor, SWE-bench or Terminal-Bench exists in the repo. The Harbor agent interface is unverified (T1).
+- Requirement from the owner: keep the GitHub issue view (tasks, answers, close summary, PR) while benchmarking.
 <!-- /nebuko:section -->
 
 <!-- nebuko:section 2 -->
 ## 2. Goals / non-goals / requirements
-- R1: Harbor can launch Nebuko on a task from an instruction and a container working dir, with no human interaction.
-- R2: Each task run is mirrored on a GitHub issue (task, agent answers, close summary).
-- R3: A PR (or a patch) is produced for each run, for visibility only. Scoring uses the container filesystem.
-- R4: Bench behaviour lives in config (workflow, adapter), not forks of the engine.
-- K1: Existing `github` and `local` adapters and default workflows keep their behaviour.
-- K2: A GitHub outage or missing token must not fail the benchmark run (the mirror is best-effort).
-- NG1: No hosted execution (ADR-0019).
-- NG2: No leaderboard or result-analysis tooling.
-- Q1: Which repo hosts the mirror issues and PRs?
+- R1: Harbor can run Nebuko as an agent on a task container.
+- R2: Each trial is visible as a GitHub issue: tasks, agent answers, close summary.
+- R3: The solution is available as a patch, and as a PR in the mirror repo when a token is set.
+- R4: GitHub failure never fails or alters a trial (mirror is best effort).
+- R5: No human gate in bench runs.
+- R6: Bench chain is the default chain minus the human gate: analyze → context → plan → implement → review. The workflow name is a CLI flag.
+- R7: Narrowest mirror token (one repo, issues only); no secret in run dir, logs or copied patch.
+- R8: The shim checks the LLM API is reachable before starting and fails clearly.
+- R9: Per-trial cap (turns or cost) and per-trial usage written to the run dir.
+- K1: `github` and `local` adapters and default workflows are unchanged.
+- NG1: No hosted execution (ADR-0019). NG2: No leaderboard/scoring code. NG3: No Harbor fork.
+- Q1–Q3: see section 9.
 <!-- /nebuko:section -->
 
 <!-- nebuko:section 3 -->
 ## 3. Decision
-Do both, in layers. They answer different questions.
-1. **A thin Harbor agent adapter** (new package outside the engine core). It is required, because Harbor only knows its own agent interface. It installs Nebuko in the container, writes the task instruction as a trigger, runs `nebuko --adapter mirror`, and collects logs and the answer.
-2. **A `mirror` platform adapter**. The `LocalAdapter` stays authoritative (state, history, loop guard). Each `post` and close summary is also pushed best-effort to a GitHub issue. This keeps the issue view without making the benchmark depend on GitHub.
-3. **A dedicated `bench.yaml` workflow**: no human gates, a bounded dev→review loop, an automatic close summary.
-4. **A PR mode switch** in `ensure_pr`: `patch` (default for bench, writes a diff artifact) or `pr` (pushes to the mirror repo).
-No engine fork. The adapter seam and workflow config carry the differences.
+Both options, in layers: an adapter alone cannot be launched by Harbor, a workflow alone cannot keep the issue view.
+1. Harbor agent shim (`integrations/harbor`) installs Nebuko and runs the engine headless.
+2. `mirror` adapter: wraps `LocalAdapter` (authoritative), mirrors to a GitHub issue best effort.
+3. `bench.yaml`: analyze → context → plan → implement → review, no human gate, automatic close summary.
+4. `NEBUKO_PR_MODE=patch|pr` in `ensure_pr` (default `pr`, unchanged).
 <!-- /nebuko:section -->
 
 <!-- nebuko:section 3.1 -->
 ## 3.1 Alternatives considered
 | Approach | Pros | Cons | Verdict |
 |---|---|---|---|
-| Harbor shim + mirror adapter + bench workflow | Matches existing seams; GitHub is optional | Three pieces | ✅ |
-| Harbor shim only, use the `github` adapter | Simplest | Each task needs a real GitHub issue and token; one outage fails the run; human-gate risk | no |
-| Dedicated workflow only | No Python glue | Harbor cannot call it; does not solve the issue view | no |
-| Harbor shim + `local` adapter only | Hermetic | Loses the GitHub issue view the owner asked for | partial (fallback when no token) |
+| Layered: shim + mirror adapter + bench workflow | Harbor-launchable, issue view kept, failure-isolated | Four pieces | ✅ |
+| Dedicated adapter only (GitHub as authority) | Simple | Needs network and a token per trial; GitHub outage fails trials | no |
+| Dedicated workflow only | Small | Harbor cannot launch it; no issue view in container | no |
+| Local adapter only | Trivial | No issue view | no |
 <!-- /nebuko:section -->
 
 <!-- nebuko:section 4 -->
 ## 4. Architecture details
-Flow: Harbor → `NebukoHarborAgent` (in container) → `nebuko --adapter mirror --run-dir D --target-issue N` → engine → `MirrorAdapter` (delegates to `LocalAdapter`, then best-effort `GitHubAdapter.post` to the mirror issue) → `ensure_pr` in `patch` or `pr` mode. The shim reads `D/latest_answer.md` and the logs, and uploads them to Harbor's log dir.
-Mirror issue creation: one issue per Harbor task id, created by the shim or the adapter on first post. Title is `[bench] <dataset>/<task_id>`. Failures are logged and swallowed (K2).
-Credentials: the LLM key and an optional `GH_TOKEN` are passed through Harbor's agent env.
+Flow: Harbor → `NebukoAgent` (shim) → preflight (LLM reachable) → writes `trigger.json` → `nebuko --adapter mirror --run-dir D` with the bench workflow → engine loop → `MirrorAdapter` (local authoritative, GitHub mirrored) → `ensure_pr` in patch mode writes the patch artifact → shim copies answer, patch, usage, logs to Harbor's log dir.
+- Authority: history, state and gate decisions come only from the local side. The mirror is write-only.
+- Mirror failures are logged (no secret) and swallowed.
+- Bench workflow: bounded review rounds; the last step posts a close summary.
 <!-- /nebuko:section -->
 
 <!-- nebuko:section 5a -->
 ## 5a. Interface contract
-- `build_adapter("mirror", run_dir=..., repo=..., issue=None)` returns a `PlatformAdapter`. `--adapter` gains the `mirror` choice.
-- Env: `NEBUKO_MIRROR_REPO`, `NEBUKO_PR_MODE=patch|pr`.
-- Harbor agent: class `NebukoAgent` with `name()`, an install step and a run command (exact base class set in T1).
+**(a) T4→T5 patch artifact.**
+- Written by `ensure_pr` in patch mode via `adapter.write_artifact("solution.patch", text)`. It lands at `<run-dir>/artifacts/solution.patch`. T1 confirms that `artifact_dir()` resolves there; if not, T1 records the real path and T4/T5 use it.
+- Format: UTF-8 unified diff from `git diff --binary <base>` (working tree vs base commit, incl. new files via `git add -N`). Empty file means no change.
+- Companion `<run-dir>/artifacts/base_commit.txt`: the base sha, one line.
+- Patch mode makes no push and no `gh` call. Secrets are stripped from the file: none are ever put in it by Nebuko.
+- T5 reads this path only, and copies it unchanged to Harbor's log dir.
+
+**(b) T2 mirror.**
+- Mirrored `PlatformAdapter` methods: `post` (every engine comment, same rendered body) and close: when a posted body carries the workflow-terminal marker, the mirror issue gets the final comment and is then closed. Labels, reactions, state, history and `delete_issue_comments` are NOT mirrored (delegated to local only).
+- Mirror issue number lives in `<run-dir>/mirror.json`: `{"repo": "owner/name", "issue_number": N, "created_at": "ISO8601"}`. It holds no token. Missing file means create on first post. A creation failure leaves the file absent and is retried on the next post.
+- Config: `NEBUKO_MIRROR_REPO`, `NEBUKO_MIRROR_TOKEN` (fine-grained, one repo, Issues read/write only; PR permission is separate and optional). Issue title `[bench] <dataset>/<task_id>`.
+
+**(c) Shim outputs** in `<run-dir>`: `usage.json` (`{"turns":int,"cost_usd":float|null,"input_tokens":int,"output_tokens":int}`), `latest_answer.md`, `artifacts/solution.patch`. Env in: `NEBUKO_PR_MODE`, `NEBUKO_BENCH_MAX_TURNS`, `NEBUKO_BENCH_MAX_COST_USD`.
+
+**(d) CLI.** `NebukoAgent` takes `workflow` (default `bench`) as an agent kwarg and CLI flag `--workflow <name>`, passed to the engine (mechanism confirmed in T1).
 <!-- /nebuko:section -->
 
 <!-- nebuko:section 5b -->
 ## 5b. Change map
-- `src/nebuko/adapters/mirror.py` (new), `adapters/__init__.py`, `engine/run_loop.py` (choice list).
-- `defaults/workflows/bench.yaml` (new).
-- `engine/lib/agent_script/features/ensure_pr/ensure_pr.py` (PR mode).
-- `integrations/harbor/` (new package + tests).
-- `docs/bench-harbor.md` (new, documents the previously undocumented local adapter flags).
+- `docs/bench-harbor.md` (T1, T6)
+- `src/nebuko/adapters/mirror.py`, `adapters/__init__.py`, `engine/run_loop.py` (`--adapter` choices) (T2)
+- `defaults/workflows/bench.yaml` (T3)
+- `engine/lib/agent_script/features/ensure_pr/ensure_pr.py` (T4)
+- `integrations/harbor/` (T5)
+- smoke test under `tests/` (T6)
 <!-- /nebuko:section -->
 
 <!-- nebuko:section 6 -->
@@ -83,7 +102,7 @@ Credentials: the LLM key and an optional `GH_TOKEN` are passed through Harbor's 
 - **Complexity:** medium
 - **Depends on:** none
 
-Run `nebuko --adapter local --run-dir <dir>` end to end in a temp git repo with a stub or real LLM and no GitHub token. List what fails. Check the human-gate behaviour, and whether ensure_pr needs `gh`. Check the current Harbor agent interface (installed-agent class, install and run hooks) and pin a version. Write the findings and the document for `ENGINE_ADAPTER`, `ENGINE_RUN_DIR` and `--target-issue` in docs/bench-harbor.md. Acceptance: the doc exists with the findings. Gaps found are listed as follow-up notes.
+Run `nebuko --adapter local --run-dir <dir>` end to end in a temp git repo with a stub or real LLM and no GitHub token. List what fails. Check human-gate behaviour and whether ensure_pr needs `gh`. Confirm: (1) where adapter.artifact_dir() resolves (contract expects <run-dir>/artifacts/); (2) how a workflow name reaches the engine (flag or env) for a `--workflow` option; (3) which counter can enforce a per-trial turn or cost cap. Check the current Harbor agent interface (installed-agent class, install and run hooks) and pin a version. Document ENGINE_ADAPTER, ENGINE_RUN_DIR and --target-issue plus findings in docs/bench-harbor.md. Acceptance: the doc exists with the findings; gaps are listed as follow-up notes.
 
 ## T2 — Add `mirror` platform adapter (local authoritative, GitHub mirrored best-effort)
 
@@ -91,7 +110,7 @@ Run `nebuko --adapter local --run-dir <dir>` end to end in a temp git repo with 
 - **Complexity:** medium
 - **Depends on:** T1
 
-Add src/nebuko/adapters/mirror.py. It delegates all PlatformAdapter methods to LocalAdapter. On `post` it also posts to a GitHub issue in NEBUKO_MIRROR_REPO, creating one issue per task (`[bench] <dataset>/<task_id>`) on first post. Mirror errors are logged and swallowed. Register `mirror` in build_adapter and the `--adapter` choices in run_loop.main. Acceptance: unit tests show that history and state come only from the local side, and that mirror failures do not raise. The `github` and `local` adapters are unchanged.
+Add src/nebuko/adapters/mirror.py. It delegates ALL PlatformAdapter methods to LocalAdapter. Mirrored methods (see architecture.md 5a(b)): `post` only, plus closing the mirror issue when a posted body carries the workflow-terminal marker. Labels, reactions, state, history and delete_issue_comments are NOT mirrored. One issue per task, titled `[bench] <dataset>/<task_id>`, created on first post. The mirror issue number is stored in `<run-dir>/mirror.json` as {"repo","issue_number","created_at"}; the file never holds a token; if creation fails the file stays absent and is retried on the next post. Config: NEBUKO_MIRROR_REPO, NEBUKO_MIRROR_TOKEN (documented as fine-grained: one repo, Issues read/write only). Mirror errors are logged without secrets and swallowed. Register `mirror` in build_adapter and the `--adapter` choices in run_loop.main. Acceptance: tests show history/state come only from the local side; mirror failures never raise; the token never appears in the run dir, logs or error messages; the github and local adapters are unchanged.
 
 ## T3 — Add bench.yaml workflow without human gates
 
@@ -99,7 +118,7 @@ Add src/nebuko/adapters/mirror.py. It delegates all PlatformAdapter methods to L
 - **Complexity:** low
 - **Depends on:** T1
 
-Add defaults/workflows/bench.yaml: dev→review loop with bounded rounds, no human_gate, and an automatic close summary step. Acceptance: it passes `nebuko lint`, and a test shows that no step is gated.
+Add defaults/workflows/bench.yaml: the default chain without its human gate, i.e. analyze → context → plan → implement → review, with a bounded implement↔review loop, no human_gate on any step, and an automatic close summary posted at the end. Acceptance: it passes `nebuko lint`, and a test proves no step is gated and the step order matches the chain above.
 
 ## T4 — ensure_pr: add patch mode via NEBUKO_PR_MODE
 
@@ -107,7 +126,7 @@ Add defaults/workflows/bench.yaml: dev→review loop with bounded rounds, no hum
 - **Complexity:** medium
 - **Depends on:** T1
 
-In ensure_pr.py add `NEBUKO_PR_MODE=patch|pr`. `patch` writes the diff to an artifact through the adapter and makes no push or `gh` call. `pr` keeps the current behaviour, which stays the default when the variable is unset. Acceptance: tests cover both modes. In patch mode, `gh` is never invoked.
+In ensure_pr.py add `NEBUKO_PR_MODE=patch|pr`; default stays `pr` (current behaviour unchanged when unset). `patch` mode writes the diff via adapter.write_artifact("solution.patch", text), landing at <run-dir>/artifacts/solution.patch (contract: architecture.md 5a(a)). Format: UTF-8 unified diff from `git diff --binary <base>` including new files; also write <run-dir>/artifacts/base_commit.txt (one line, the base sha). No push and no `gh` call in patch mode. Acceptance: tests cover both modes; in patch mode `gh` is never invoked; the patch contains no secret from the environment.
 
 ## T5 — Harbor agent shim package (integrations/harbor)
 
@@ -115,7 +134,7 @@ In ensure_pr.py add `NEBUKO_PR_MODE=patch|pr`. `patch` writes the diff to an art
 - **Complexity:** medium
 - **Depends on:** T2, T3, T4
 
-Add integrations/harbor/ with a NebukoAgent class for the Harbor interface confirmed in T1. It installs Nebuko, writes the instruction into trigger.json, runs `nebuko --adapter mirror --run-dir D` with workflow bench, NEBUKO_PR_MODE=patch and the LLM and GH env passed through, then copies latest_answer.md, logs and the patch to Harbor's log dir. Acceptance: unit tests with a faked environment cover command construction and artifact collection.
+Add integrations/harbor/ with a NebukoAgent class for the Harbor interface confirmed in T1. It installs Nebuko, preflights the LLM API (fails with a clear message if unreachable, before starting), writes the instruction into trigger.json, runs `nebuko --adapter mirror --run-dir D` with the workflow named by `--workflow` (default `bench`), NEBUKO_PR_MODE=patch and LLM/mirror env passed through. It enforces a per-trial cap (NEBUKO_BENCH_MAX_TURNS / NEBUKO_BENCH_MAX_COST_USD) and writes <run-dir>/usage.json {turns, cost_usd, input_tokens, output_tokens}. It then copies latest_answer.md, logs, usage.json and the patch from <run-dir>/artifacts/solution.patch (T4 contract, 5a(a)) to Harbor's log dir. Acceptance: tests with a faked environment cover command construction, artifact collection, preflight failure, cap enforcement and usage.json; no secret is written to the run dir, logs or the copied patch; mirror failure does not fail the trial.
 
 ## T6 — Offline end-to-end smoke test and bench docs
 
@@ -123,31 +142,33 @@ Add integrations/harbor/ with a NebukoAgent class for the Harbor interface confi
 - **Complexity:** medium
 - **Depends on:** T5
 
-Add a smoke test: fake Harbor environment, temp git repo, stub LLM. It runs the shim, checks that the answer and patch are collected, and checks that a mirror failure does not fail the run. Finish docs/bench-harbor.md (setup, env vars, how to read the mirror issues, SWE-bench and Terminal-Bench examples). Acceptance: the full pytest command is green.
+Add a smoke test: fake Harbor environment, temp git repo, stub LLM. It runs the shim, checks that the answer, patch and usage.json are collected, and checks that a mirror failure does not fail the run. Finish docs/bench-harbor.md (setup, env vars, token scope, how to read the mirror issues, SWE-bench and Terminal-Bench examples). Acceptance: the full pytest command is green.
 <!-- /nebuko:section -->
 
 <!-- nebuko:section 7 -->
 ## 7. Verification
-Unit tests per task. A smoke test with a fake Harbor environment (temp git repo, stub LLM) checks the whole path offline. Mirror failure injection checks K2. Run the full pytest command at the end.
+Unit tests per task (mirror failure swallowed; no gated step; patch mode never calls `gh`; no secret in run dir/logs/patch; preflight failure message; cap enforced; `usage.json` written). T6 offline smoke test. Full `uv run pytest tests src/nebuko/engine/lib` green.
 <!-- /nebuko:section -->
 
 <!-- nebuko:section 8 -->
 ## 8. Risks and migration
-- Local adapter path may be incomplete (never run end to end): T1 finds out first.
-- Harbor API drift: keep the shim thin and pin the Harbor version.
-- Benchmark containers may lack network or git history: patch mode is the default.
-- Mirror issue spam: dedicated repo, one issue per task.
-No migration; all changes are additive.
+- Local adapter path may not run end to end (T1 finds out; gaps become follow-ups).
+- Harbor API drift: pin the version in T1.
+- Cost on benchmarks: caps (R9).
+- Token leakage: scrub tests (R7).
+- No migration; additive, default behaviour unchanged.
 <!-- /nebuko:section -->
 
 <!-- nebuko:section 9 -->
 ## 9. Open questions
-- Q1: Which repo hosts mirror issues/PRs? Default: a dedicated `<owner>/nebuko-bench` repo via `NEBUKO_MIRROR_REPO`.
-- Q2: Should the PR be real or only a patch? Default: patch artifact in the run, plus a PR to the mirror repo only when a token is set.
-- Q3: Harbor's current agent interface and version. Default: installed-agent style (install + run command); confirmed in T1.
+- Q1: Mirror repo? Default: dedicated `nebuko-bench` repo via `NEBUKO_MIRROR_REPO`.
+- Q2: Real PR or patch only? Default: patch always; PR to the mirror repo only if a token with PR permission is set.
+- Q3: Harbor agent interface/version? Default: installed-agent style; T1 confirms and pins.
+- Q4: Which counter enforces the per-trial cap? Default: turns from the journal, plus cost if the engine exposes it; T1 confirms.
 <!-- /nebuko:section -->
 
 <!-- nebuko:section 10 -->
 ## 10. Change log
-- v1: initial plan.
+- r1: initial plan.
+- r2 (gate rejection feedback): added contract for T4→T5 patch artifact and T2 mirror scope/state file (5a); bench chain is analyze → context → plan → implement → review without gate, workflow name as CLI flag; secret rules (narrow token, no secret in run dir/logs/patch) in T2/T5; LLM reachability preflight in T5; per-trial cap and `usage.json` in T5.
 <!-- /nebuko:section -->
