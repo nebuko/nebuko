@@ -3113,6 +3113,21 @@ class Engine:
             conditional=conditional,
         )
 
+    def _workflow_publishes(self) -> bool:
+        """Whether this run's workflow publishes a branch and PR (``publishes``, default True)."""
+        name = str(self._get(self._resolved_config(), "WORKFLOW_NAME") or "")
+        if not name:
+            return True
+        from nebuko.engine.lib.config import load_workflow, load_workflow_with_dirs
+
+        workflows_dir, local_workflows_dir = self._workflow_dirs()
+        try:
+            path = load_workflow_with_dirs(name, workflows_dir, local_workflows_dir or "")
+            return bool(load_workflow(str(path)).publishes)
+        except Exception as exc:  # noqa: BLE001 - an unreadable definition keeps the default
+            log.warning("[phase:publish] workflow %s unavailable: %s", name, exc)
+            return True
+
     def _declared_step(self, workflow_name: Any, step_name: str = "") -> Any:
         """The workflow definition's steps by name (memoized), or ``{}``."""
         name = str(workflow_name or "")
@@ -4018,6 +4033,12 @@ class Engine:
             trigger.type in ("issue", "issue_comment")
             or (trigger.type == "repository_dispatch" and number > 0)
         )
+        if trigger is not None and not self._workflow_publishes():
+            result = branch_scaffold.ScaffoldResult(
+                ok=True, skipped=True, detail="workflow does not publish"
+            )
+            self._scaffold_state["result"] = result
+            return result
         if trigger is None or not targets_issue:
             # Branch mechanics only make sense for an issue-driven dev session;
             # a PR-review or workflow_dispatch trigger carries no issue to scaffold for.
@@ -4133,6 +4154,10 @@ class Engine:
         """
         from nebuko.engine.lib.agent_script.features.run_agent.run_outcome import OutcomeStatus
 
+        if not self._workflow_publishes():
+            return pr_finalize.PrFinalizeResult(
+                ok=True, skipped=True, detail="workflow does not publish"
+            )
         trigger = self._active_trigger()
         issue_title = (
             branch_scaffold.issue_title_from_payload(trigger.payload)

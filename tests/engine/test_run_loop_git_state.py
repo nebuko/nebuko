@@ -389,6 +389,20 @@ class TestDispatchScaffold:
         monkeypatch.setattr(Engine, "_caller_root", lambda self: root)
         return engine._branch_scaffold()
 
+    def test_non_publishing_workflow_scaffolds_no_branch(
+        self, tmp_path, monkeypatch, root, scaffolded
+    ):
+        from nebuko.engine.run_loop import Engine
+
+        monkeypatch.setattr(Engine, "_workflow_publishes", lambda self: False)
+        result = self._scaffold_for(
+            tmp_path, root, monkeypatch, _dispatch_trigger(), "Epic docs"
+        )
+
+        assert result.ok and result.skipped
+        assert result.detail == "workflow does not publish"
+        assert scaffolded == []
+
     def test_the_fetched_issue_title_names_the_branch(
         self, tmp_path, monkeypatch, root, scaffolded
     ):
