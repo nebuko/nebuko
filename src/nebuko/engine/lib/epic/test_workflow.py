@@ -79,11 +79,14 @@ def test_epic_task_review_prompt_pins_the_contract_rule():
     )
     assert (
         "do not request changes: hold for the human (appreciation 'hold', hold_kind 'awaiting_input'), "
-        "name the contract item and propose the amendment to section 5a."
+        "name the contract item and propose the amendment to section 5a, so dev and review "
+        "don't loop on a contract that can't be met."
         in prompt
     )
-    assert "Otherwise dev and review loop until the loop guard." in prompt
+    assert "Otherwise dev and review loop until the loop guard." not in prompt
     assert "If the epic context has no such section, skip this check." in prompt
+    assert "{{ epic_context }}\n\nContract check:" in prompt
+    assert "skip this check.\n\nIf `run_tests`" in prompt
 
 
 def test_epic_task_implement_prompt_builds_against_the_contract():
@@ -93,7 +96,7 @@ def test_epic_task_implement_prompt_builds_against_the_contract():
     prompt = steps["implement"]["prompt"]
     assert "{{ epic_context }}" in prompt
     assert (
-        "Build against the interface contract above. If it can't be met as written, "
-        "don't silently deviate; say which item and why in your report."
+        "If the epic context above includes an interface contract (section 5a), build against it. "
+        "If an item can't be met as written, don't silently deviate; say which item and why in your report."
         in prompt
     )

@@ -105,7 +105,7 @@ steps:
     agent: dev
     prompt: |
       {{ epic_context }}
-      Build against the interface contract above. If it can't be met as written, don't silently deviate; say which item and why in your report.
+      If the epic context above includes an interface contract (section 5a), build against it. If an item can't be met as written, don't silently deviate; say which item and why in your report.
     next: git_diff
 
   # The engine runs the diff and the repo's tests so review gets evidence the dev
@@ -153,8 +153,10 @@ steps:
       how you know, by a run of that test on the base branch and its result.
 
       {{ epic_context }}
+
       Contract check: if the epic context above has an `### Interface contract (section 5a)` section, check `git_diff` against it. Changed or missing signatures, schemas or APIs are contract deviations: request changes and name the contract item. Differences in internal details that the contract does not cover are not deviations.
-      Escape hatch: request changes only when the code could follow the contract and did not. When the deviation looks necessary (the contract item cannot be met as written), do not request changes: hold for the human (appreciation 'hold', hold_kind 'awaiting_input'), name the contract item and propose the amendment to section 5a. Otherwise dev and review loop until the loop guard. If the epic context has no such section, skip this check.
+      Escape hatch: request changes only when the code could follow the contract and did not. When the deviation looks necessary (the contract item cannot be met as written), do not request changes: hold for the human (appreciation 'hold', hold_kind 'awaiting_input'), name the contract item and propose the amendment to section 5a, so dev and review don't loop on a contract that can't be met. If the epic context has no such section, skip this check.
+
       If `run_tests` shows no test run ("no test_command configured" or
       "no test_command was checked"), there is no test evidence: say so, and
       do not claim the tests passed.
