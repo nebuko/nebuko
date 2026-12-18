@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from pydantic import ValidationError
 
@@ -123,3 +125,75 @@ class TestValidatorsWithRunContext:
         FIELD_VALIDATORS["plan_workflow"](VALID, None)
         with pytest.raises(ValueError):
             FIELD_VALIDATORS["plan_workflow"](VALID, _ctx())
+
+
+class TestSectionFiveAEdges:
+    @pytest.fixture
+    def epic_arch(self, tmp_path, monkeypatch):
+        from nebuko.engine.lib.agent_script.features.ensure_pr import ensure_pr
+
+        monkeypatch.setattr(ensure_pr, "_repo_root", lambda: str(tmp_path))
+        folder = tmp_path / ".nebuko" / "epics" / "1558"
+        folder.mkdir(parents=True)
+
+        def write(body_5a: str) -> None:
+            (folder / "architecture.md").write_text(
+                f"<!-- nebuko:section 5a -->\n{body_5a}\n<!-- /nebuko:section -->\n"
+            )
+
+        return write
+
+    @staticmethod
+    def _chain():
+        """T1; T2 depends on T1; T3 depends on T1 and T2 (edges T1→T2, T1→T3, T2→T3)."""
+        return _epic_plan({"tasks": [
+            _task("T1", repo="nebuko/nebuko"),
+            _task("T2", repo="nebuko/nebuko", depends_on=["T1"]),
+            _task("T3", repo="nebuko/nebuko", depends_on=["T1", "T2"]),
+        ]})
+
+    def test_missing_edge_is_refused_and_named(self, epic_arch):
+        from nebuko.engine.lib.plan_artifact import validate_epic_plan
+
+        epic_arch("T1→T2: `parse(text: str) -> Doc`")
+        with pytest.raises(ValueError, match=re.escape("section 5a is missing interfaces for: T1→T3, T2→T3")):
+            validate_epic_plan(self._chain(), _ctx())
+
+    def test_every_missing_edge_is_named_in_one_error(self, epic_arch):
+        from nebuko.engine.lib.plan_artifact import validate_epic_plan
+
+        epic_arch("nothing relevant")
+        with pytest.raises(ValueError, match=re.escape("T1→T2, T1→T3, T2→T3")):
+            validate_epic_plan(self._chain(), _ctx())
+
+    def test_arrow_and_ascii_arrow_are_both_accepted(self, epic_arch):
+        from nebuko.engine.lib.plan_artifact import validate_epic_plan
+
+        epic_arch(
+            "- `T1->T2: file out/patch.diff`\n"
+            "* T1→T3: env `PATCH_DIR`\n"
+            "T2→T3: `MirrorAdapter.push(ref: str) -> None`"
+        )
+        validate_epic_plan(self._chain(), _ctx())
+
+    def test_plan_without_dependencies_needs_no_edge_lines(self, epic_arch):
+        from nebuko.engine.lib.plan_artifact import validate_epic_plan
+
+        epic_arch("no edges at all")
+        validate_epic_plan(
+            _epic_plan({"tasks": [_task("T1", repo="nebuko/nebuko"), _task("T2", repo="nebuko/nebuko")]}),
+            _ctx(),
+        )
+
+    def test_absent_architecture_adds_no_edge_error(self):
+        from nebuko.engine.lib.plan_artifact import validate_epic_plan
+
+        validate_epic_plan(self._chain(), _ctx())
+
+    def test_without_context_the_edges_are_not_checked(self, epic_arch):
+        from nebuko.engine.lib.plan_artifact import validate_epic_plan
+
+        epic_arch("")
+        validate_epic_plan(self._chain())
+
+

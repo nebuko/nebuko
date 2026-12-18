@@ -610,3 +610,28 @@ def test_auth_failure_notice_names_the_secret_and_omits_the_token(monkeypatch) -
     assert "claude setup-token" in message
     assert message.endswith("update the secret in acme/widgets.")
     assert _TOKEN not in message
+
+
+@pytest.mark.parametrize(
+    "workflow, may_write", [("epic-plan", True), ("default", False)]
+)
+def test_closing_turn_keeps_write_epic_doc_only_for_epic_plan(monkeypatch, workflow, may_write) -> None:
+    from nebuko.engine.harness.engine_tools import TOOL_PREFIX
+
+    monkeypatch.setenv("WORKFLOW_NAME", workflow)
+    seen: dict[str, object] = {}
+    holder: dict[str, ClaudeCodeSession] = {}
+
+    def _record(_client) -> None:
+        policy_session = holder["session"]
+        seen["write"] = policy_session.permits(f"{TOOL_PREFIX}write_epic_doc")
+        seen["terminal"] = policy_session.permits("terminal")
+        seen["prompt"] = _client.queries[0]
+
+    session, _, _ = _session(_record)
+    holder["session"] = session
+    ClaudeCodeClosingChannel().elicit(session, None)
+
+    assert seen["write"] is may_write
+    assert seen["terminal"] is False
+    assert seen["prompt"].startswith("Exception: if a refused field") is may_write

@@ -127,3 +127,36 @@ def test_fake_text_harness_returns_same_outcome_payload():
     assert result.report == _RESULT.report
     assert result.outcome is not None
     assert result.outcome.appreciation == "approved"
+
+
+class _NarrowableAgent:
+    """Holds the tool map ``tools_only`` narrows, and records what the closing turn saw."""
+
+    def __init__(self) -> None:
+        self._tools = {name: object() for name in ("finalize", "finish", "write_epic_doc", "terminal")}
+
+
+def _closing_turn_tools(monkeypatch, workflow: str) -> set[str]:
+    from nebuko.engine.harness import openhands
+
+    monkeypatch.setenv("WORKFLOW_NAME", workflow)
+    conversation = type("Conversation", (), {})()
+    conversation.agent = _NarrowableAgent()
+    seen: set[str] = set()
+
+    def _drive(_session, _prompt) -> None:
+        seen.update(conversation.agent._tools)
+
+    monkeypatch.setattr(openhands, "drive_turn", _drive)
+    monkeypatch.setattr(openhands, "OpenHandsSession", lambda _conversation: object())
+    openhands.run_closing_turn(conversation, "close")
+    assert set(conversation.agent._tools) == {"finalize", "finish", "write_epic_doc", "terminal"}
+    return seen
+
+
+def test_epic_plan_closing_turn_keeps_write_epic_doc(monkeypatch) -> None:
+    assert _closing_turn_tools(monkeypatch, "epic-plan") == {"finalize", "finish", "write_epic_doc"}
+
+
+def test_other_closing_turns_stay_narrowed_to_the_terminal_tool(monkeypatch) -> None:
+    assert _closing_turn_tools(monkeypatch, "default") == {"finalize", "finish"}
