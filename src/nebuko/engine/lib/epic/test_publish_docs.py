@@ -186,3 +186,12 @@ class TestClose:
 
         assert gh.calls == [["pr", "close", "12", "--repo", REPO]]
         assert not any("merge" in part or "--delete-branch" in part for call in gh.calls for part in call)
+
+
+def test_pr_body_says_to_wait_then_merge_after_refactoring_or_close():
+    _, body = pd._pr_text(7)
+
+    assert "Do not merge until the epic is complete." in body
+    assert "Then either merge it after refactoring the docs into project documentation, or close it." in body
+    assert "not to be merged" not in body
+

@@ -21,6 +21,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
@@ -4162,10 +4163,37 @@ class Engine:
             # The step's start commit: the workflow patch diffs from it (#1504).
             session_base=str(self._scaffold_state.get("head_before") or ""),
         ).finalize()
+        result = self._publish_epic_docs(result)
         if result.ok:
             log.info("[phase:state] pr finalize: %s", result.detail)
         else:
             log.error("[phase:state] pr finalize failed: %s", result.detail)
+        return result
+
+    def _publish_epic_docs(
+        self, result: pr_finalize.PrFinalizeResult
+    ) -> pr_finalize.PrFinalizeResult:
+        """Publish the epic docs before the gate is armed (issue #1616).
+
+        Runs whatever ``ensure_pr`` returned, so a skipped or already-open PR still
+        publishes. A publish failure fails the run even when the PR opened: the approval
+        run would otherwise create child issues without their docs.
+        """
+        from nebuko.engine.lib.agent_script.features.ensure_pr.ensure_pr import _repo_root
+        from nebuko.engine.lib.epic.finalize_publish import PublishFailed, publish_for_gate
+        from nebuko.engine.lib.run_context import target_number_from_env, target_repo_from_env
+
+        workflow = str(self._get(self._resolved_config(), "WORKFLOW_NAME") or "")
+        try:
+            publish_for_gate(
+                workflow,
+                target_repo_from_env(self.env),
+                target_number_from_env(self.env),
+                Path(_repo_root() or os.getcwd()),
+            )
+        except PublishFailed as exc:
+            log.error("[phase:state] epic docs publish failed: %s", exc)
+            return pr_finalize.PrFinalizeResult(ok=False, detail=str(exc), pr_url=result.pr_url)
         return result
 
     def _record_scaffold_branch(self, state: WorkflowState) -> WorkflowState:

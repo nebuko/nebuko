@@ -28,11 +28,20 @@ class DocUnavailable(RuntimeError):
     """An epic document could not be read at its pinned commit."""
 
 
+class DocNotFound(DocUnavailable):
+    """The contents API answered 404: the document does not exist at the pinned commit."""
+
+
+#: The text ``gh api`` puts in a 404 failure; any other failure is a read error.
+_NOT_FOUND = "HTTP 404"
+
+
 def fetch(docs: EpicDocLinks, rel_path: str, *, transport: Any = None) -> str:
     """The text of one epic document at ``docs.ref`` (the raw contents API).
 
     Raises:
-        DocUnavailable: The contents API did not return the file.
+        DocNotFound: The contents API answered 404 for the file.
+        DocUnavailable: Any other failure to read the file.
     """
     # Imported here: ensure_pr pulls in the agent SDK, which run_loop must not load on import.
     from nebuko.engine.lib.agent_script.features.ensure_pr.ensure_pr import _run_gh
@@ -50,7 +59,8 @@ def fetch(docs: EpicDocLinks, rel_path: str, *, transport: Any = None) -> str:
             transport=transport,
         )
     except RuntimeError as exc:
-        raise DocUnavailable(f"{rel_path}: {exc}") from exc
+        error = DocNotFound if _NOT_FOUND in str(exc) else DocUnavailable
+        raise error(f"{rel_path}: {exc}") from exc
 
 
 def _cap(text: str, limit: int) -> str:
@@ -64,10 +74,16 @@ def _cap(text: str, limit: int) -> str:
     return f"{head}\n\n{_TRUNCATED}"
 
 
-def _section(docs: EpicDocLinks, rel_path: str, heading: str, *, transport: Any) -> str:
+def _section(
+    docs: EpicDocLinks, rel_path: str, heading: str, *, optional: bool = False, transport: Any
+) -> Optional[str]:
+    """The heading and the child sections of one document, or ``None`` for an optional
+    document that does not exist yet (#1618 adds the contract later; no warning, no line)."""
     try:
         return f"{heading}\n\n{extract_child_sections(fetch(docs, rel_path, transport=transport))}"
     except DocUnavailable as exc:
+        if optional and isinstance(exc, DocNotFound):
+            return None
         logger.warning("%s: %s", UNAVAILABLE, exc)
         return f"{heading}\n\n{UNAVAILABLE}: {exc}"
 
@@ -78,14 +94,21 @@ def child_context(
     """The sections a child receives, then its task file, capped at ``MAX_EPIC_CONTEXT_CHARS``.
 
     Each document that cannot be read is replaced by a visible ``epic docs unavailable`` line,
-    so the child never sees an empty block by mistake.
+    so the child never sees an empty block by mistake. The contract is optional: when it is
+    missing it is left out silently.
     """
     parts = [
         _section(docs, ARCHITECTURE, "### Epic architecture (sections 0-3)", transport=transport),
-        _section(docs, CONTRACT, "### Interface contract (section 5a)", transport=transport),
+        _section(
+            docs,
+            CONTRACT,
+            "### Interface contract (section 5a)",
+            optional=True,
+            transport=transport,
+        ),
     ]
     if task_file:
         parts.append(
             _section(docs, f"tasks/{task_file}", f"### Task file: tasks/{task_file}", transport=transport)
         )
-    return _cap("\n\n".join(parts), MAX_EPIC_CONTEXT_CHARS)
+    return _cap("\n\n".join(part for part in parts if part is not None), MAX_EPIC_CONTEXT_CHARS)

@@ -55,6 +55,10 @@ class EpicState(BaseModel):
     # The epic docs branch (#1616): links pinned to its commit, and its draft PR.
     docs: EpicDocLinks | None = None
     docs_pr: int | None = None
+    # Why the last docs publish failed; set, create_issues refuses to run (fail closed).
+    docs_error: str | None = None
+    # The "all tasks done" decision notice was posted once (#1616, R4).
+    completion_notified: bool = False
 
     def to_json(self) -> str:
         payload = self.model_dump(mode="json")

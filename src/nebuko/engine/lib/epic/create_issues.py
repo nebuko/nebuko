@@ -20,6 +20,7 @@ from nebuko.engine.lib.epic import region
 from nebuko.engine.lib.epic.artifacts import EpicDocLinks
 from nebuko.engine.lib.epic.issues import ScanError, build_body, find_existing, neutralise
 from nebuko.engine.lib.epic.plan import PlanInvalid, PlanTask, parse_plan, plan_digest, topo_order
+from nebuko.engine.lib.epic.state import EpicState
 from nebuko.engine.lib.epic.target import add_target_args, resolve_target
 from nebuko.engine.lib.github_client import create_issue, fetch_issue_comments, get_issue
 from nebuko.engine.lib.prepare_comment import ANSWER_CONTINUATION_TOKEN
@@ -106,13 +107,12 @@ def _dep_label(dep: str, refs: dict[str, Optional[str]], by_id: dict[str, PlanTa
     return f"{dep} ({by_id[dep].repo}, proposal, not created)"
 
 
-def recorded_docs(repo: str, number: int, *, transport: Any = None) -> Optional[EpicDocLinks]:
-    """The epic docs links recorded on the dashboard, or None when the epic has none."""
+def recorded_state(repo: str, number: int, *, transport: Any = None) -> Optional[EpicState]:
+    """The dashboard state of the epic, or None when the epic has none yet."""
     epic = get_issue(repo, number, transport=transport)
     if epic is None:
         raise LookupError(f"could not read epic {repo}#{number}")
-    state = region.extract(epic.get("body") or "")
-    return state.docs if state is not None else None
+    return region.extract(epic.get("body") or "")
 
 
 def run(
@@ -169,7 +169,11 @@ def main(argv: Optional[list[str]] = None) -> int:
     args = parser.parse_args(argv)
     try:
         repo, number = resolve_target(args)
-        refs, proposals = run(repo, number, docs=recorded_docs(repo, number))
+        state = recorded_state(repo, number)
+        # Fail closed: a failed docs publish must not create issues without their docs (#1616).
+        if state is not None and state.docs_error:
+            raise LookupError(state.docs_error)
+        refs, proposals = run(repo, number, docs=state.docs if state is not None else None)
     except PlanInvalid as exc:
         print("epic create_issues: the plan is invalid; nothing was created:", file=sys.stderr)
         for error in exc.errors:

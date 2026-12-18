@@ -60,6 +60,8 @@ from nebuko.engine.run_loop import (
 )
 from nebuko.engine.lib.git import branch_scaffold
 from nebuko.engine.lib.git import git_session
+from nebuko.engine.lib.epic import finalize_publish, publish_docs
+from nebuko.engine.lib.epic.artifacts import EpicDocLinks, PublishedDocs
 from nebuko.engine.lib.git import pr_finalize
 from nebuko.engine.lib.agent_script.features.run_agent.run_outcome import OutcomeStatus
 from nebuko.engine.lib.repo_resolution import resolve_repo
@@ -6659,3 +6661,79 @@ class TestEpicContextToken:
 
         assert "{{ epic_context }}" not in prompt
         assert "Epic context" not in prompt
+
+
+class TestEpicDocsPublishBeforeGate:
+    """The ``epic-plan`` run publishes its epic docs in PR finalize, before the gate (#1616)."""
+
+    @staticmethod
+    def _engine(tmp_path, monkeypatch, workflow):
+        root = tmp_path / "repo"
+        (root / ".nebuko" / "epics" / "7").mkdir(parents=True)
+        (root / ".nebuko" / "epics" / "7" / "architecture.md").write_text("# arch\n")
+        monkeypatch.setenv("GFA_REPO_ROOT", str(root))
+        engine = _engine_at_root(
+            tmp_path, root, env={"TARGET_NUMBER": "7", "REPO_NAME": "owner/repo"}
+        )
+        monkeypatch.setattr(Engine, "_resolved_config", lambda self: {"WORKFLOW_NAME": workflow})
+        monkeypatch.setattr(
+            pr_finalize.PrFinalizer,
+            "finalize",
+            lambda self: pr_finalize.PrFinalizeResult(
+                ok=True, skipped=True, detail="nothing to commit"
+            ),
+        )
+        return engine, root
+
+    def test_a_publish_failure_fails_the_run_even_when_ensure_pr_skipped(
+        self, tmp_path, monkeypatch
+    ):
+        engine, root = self._engine(tmp_path, monkeypatch, "epic-plan")
+        recorded: list[str] = []
+        def failing_run(*args, **kwargs):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(publish_docs, "run", failing_run)
+        monkeypatch.setattr(
+            finalize_publish, "record_docs_error", lambda repo, n, reason, **k: recorded.append(reason)
+        )
+
+        result = engine._pr_finalize()
+
+        assert result.ok is False
+        assert "epic docs were not published: boom" in result.detail
+        assert "republish" in result.detail
+        assert recorded == [result.detail]
+
+    def test_a_published_epic_is_recorded_before_the_gate_and_the_run_passes(
+        self, tmp_path, monkeypatch
+    ):
+        engine, root = self._engine(tmp_path, monkeypatch, "epic-plan")
+        seen = {}
+
+        def fake_run(repo, number, *, root, **kwargs):
+            seen.update(repo=repo, number=number, root=root)
+            return PublishedDocs(
+                branch="epic/7-docs",
+                pr=12,
+                links=EpicDocLinks(repo=repo, epic=number, ref="c" * 40),
+            )
+
+        monkeypatch.setattr(publish_docs, "run", fake_run)
+        monkeypatch.setattr(finalize_publish, "record_docs", lambda *a, **k: seen.update(recorded=a))
+
+        result = engine._pr_finalize()
+
+        assert result.ok is True
+        assert seen["repo"] == "owner/repo" and seen["number"] == 7
+        assert Path(seen["root"]).resolve() == root.resolve()
+        assert seen["recorded"][2].ref == "c" * 40
+
+    def test_other_workflows_never_publish(self, tmp_path, monkeypatch):
+        engine, _ = self._engine(tmp_path, monkeypatch, "default")
+        monkeypatch.setattr(
+            publish_docs, "run", lambda *a, **k: pytest.fail("published outside epic-plan")
+        )
+
+        assert engine._pr_finalize().ok is True
+

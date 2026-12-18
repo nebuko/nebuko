@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from nebuko.engine.lib.epic import loop as loop_mod
+from nebuko.engine.lib.epic import publish_docs
 from nebuko.engine.lib.epic import region
 from nebuko.engine.lib.epic.artifacts import EpicDocLinks
 from nebuko.engine.lib.epic.limits import EpicLimits, Totals
@@ -460,3 +461,60 @@ class TestEpicDocsPayload:
 
         assert "docs" not in payload
         assert "task_file" not in payload
+
+
+class TestCompletion:
+    DOCS = EpicDocLinks(repo="owner/repo", epic=7, ref="e" * 40)
+
+    def test_all_tasks_done_is_the_completion_plan(self):
+        done = EpicState(tasks=[_task("t1", state="done")])
+
+        assert plan_next(done, set(), EpicLimits(), Totals()).all_done is True
+        assert plan_next(EpicState(), set(), EpicLimits(), Totals()).all_done is False
+        diverged = EpicState(tasks=[_task("t1", state="done"), _task("t2", state="diverged")])
+        assert plan_next(diverged, set(), EpicLimits(), Totals()).all_done is False
+
+    def test_completion_posts_the_decision_notice_once_and_closes_nothing(self, epic, monkeypatch):
+        fake = epic(EpicState(tasks=[_task("t1", state="done")], docs=self.DOCS, docs_pr=12))
+        calls = _run_loop(monkeypatch, [])
+
+        def forbidden(*_a, **_k):
+            raise AssertionError("the engine must not close, merge or delete the docs PR")
+
+        monkeypatch.setattr(publish_docs, "close", forbidden)
+
+        assert loop_mod.main([]) == 0
+        assert loop_mod.main([]) == 0
+
+        assert calls == []
+        assert len(fake.posted) == 1
+        assert "Merge" in fake.posted[0] and "Delete" in fake.posted[0]
+        assert "#12" in fake.posted[0]
+        assert fake.state().completion_notified is True
+
+    def test_dropped_tasks_count_as_finished(self, epic):
+        fake = epic(EpicState(tasks=[_task("t1", state="done")], dropped=["t3"], docs=self.DOCS))
+
+        assert loop_mod.main([]) == 0
+
+        assert len(fake.posted) == 1
+
+    def test_no_docs_means_no_completion_notice(self, epic):
+        fake = epic(EpicState(tasks=[_task("t1", state="done")]))
+
+        assert loop_mod.main([]) == 0
+
+        assert fake.posted == []
+        assert fake.state().completion_notified is False
+
+    def test_a_diverged_task_keeps_the_epic_open(self, epic):
+        fake = epic(
+            EpicState(
+                tasks=[_task("t1", state="done"), _task("t2", state="diverged")], docs=self.DOCS
+            )
+        )
+
+        assert loop_mod.main([]) == 0
+
+        assert fake.posted == []
+
