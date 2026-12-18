@@ -26,6 +26,12 @@ GITHUB_HOSTED_JOB_LIMIT_S = 6 * 3600.0
 RUNNER_SAFETY_MARGIN_S = 600.0
 # The org token lives one hour; the default budget keeps the job inside it (issue #1457).
 TOKEN_LIFE_S = 3600.0
+_DEFAULT_MAX_STEPS = 6
+_DEFAULT_WALL_CLOCK_S = 50 * 60.0
+# A broker token is re-minted between steps, so the job can outlive one token;
+# 5 h 30 min stays under the 6 h limit of GitHub-hosted runners.
+_BROKER_WALL_CLOCK_S = 5.5 * 60 * 60.0
+_BROKER_MAX_STEPS = 20
 
 _UNIT_S = {"": 1.0, "s": 1.0, "m": 60.0, "h": 3600.0}
 _DURATION_RE = re.compile(r"(\d+(?:\.\d+)?)([smh]?)")
@@ -56,12 +62,13 @@ class LimitSource(Protocol):
 
 
 def default_run_limits() -> RunLimits:
-    """The built-in limits when no layer sets them.
+    """The built-in limits when no layer sets them."""
+    return RunLimits(wall_clock_s=_DEFAULT_WALL_CLOCK_S, max_steps=_DEFAULT_MAX_STEPS)
 
-    Issue #1635 extends this with the broker defaults (5.5 h / 20 steps); keep the
-    constants here only.
-    """
-    return RunLimits(wall_clock_s=50 * 60.0, max_steps=6)
+
+def broker_run_limits() -> RunLimits:
+    """The defaults for a broker token, which is re-minted between steps (issue #1635)."""
+    return RunLimits(wall_clock_s=_BROKER_WALL_CLOCK_S, max_steps=_BROKER_MAX_STEPS)
 
 
 def parse_duration_s(raw: object) -> float:
@@ -99,10 +106,14 @@ def parse_step_cap(raw: object) -> int:
 
 
 def resolve_run_limits(
-    env: Mapping[str, str], personal: LimitSource | None, repo: LimitSource | None
+    env: Mapping[str, str],
+    personal: LimitSource | None,
+    repo: LimitSource | None,
+    defaults: RunLimits | None = None,
 ) -> RunLimits:
     """Each budget from the first layer that sets it validly; invalid values fall through."""
-    defaults = default_run_limits()
+    if defaults is None:
+        defaults = default_run_limits()
     return RunLimits(
         wall_clock_s=_first_valid(
             (

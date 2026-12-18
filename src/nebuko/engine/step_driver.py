@@ -12,12 +12,17 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from nebuko.engine.lib.git.token_refresh import (
+    BROKER_SOURCE,
+    TOKEN_SOURCE_ENV,
+    TokenRefreshError,
+)
 from nebuko.engine.lib.loop_step import LOOP_STEP_ENV
 from nebuko.engine.lib.resolve_config.features.resolve_route.agent_config_resolver import (
     personal_snapshot_scope,
@@ -33,6 +38,7 @@ from nebuko.engine.run_limits import (
     TOKEN_LIFE_S,
     LimitSource,
     bounded_by,
+    broker_run_limits,
     default_run_limits,
     fits_before,
     job_ceiling_s,
@@ -120,12 +126,16 @@ class DriverConfig:
         )
         if single_step:
             enabled = False
-        limits = resolve_run_limits(env, personal, repo)
+        broker = str(env.get(TOKEN_SOURCE_ENV, "")).strip().lower() == BROKER_SOURCE
+        limits = resolve_run_limits(
+            env, personal, repo, broker_run_limits() if broker else default_run_limits()
+        )
         return cls(
             enabled=enabled,
             max_steps=int(limits.max_steps),
             wall_clock_s=float(limits.wall_clock_s),
             job_ceiling_s=job_ceiling_s(env),
+            token_refresh_available=broker,
             step_budget_s=_step_budget_s(env),
         )
 
@@ -190,8 +200,11 @@ class StepDriver:
         clock: Callable[[], float],
         notify: Callable[[str], None],
         origin: float,
+        refresher: Callable[[MutableMapping[str, str]], None] | None = None,
     ) -> None:
         self._cfg = cfg
+        # Re-mints the token at each boundary that continues; ``None`` keeps the token.
+        self._refresher = refresher
         self._policy = StopPolicy(cfg)
         self._engine_factory = engine_factory
         self._probe = adapter_probe
@@ -251,6 +264,8 @@ class StepDriver:
         while True:
             elapsed = self._clock() - started
             reason, notice_ctx = self._boundary(outcome, index, elapsed, baseline)
+            if reason is None and self._refresher is not None:
+                reason = self._refresh_token()
             if reason is None:
                 index += 1
                 outcome = self._run_step(index, looping=True)
@@ -258,6 +273,17 @@ class StepDriver:
             if reason in _DRIVER_NOTICE_REASONS:
                 self._post_stop_notice(reason, notice_ctx, lane=_outcome_lane(outcome))
             return outcome
+
+    def _refresh_token(self) -> StopReason | None:
+        """Refresh before the next step; a failed refresh stops the run, never a step."""
+        assert self._refresher is not None
+        try:
+            # The snapshot is what the next step's reset restores, so the new token must land there.
+            self._refresher(self._env_snapshot)
+        except TokenRefreshError as exc:
+            log.error("[driver] token refresh failed: %s", exc)
+            return StopReason.TOKEN_EXPIRED
+        return None
 
     def _boundary(
         self, outcome: RunOutcome, index: int, elapsed: float, baseline: frozenset[str]

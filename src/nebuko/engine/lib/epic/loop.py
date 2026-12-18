@@ -41,6 +41,7 @@ from nebuko.engine.lib.epic.prompt_context import PLAN_NOT_RECORDED
 from nebuko.engine.lib.epic.render_plan import task_file_name
 from nebuko.engine.lib.epic.state import EpicState, EpicTask, TaskState
 from nebuko.engine.lib.epic.target import EpicRef, add_target_args, resolve_target
+from nebuko.engine.lib.git.token_refresh import TokenRefreshError, TokenRefresher
 from nebuko.engine.lib.github_client import (
     BOT_MARKER,
     get_issue,
@@ -670,13 +671,16 @@ def run_child(epic: EpicRef, task: EpicTask, env_snapshot: Mapping[str, str]) ->
             render_limit=window.render_limit(),
         )
 
+    refresher = TokenRefresher.from_env(env)
     driver = StepDriver(
         DriverConfig(enabled=True, step_budget_s=0.0, max_steps=CHILD_MAX_STEPS),
         engine_factory=make_engine,
-        adapter_probe=_probe(adapter()),
+        # Built per call: a probe's adapter caches the token it was made with.
+        adapter_probe=lambda: _probe(adapter())(),
         clock=lambda: 0.0,
         notify=lambda body: adapter().post(body),
         origin=0.0,
+        refresher=refresher.refresh if refresher is not None else None,
     )
     saved = dict(os.environ)
     try:
@@ -737,9 +741,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         if not limits.autonomous:
             print("epic loop: autonomous runs are off (set epic.autonomous: true to enable)")
             return 0
+        # The outer loop's own calls (gh) read GH_TOKEN, so it is refreshed here too (#1635).
+        refresher = TokenRefresher.from_env(os.environ)
         env_snapshot = dict(os.environ)
         ran: list[str] = []
         while True:
+            if refresher is not None:
+                refresher.refresh(os.environ)
+                env_snapshot = dict(os.environ)
             _, state = _read(epic)
             plan = plan_next(state, merged_refs(repo, number), limits, state.counters)
             if plan.task_id is None:
@@ -760,6 +769,9 @@ def main(argv: Optional[list[str]] = None) -> int:
                 break
             ran.append(claimed.id)
             result, outcome = _run_task(epic, claimed, limits, env_snapshot)
+            if refresher is not None:
+                # A child can outlive the token it started with; the outer calls after it need a fresh one.
+                refresher.refresh(os.environ)
             child_issue = _child_issue(claimed, repo)
             if child_issue is not None:
                 _record_child_totals(epic, child_issue)
@@ -782,7 +794,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             # Below both caps the loop retries the task; the child's state on the
             # task issue is the resume point, so it picks up where it stopped.
             _set_state(epic, claimed.id, "todo", note=note or "child run failed; retrying")
-    except (ValueError, LookupError, EpicWriteError) as exc:
+    except (ValueError, LookupError, EpicWriteError, TokenRefreshError) as exc:
         print(f"epic loop: {exc}", file=sys.stderr)
         return 1
     print(f"epic loop: ran {', '.join(ran) or 'nothing'}")

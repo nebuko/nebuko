@@ -96,3 +96,16 @@ def test_epic_plan_validator_accepts_a_valid_block_and_refuses_a_cycle():
     ]
     with pytest.raises(ValueError, match="cycle"):
         validate_epic_plan(block(cyclic))
+
+
+def test_plan_step_is_pinned_to_the_high_tier():
+    assert _steps()["plan"]["complexity"] == "high"
+
+
+def test_plan_prompt_states_the_edge_and_section_eight_rules():
+    prompt = _steps()["plan"]["prompt"]
+    assert "`A→B:`" in prompt
+    assert "T4→T5:" in prompt
+    assert "T2→T5:" in prompt
+    for heading in ("### Secrets", "### Network and external services", "### Cost and limits", "### Failure modes"):
+        assert heading in prompt

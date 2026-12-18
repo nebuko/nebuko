@@ -2,12 +2,16 @@
 
 from types import SimpleNamespace
 
+import re
+
 import pytest
 
 from nebuko.engine.lib.agent_script.features.ensure_pr import ensure_pr
 from nebuko.engine.lib.epic import architecture_doc
 from nebuko.engine.lib.epic.architecture_doc import (
+    CONCERN_HEADINGS,
     REQUIRED_SECTIONS,
+    missing_concerns,
     missing_sections,
     replace_section_body,
     section_body,
@@ -17,13 +21,18 @@ from nebuko.engine.lib.epic.architecture_doc import (
 from nebuko.engine.lib.epic.plan import parse_plan
 
 
-def _document(omit: str = "") -> str:
+CONCERNS = "\n\n".join(f"{heading}\n- None, because the epic is local." for heading in CONCERN_HEADINGS)
+
+
+def _document(omit: str = "", section_8: str = CONCERNS) -> str:
     """A complete document with all 13 markers; ``omit`` drops one opening marker."""
     parts = []
     for section in REQUIRED_SECTIONS:
         if section == omit:
             continue
         body = "fn parse() -> Doc" if section == "5a" else f"text {section}"
+        if section == "8":
+            body = section_8
         parts.append(f"<!-- nebuko:section {section} -->\n{body}\n<!-- /nebuko:section -->\n")
     return "\n".join(parts)
 
@@ -69,6 +78,43 @@ class TestSectionHelpers:
             epic=7,
         )
         assert "| T1 | [Parse](tasks/T1-parse.md)" in architecture_doc.render_section_six(plan)
+
+
+class TestSectionEightConcerns:
+    @pytest.mark.parametrize("heading", CONCERN_HEADINGS)
+    def test_each_missing_concern_is_refused_by_name(self, epic_root, heading):
+        kept = [other for other in CONCERN_HEADINGS if other != heading]
+        body = "\n\n".join(f"{other}\nOK." for other in kept)
+        (epic_root / "architecture.md").write_text(_document(section_8=body))
+
+        with pytest.raises(ValueError, match=f"section 8 is missing or has empty: {re.escape(heading)}$"):
+            validate_architecture_doc("summary", CTX)
+
+    def test_an_empty_concern_heading_is_refused_by_name(self, epic_root):
+        body = CONCERNS.replace("### Cost and limits\n- None, because the epic is local.", "### Cost and limits")
+        (epic_root / "architecture.md").write_text(_document(section_8=body))
+
+        with pytest.raises(ValueError, match="empty: ### Cost and limits$"):
+            validate_architecture_doc("summary", CTX)
+
+    def test_a_none_because_body_is_valid(self):
+        assert missing_concerns(_document()) == []
+
+    def test_heading_match_ignores_case_and_extra_spaces(self):
+        body = "\n".join(
+            f"###   {heading[4:].upper().replace(' ', '  ')}  \nok" for heading in CONCERN_HEADINGS
+        )
+        assert missing_concerns(_document(section_8=body)) == []
+
+    def test_a_missing_section_eight_names_every_concern(self):
+        text = _document(omit="8")
+        assert missing_concerns(text) == list(CONCERN_HEADINGS)
+
+    def test_markers_are_checked_before_section_eight(self, epic_root):
+        (epic_root / "architecture.md").write_text(_document(omit="9", section_8="### Secrets"))
+
+        with pytest.raises(ValueError, match="missing section markers: 9$"):
+            validate_architecture_doc("summary", CTX)
 
 
 class TestValidateArchitectureDoc:

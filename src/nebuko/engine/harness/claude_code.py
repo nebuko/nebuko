@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
 from nebuko.engine.finalize import OutputContract
+from nebuko.engine.lib.epic.architecture_doc import EPIC_DOC_REPAIR_NOTE, epic_doc_tool_allowed
 from nebuko.engine.ledger import LEDGER_RETRY_PROMPT
 from nebuko.engine.lib.run_context import RunContext
 
@@ -293,12 +294,17 @@ class ClaudeCodeClosingChannel:
         prompt = CLOSING_PROMPT.format(
             sections=contract.prompt_block() if contract is not None else ""
         )
+        closing_tools = frozenset({FINALIZE_TOOL})
+        if epic_doc_tool_allowed():
+            # An epic-plan closing turn keeps write_epic_doc, so a refused field can be repaired in its retry.
+            closing_tools = closing_tools | {f"{TOOL_PREFIX}write_epic_doc"}
+            prompt = EPIC_DOC_REPAIR_NOTE + prompt
         result = ClosingResult()
         # One retry for a ledger-less report, then a visible notice (ADR-0016, #1313).
         for attempt in (1, 2):
             sink.reset()
             sink.require_report = True
-            session.set_tool_policy(frozenset({FINALIZE_TOOL}))
+            session.set_tool_policy(closing_tools)
             try:
                 drive_turn(session, prompt)
             except Exception as error:  # noqa: BLE001 - degrade, never abort

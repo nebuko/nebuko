@@ -149,10 +149,11 @@ The loop stops at the first of:
   its own notice) — a standalone `run agent` / `@@agent` turn also ends here,
   unless the agent hands off (issue #1594);
 - a new human comment on the issue (it is left in the thread, not acted on);
-- the step cap `max_run_steps` (manifest) or `WORKFLOW_MAX_STEPS` (default 6; `0`
-  means no cap);
+- the step cap `max_run_steps` (manifest) or `WORKFLOW_MAX_STEPS` (default 6, or 20
+  when the token comes from the broker; `0` means no cap);
 - the run-time limit `max_run_time` (manifest) or `WORKFLOW_WALL_CLOCK_S` (default
-  3000 s, about 30 minutes; `0` means no Nebuko limit). A step starts only if
+  3000 s, about 30 minutes, or 5 h 30 min when the token comes from the broker; `0`
+  means no Nebuko limit). A step starts only if
   `elapsed + step budget` fits, where the step budget is
   `AGENT_SOFT_TIMEOUT_MINUTES` + `WIND_DOWN_TIMEOUT_MINUTES` (defaults 20 + 8 = 28 min
   when unset: the soft run and its wind-down). Before each step the token is checked
@@ -167,6 +168,14 @@ precedence and the token caveat are in
 [Run limits](configuration.md#run-limits-max_run_time-and-max_run_steps).
 The epic loop applies the same run time to its child tasks: it starts a child only if
 the child's step budget fits before the limit.
+
+A broker token lasts one hour, so the engine re-mints it from the OIDC broker
+before each step that follows a completed one (`NEBUKO_TOKEN_SOURCE=broker`). It
+updates `GH_TOKEN`, git's `http.<url>.extraheader` and the credential map file. A
+failed refresh stops the run with the "Token expiring, re-dispatch" notice, before
+the next step starts. The job's `timeout-minutes` is 360 to match. A `GH_PAT`
+forwarded by the personal caller is refreshed the same way. A `pat` or
+`github-token` run keeps the 50-minute budget, because its token is not refreshed.
 
 The driver posts a notice only for the stops it causes (human comment, step cap,
 wall clock, expired token, unreadable thread). Each notice says how to continue
@@ -300,7 +309,8 @@ Current behaviour and the follow-ups still open:
 - The bridge is not deployed (token-broker#53).
 - Per-run Actions minutes apply to the user's repo. The 6 h job cap applies to
   the single job. The wall-clock budget (`max_run_time` / `WORKFLOW_WALL_CLOCK_S`,
-  default about 30 min) bounds a loop run unless it is set to `0`; then only the job
+  default about 30 min, or 5 h 30 min with a broker token) bounds a loop run unless it
+  is set to `0`; then only the job
   limit bounds it, and a value above the job's `timeout-minutes` has no effect past
   that timeout.
 

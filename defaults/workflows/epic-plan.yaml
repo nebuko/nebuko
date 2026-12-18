@@ -33,6 +33,7 @@ steps:
 
   - name: plan
     agent: architect
+    complexity: high
     prompt: |
       Planning turn: @@context has returned. Plan the epic: its architecture, how the components
       fit together, and the order of work. Keep each task small enough to be one issue that a
@@ -50,6 +51,14 @@ steps:
          plan, 7 Verification, 8 Risks and migration, 9 Open questions (each with a default),
          10 Change log. Section 6 is generated from the plan: write its markers with an empty body.
          Requirement ids are stable.
+         Two rules the validators check, so the document must state them:
+         - Every `depends_on` pair in the `<epicPlan>` (task B depends on task A) needs a line in section 5a
+           that starts with `A→B:` (or `A->B:`) and names what B consumes from A: a file path and format,
+           a function or class signature, an env var or a CLI flag. For example:
+             T4→T5: patch written to `<epic>/patch.diff` (unified diff); T5 reads it via `--patch PATH`
+             T2→T5: `MirrorAdapter.push(ref: str) -> None`, `.pull(ref: str) -> bytes`
+         - Section 8 has four `###` headings, in this order: `### Secrets`, `### Network and external services`,
+           `### Cost and limits`, `### Failure modes`. Each needs at least one line under it; "None, because …" is valid.
       2. Then emit the `epic_plan` section: one `<epicPlan>` JSON block, the machine-readable artifact
          the engine turns into issues after the human approves it. It must agree with section 6 of
          the document, so write the tasks once here and nowhere else. Wrap it in `<details>` with a readable
@@ -77,8 +86,8 @@ steps:
 
       End with `finalize(turn_outcome={appreciation:'approved', complexity:…})` on the same turn.
       Never `hold` on this gated step. The validators refuse the turn until `architecture.md` has all 13
-      section markers and the `<epicPlan>` block is valid; the error names the problem, so fix it and
-      call `finalize` again. Keep the `<epicPlan>` block exactly as specified, inside the `<details>` wrapper.
+      section markers, section 8 has its four headings with a body, section 5a has every `depends_on` edge,
+      and the `<epicPlan>` block is valid; the error names each gap, so fix it and call `finalize` again. Keep the `<epicPlan>` block exactly as specified, inside the `<details>` wrapper.
     output:
       fields:
         - name: plan
