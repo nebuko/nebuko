@@ -326,8 +326,11 @@ long-lived is stored in your repository.
 4. The engine uses that installation token to clone, push branches,
    open/update PRs and post comments.
 
-The installation token expires with the job, so there is nothing to rotate and
-no credential to leak from your repository. Permissions, key custody and how to
+The installation token lasts one hour. In a single-job run the engine repeats
+step 2 and 3 from Python before each following step, so the job can run up to
+5 h 30 min (`timeout-minutes: 360`). Only the token changes: nothing to rotate and
+no credential to leak from your repository. A `pat` or `github-token` fallback is
+not refreshed and keeps the 50-minute budget. Permissions, key custody and how to
 suspend or uninstall the App are in [section 8](#8-trust-and-security-the-github-app).
 
 ### PAT fallback

@@ -83,6 +83,15 @@ BENIGN_SKIPS: tuple[str, ...] = ("no git remote", "detached HEAD")
 #: Env vars carrying push credentials, in precedence order.
 _TOKEN_ENV_VARS: tuple[str, ...] = ("NEBUKO_GIT_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
 
+
+def extraheader_value(token: str) -> str:
+    """The ``http.<url>.extraheader`` value for a token (basic ``x-access-token:<token>``).
+
+    Shared with the broker token refresher so both write the same header encoding.
+    """
+    encoded = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    return f"AUTHORIZATION: basic {encoded}"
+
 #: Patch-only paths (mirrors ``workflow_patch.WORKFLOW_DIR``).
 _WORKFLOW_DIR = ".github/workflows/"
 
@@ -533,15 +542,8 @@ class GitSessionGuard:
             scope = self._github_repo_url()
             if scope is None:
                 return False
-        encoded = base64.b64encode(f"x-access-token:{token}".encode()).decode()
         try:
-            self._run_git(
-                [
-                    "config",
-                    f"http.{scope}.extraheader",
-                    f"AUTHORIZATION: basic {encoded}",
-                ]
-            )
+            self._run_git(["config", f"http.{scope}.extraheader", extraheader_value(token)])
         except RuntimeError as exc:
             logger.warning("git session: could not install the push token: %s", exc)
             return False

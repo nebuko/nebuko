@@ -6188,6 +6188,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     window = HistoryWindowConfig.from_env(env)
     init_ms = round((time.monotonic() - init_started) * 1000.0, 2)
     from nebuko.engine.step_driver import DriverConfig, StepDriver, read_dispatch_payload
+    from nebuko.engine.lib.git.token_refresh import TokenRefresher
     from nebuko.engine.lib.workflow_state.workflow_state import lane_binding_from_env
 
     payload = read_dispatch_payload(os.environ)
@@ -6234,6 +6235,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     def post_notice(body: str) -> None:
         build_adapter(args.adapter, **kwargs).post(body)
 
+    # Only a loop that outlives the token needs a refresh (issue #1635).
+    refresher = TokenRefresher.from_env(env) if driver_cfg.enabled else None
     driver = StepDriver(
         driver_cfg,
         engine_factory=make_engine,
@@ -6241,6 +6244,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         clock=time.monotonic,
         notify=post_notice,
         origin=job_started,
+        refresher=refresher.refresh if refresher is not None else None,
     )
     return driver.run().process_exit_code()
 
