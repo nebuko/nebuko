@@ -61,4 +61,42 @@ def test_epic_task_prompts_carry_the_epic_context_token():
         for step in data["steps"]
         if "{{ epic_context }}" in (step.get("prompt") or "")
     ]
-    assert sites == ["analyze", "plan", "review"]
+    assert sites == ["analyze", "plan", "implement", "review"]
+
+
+def test_epic_task_review_prompt_pins_the_contract_rule():
+    path = Path(checkout_root()) / "defaults" / "workflows" / "epic-task.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    steps = {step["name"]: step for step in data["steps"]}
+    prompt = steps["review"]["prompt"]
+    assert "{{ epic_context }}" in prompt
+    assert "### Interface contract (section 5a)" in prompt
+    assert "contract deviations: request changes and name the contract item" in prompt
+    assert "Differences in internal details that the contract does not cover are not deviations." in prompt
+    assert (
+        "Escape hatch: request changes only when the code could follow the contract and did not."
+        in prompt
+    )
+    assert (
+        "do not request changes: hold for the human (appreciation 'hold', hold_kind 'awaiting_input'), "
+        "name the contract item and propose the amendment to section 5a, so dev and review "
+        "don't loop on a contract that can't be met."
+        in prompt
+    )
+    assert "Otherwise dev and review loop until the loop guard." not in prompt
+    assert "If the epic context has no such section, skip this check." in prompt
+    assert "{{ epic_context }}\n\nContract check:" in prompt
+    assert "skip this check.\n\nIf `run_tests`" in prompt
+
+
+def test_epic_task_implement_prompt_builds_against_the_contract():
+    path = Path(checkout_root()) / "defaults" / "workflows" / "epic-task.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    steps = {step["name"]: step for step in data["steps"]}
+    prompt = steps["implement"]["prompt"]
+    assert "{{ epic_context }}" in prompt
+    assert (
+        "If the epic context above includes an interface contract (section 5a), build against it. "
+        "If an item can't be met as written, don't silently deviate; say which item and why in your report."
+        in prompt
+    )
