@@ -2,56 +2,55 @@
   "epic": 1627,
   "tasks": [
     {
-      "body": "Run `nebuko run workflow --name <wf> --adapter local --run-dir <dir>` end to end in a temp git repo with a stub or real LLM and no GitHub token. List what fails. Check human-gate behaviour. Find every network and `gh` touch point (fetch, pull, push, `gh` in ensure_pr and elsewhere) that `--offline` must disable. Confirm: (1) where adapter.artifact_dir() resolves (contract expects <run-dir>/artifacts/); (2) the exact run dir file names (`<run_sequence>_<step>.md`, `latest_answer.md`, `journal.md`) and that journal.md splits into one entry per engine comment (needed by `publish`); (3) how the dataset/task id reaches the run dir path. Check the current Harbor agent interface (installed-agent class, install and run hooks) and pin a version. Document ENGINE_ADAPTER, ENGINE_RUN_DIR and --target-issue plus findings in docs/bench-harbor.md. Acceptance: the doc exists with the findings; gaps are listed as follow-up notes.",
+      "body": "Problem: we need to know the Harbor agent interface and version, and every place a Nebuko run touches the network or `gh`.\n\nAcceptance criteria:\n- A spike note lists the pinned Harbor version and agent interface.\n- The note lists all network and `gh` calls in a run.\n- The note names the engine hooks the `bench` workflow must use.",
       "complexity": "medium",
       "depends_on": [],
       "id": "T1",
       "repo": "nebuko/nebuko",
-      "title": "Spike: verify headless local-adapter run and Harbor agent API"
+      "title": "Spike: Harbor agent interface and Nebuko network/gh touch points"
     },
     {
-      "body": "Add the `nebuko publish --run-dir D --repo R` command (contract: architecture.md 5a(b)). It replays a finished run dir into a GitHub issue: title `[bench] <dataset>/<task_id>`, task as body, one comment per journal entry in order, a close summary, `artifacts/solution.patch` as a collapsed `<details>` comment, then closes the issue. v1 opens no PR. `published.json` (`{\"repo\",\"issue_number\",\"posted\":N}`, no token) in the run dir makes a re-run resume without duplicate comments. Token: `NEBUKO_PUBLISH_TOKEN` (one repo, issues only) or ambient `gh` auth; never written to the run dir, logs or error messages. Decide and document how a patch over the comment size limit is handled (split or truncate with a note). Acceptance: tests with a faked `gh` cover ordering, resume without duplicates, the large patch case, and that the token never appears in the run dir, logs or errors; the github and local adapters are unchanged.",
+      "body": "Replay a recorded run dir to a GitHub issue: post `<run_sequence>_<step>.md` answers, the summary, and open the PR from `artifacts/solution.patch`.\n\nAcceptance criteria:\n- Token from `NEBUKO_PUBLISH_TOKEN`, else ambient `gh` auth.\n- `published.json` makes publish resumable and idempotent.\n- A patch over the comment size limit is truncated with a note.\n- Unit tests with a faked `gh`.",
       "complexity": "medium",
       "depends_on": [
         "T1"
       ],
       "id": "T2",
       "repo": "nebuko/nebuko",
-      "title": "Add `nebuko publish` command (run dir to GitHub issue)"
+      "title": "Add `nebuko publish --run-dir D --repo R`"
     },
     {
-      "body": "Add defaults/workflows/bench.yaml: the default chain without its human gate, i.e. analyze → context → plan → implement → review, with a bounded implement↔review loop, no human_gate on any step, and an automatic close summary posted at the end. Acceptance: it passes `nebuko lint`, and a test proves no step is gated and the step order matches the chain above.",
+      "body": "Add `defaults/workflows/bench.yaml`, a workflow suited to benchmark tasks, using the hooks named in the spike.\n\nAcceptance criteria:\n- Workflow resolves by name `bench`.\n- Existing workflows are unchanged.\n- A resolution/lint test passes.",
       "complexity": "low",
       "depends_on": [
         "T1"
       ],
       "id": "T3",
       "repo": "nebuko/nebuko",
-      "title": "Add bench.yaml workflow without human gates"
+      "title": "Add the `bench` workflow in defaults/workflows"
     },
     {
-      "body": "Add a required-for-bench `--offline` flag (`NEBUKO_OFFLINE=1`) to the run command. It disables every remote operation (fetch, pull, push, `gh`; touch points listed by T1) and implies patch mode. In patch mode `ensure_pr` writes the diff via adapter.write_artifact(\"solution.patch\", text), landing at <run-dir>/artifacts/solution.patch (contract: architecture.md 5a(a)). Format: UTF-8 unified diff from `git diff --binary <base>` including new files; also write <run-dir>/artifacts/base_commit.txt (one line, the base sha). Without `--offline` the current behaviour is unchanged. Acceptance: tests cover both modes; with `--offline` neither `gh` nor any network git command is invoked; the patch contains no secret from the environment.",
+      "body": "`nebuko run workflow --name bench --adapter local --run-dir D --offline` runs with no network and no `gh` calls, implies patch mode, and writes `D/artifacts/solution.patch`, `latest_answer.md` and `journal.md`.\n\nAcceptance criteria:\n- Run dir default `./.nebuko-bench/runs/<dataset>/<task_id>/`, override `NEBUKO_BENCH_RUNS_DIR`.\n- No PR is created in offline mode.\n- Tests prove no network or `gh` call is made.",
       "complexity": "medium",
       "depends_on": [
-        "T1"
+        "T3"
       ],
       "id": "T4",
       "repo": "nebuko/nebuko",
-      "title": "Add `--offline` flag and patch artifact to ensure_pr"
+      "title": "Add `--offline` run mode and patch artifact"
     },
     {
-      "body": "Add integrations/harbor/ with a NebukoAgent class for the Harbor interface confirmed in T1. It installs Nebuko, writes the instruction into trigger.json, and runs `nebuko run workflow --name <workflow> --adapter local --run-dir D --offline` (workflow default `bench`, an agent kwarg) with the LLM env passed through. D is `./.nebuko-bench/runs/<dataset>/<task_id>/` (override root with `NEBUKO_BENCH_RUNS_DIR`) and stays in place after the trial. It then copies latest_answer.md, the `<run_sequence>_<step>.md` files, logs and `artifacts/solution.patch` to Harbor's log dir. The trial holds no GitHub token; the shim does no LLM preflight and no per-trial cap. Acceptance: tests with a faked environment cover command construction, run dir location and artifact collection; no secret is written to the run dir, logs or the copied patch.",
+      "body": "Add `nebuko.bench.harbor_agent.NebukoAgent` that runs the offline `bench` workflow for a Harbor trial and returns the patch.\n\nAcceptance criteria:\n- No token, preflight or per-trial cap.\n- Invokes the T4 command and reads `artifacts/solution.patch`.\n- Unit tests with a stubbed run.",
       "complexity": "medium",
       "depends_on": [
-        "T3",
         "T4"
       ],
       "id": "T5",
       "repo": "nebuko/nebuko",
-      "title": "Harbor agent shim package (integrations/harbor)"
+      "title": "Harbor agent shim"
     },
     {
-      "body": "Add a smoke test: fake Harbor environment, temp git repo, stub LLM. It runs the shim, checks that the answer and patch are collected, then runs `nebuko publish` on the run dir with a faked `gh` and checks the issue (body, comments, patch comment, close) and the resume behaviour. Finish docs/bench-harbor.md (setup, env vars, run dir, `--offline`, `nebuko publish` and token scope, SWE-bench and Terminal-Bench examples, follow-ups). Acceptance: the full pytest command is green.",
+      "body": "End-to-end test: run the shim on a fixture task, then `nebuko publish` with a faked `gh` on PATH.\n\nAcceptance criteria:\n- Asserts answer comments, summary and PR call.\n- A second publish is a no-op (idempotent).\n- Runs in the default pytest suite.",
       "complexity": "medium",
       "depends_on": [
         "T2",
@@ -59,7 +58,7 @@
       ],
       "id": "T6",
       "repo": "nebuko/nebuko",
-      "title": "Offline end-to-end smoke test and bench docs"
+      "title": "Smoke test: shim then publish"
     }
   ]
 }
