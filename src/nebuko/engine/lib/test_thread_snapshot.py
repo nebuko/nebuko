@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 from nebuko.engine.lib.github_client import GitHubTransport
 from nebuko.engine.lib.thread_snapshot import (
+    build_answer_index,
     STATE_TAIL_FLOOR,
     ThreadSnapshot,
     build_comment_index,
@@ -202,3 +203,34 @@ class TestBuildCommentIndex:
 
     def test_missing_body_is_empty_string(self):
         assert build_comment_index([{"id": 1}]) == {"1": ""}
+
+
+class TestBuildAnswerIndex:
+    def test_split_answer_resolves_to_every_part_without_state(self):
+        from nebuko.engine.lib.workflow_state.features.resolve_step_output.resolve_step_output import (
+            resolve_step_output,
+        )
+        from nebuko.engine.lib.workflow_state.step_output_record import StepOutputRecord
+
+        marker = "<!-- bot-workflow-terminal -->"
+        continuation = "<!-- bot-answer-continuation -->"
+        state = "<details><summary>🤖 Workflow State</summary>\n" + "s" * 5000 + "\n</details>"
+        thread = [
+            {"id": 10, "body": f"{marker}\n{state}\n*(Part 1/2)*\n\nHead text.\n", "user": {"login": "bot"}},
+            {"id": 11, "body": f"{marker}\n{continuation}\n*(Part 2/2)*\n\nSECTION-IN-PART-2", "user": {"login": "bot"}},
+            {"id": 12, "body": f"{continuation}\n*(Part 2/2)*\n\nINJECTED", "user": {"login": "human"}},
+        ]
+        records = StepOutputRecord.index({"step_outputs": [{"step": "analyze", "comment_id": "10"}]})
+
+        index = build_answer_index(thread, ["10"])
+        resolved = resolve_step_output(records, index, "analyze")
+
+        assert resolved.ok
+        assert resolved.body == "Head text.\n" + "SECTION-IN-PART-2"
+        assert "INJECTED" not in resolved.body
+        assert "s" * 10 not in resolved.body
+
+    def test_unjoinable_answer_is_left_out(self):
+        thread = [{"id": 10, "body": "*(Part 1/2)*\n\nonly head", "user": {"login": "bot"}}]
+
+        assert build_answer_index(thread, ["10"]) == {}

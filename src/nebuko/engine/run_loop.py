@@ -3286,7 +3286,7 @@ class Engine:
         """
         if not history:
             return {}
-        from nebuko.engine.lib.thread_snapshot import build_comment_index
+        from nebuko.engine.lib.thread_snapshot import build_answer_index, build_comment_index
         from nebuko.engine.lib.workflow_state import extract_state_from_body
         from nebuko.engine.lib.workflow_state.features.comment.to_git_comment import strip_state_section
         from nebuko.engine.lib.workflow_state.features.resolve_step_output.resolve_step_output import (
@@ -3318,6 +3318,15 @@ class Engine:
             if previous is not None
             else {}
         )
+        if ledger is not None:
+            # A split step output is joined from its parts (issue #1627); only the
+            # part-1 comment carries the locator, so the index needs the whole thread.
+            comment_index.update(
+                build_answer_index(
+                    self._thread_ledger.get("comments", []),
+                    [record.comment_id for record in records.values() if record.comment_id],
+                )
+            )
         # The whole thread in posting order, raw: a split script output's
         # continuation parts are separate comments the locator cannot name.
         ordered_bodies: dict[str, str] = dict(ledger[1]) if ledger is not None else {}
@@ -5459,6 +5468,7 @@ class Engine:
         except Exception as exc:  # noqa: BLE001 - ledger is best-effort context
             log.warning("[thread-ledger] could not load the full thread: %s", exc)
             return None
+        self._thread_ledger["comments"] = list(comments)
 
         from nebuko.engine.lib.workflow_state.features.reconcile_thread.reconcile_thread import (
             reconcile_thread,
