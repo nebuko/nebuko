@@ -7,21 +7,21 @@ Status: proposed (revision 2, after gate rejection with feedback). Approval pend
 ## 1. Context
 - Harbor launches an agent inside a task container. Nebuko is GitHub-issue driven.
 - `PlatformAdapter` is the single platform seam; `LocalAdapter` is network-free (run dir: `trigger.json`, `journal.md`, `state.json`, `latest_answer.md`, `console.txt`). `--adapter local --run-dir` exists in `run_loop.main` but is undocumented and unverified end to end.
-- `ensure_pr.py` calls `git`/`gh` directly (no adapter indirection).
+- `ensure_pr.py` calls `git`/`gh` directly (no adapter indirection). `git` is acceptable; `gh` is GitHub-specific and needs a forge port and adapter later (separate follow-up issue). v1 adds a required `--offline` flag (`NEBUKO_OFFLINE=1`) that disables every remote operation: fetch, pull, push, `gh`.
 - Nothing about Harbor, SWE-bench or Terminal-Bench exists in the repo. The Harbor agent interface is unverified (T1).
-- Requirement from the owner: keep the GitHub issue view (tasks, answers, close summary, PR) while benchmarking.
+- Requirement from the owner: v1 runs the Harbor way, with no GitHub during the benchmark. Nebuko material (tasks, answers, close summary, patch) is extracted after the run to build an issue. v2 (out of scope): a Nebuko workflow that starts the bench from an issue.
 <!-- /nebuko:section -->
 
 <!-- nebuko:section 2 -->
 ## 2. Goals / non-goals / requirements
 - R1: Harbor can run Nebuko as an agent on a task container.
 - R2: Each trial is visible as a GitHub issue: tasks, agent answers, close summary.
-- R3: The solution is available as a patch, and as a PR in the mirror repo when a token is set.
-- R4: GitHub failure never fails or alters a trial (mirror is best effort).
+- R3: The solution is available as a patch in the run dir. A PR in a target repo is an optional extra of `nebuko publish`, only when an issue is built from the traces (Harbor may run the trial without network).
+- R4: Benchmark runs use `--offline`: no remote operation (fetch, pull, push, `gh`). GitHub can neither fail nor alter a trial.
 - R5: No human gate in bench runs.
 - R6: Bench chain is the default chain minus the human gate: analyze → context → plan → implement → review. The workflow name is a CLI flag.
 - R7: Narrowest mirror token (one repo, issues only); no secret in run dir, logs or copied patch.
-- R8: The shim checks the LLM API is reachable before starting and fails clearly.
+- R8: LLM and network reachability are Harbor's concern; the shim does no preflight.
 - R9: Per-trial cap (turns or cost) and per-trial usage written to the run dir.
 - K1: `github` and `local` adapters and default workflows are unchanged.
 - NG1: No hosted execution (ADR-0019). NG2: No leaderboard/scoring code. NG3: No Harbor fork.
@@ -34,7 +34,7 @@ Option 1 only: record, then publish. A live mirror adapter and starting Harbor f
 1. Harbor agent shim (`integrations/harbor`) installs Nebuko and runs the engine headless with the `local` adapter. The run dir, in a dedicated nebuko folder, is the only output.
 2. `nebuko publish --run-dir D --repo R` replays a run dir into a GitHub issue: task as body, journal entries as comments, close summary, and `solution.patch` attached. v1 makes no PR. Publishing is separate from the trial, so GitHub never affects a trial.
 3. `bench.yaml`: analyze → context → plan → implement → review, no human gate, automatic close summary.
-4. `NEBUKO_PR_MODE=patch|pr` in `ensure_pr` (default `pr`, unchanged). Follow-up ideas: `publish` opens a PR from `solution.patch`; start a run from a saved state (e.g. after plan) to benchmark the dev step alone.
+4. `NEBUKO_PR_MODE=patch|pr` in `ensure_pr` (default `pr`, unchanged), and the required `--offline` flag (`NEBUKO_OFFLINE`) that disables every remote operation (fetch, pull, push, `gh`) and implies patch mode. A forge port/adapter (e.g. GitLab) is a separate follow-up issue. Other follow-ups: `publish` opens a PR from `solution.patch`; start a run from a saved state; v2 bench started from an issue.
 <!-- /nebuko:section -->
 
 <!-- nebuko:section 3.1 -->
@@ -49,9 +49,9 @@ Option 1 only: record, then publish. A live mirror adapter and starting Harbor f
 
 <!-- nebuko:section 4 -->
 ## 4. Architecture details
-Flow: Harbor → `NebukoAgent` (shim) → preflight (LLM reachable) → writes `trigger.json` → `nebuko --adapter mirror --run-dir D` with the bench workflow → engine loop → `MirrorAdapter` (local authoritative, GitHub mirrored) → `ensure_pr` in patch mode writes the patch artifact → shim copies answer, patch, usage, logs to Harbor's log dir.
-- Authority: history, state and gate decisions come only from the local side. The mirror is write-only.
-- Mirror failures are logged (no secret) and swallowed.
+Flow: Harbor → `NebukoAgent` (shim) → writes `trigger.json` → `nebuko run workflow --name bench --adapter local --offline --run-dir D` → engine loop → `LocalAdapter` writes the run dir (`<seq>_<step>.md`, `journal.md`, `latest_answer.md`) → `ensure_pr` in patch mode writes `artifacts/solution.patch`. Later, outside the trial: `nebuko publish --run-dir D --repo R` builds the GitHub issue.
+- Authority: the run dir is the only record. Nothing is sent to GitHub during the trial.
+- Publish failures never affect a trial; `published.json` makes a re-run resume.
 - Bench workflow: bounded review rounds; the last step posts a close summary.
 <!-- /nebuko:section -->
 
@@ -65,13 +65,13 @@ Flow: Harbor → `NebukoAgent` (shim) → preflight (LLM reachable) → writes `
 - T5 reads this path only, and copies it unchanged to Harbor's log dir.
 
 **(b) T2 mirror.**
-- Mirrored `PlatformAdapter` methods: `post` (every engine comment, same rendered body) and close: when a posted body carries the workflow-terminal marker, the mirror issue gets the final comment and is then closed. Labels, reactions, state, history and `delete_issue_comments` are NOT mirrored (delegated to local only).
-- Mirror issue number lives in `<run-dir>/mirror.json`: `{"repo": "owner/name", "issue_number": N, "created_at": "ISO8601"}`. It holds no token. Missing file means create on first post. A creation failure leaves the file absent and is retried on the next post.
-- Config: `NEBUKO_MIRROR_REPO`, `NEBUKO_MIRROR_TOKEN` (fine-grained, one repo, Issues read/write only; PR permission is separate and optional). Issue title `[bench] <dataset>/<task_id>`.
+**(b) T2 `nebuko publish`.**
+- `nebuko publish --run-dir D --repo R` replays a finished run dir into a GitHub issue after the run: task as body, one comment per journal entry in order, close summary, `solution.patch` as a collapsed comment, then closes. No mirror adapter, no dual write. `published.json` (`{"repo","issue_number","posted":N}`, no token) makes a re-run resume without duplicates.
+- Token: `NEBUKO_PUBLISH_TOKEN` (one repo, issues only) or ambient `gh` auth; never written to the run dir. Issue title `[bench] <dataset>/<task_id>`.
 
-**(c) Shim outputs** in `<run-dir>`: `usage.json` (`{"turns":int,"cost_usd":float|null,"input_tokens":int,"output_tokens":int}`), `latest_answer.md`, `artifacts/solution.patch`. Env in: `NEBUKO_PR_MODE`, `NEBUKO_BENCH_MAX_TURNS`, `NEBUKO_BENCH_MAX_COST_USD`.
+**(c) Outputs** in `<run-dir>`: no new format. The local adapter produces the same outputs Nebuko produces today, with each agent output as `<run-dir>/<run_sequence>_<step_name>.md` (e.g. `6_implement.md`, then `7_implement.md` after a timeout), plus `latest_answer.md`, `journal.md` and `artifacts/solution.patch`. Env in: `NEBUKO_PR_MODE`, `NEBUKO_OFFLINE`.
 
-**(d) CLI.** `NebukoAgent` takes `workflow` (default `bench`) as an agent kwarg and CLI flag `--workflow <name>`, passed to the engine (mechanism confirmed in T1).
+**(d) CLI.** No new run command: the shim calls the existing `nebuko run workflow --name <workflow>` (default `bench`) with `--adapter local`. `nebuko publish` is the only new command.
 <!-- /nebuko:section -->
 
 <!-- nebuko:section 5b -->
