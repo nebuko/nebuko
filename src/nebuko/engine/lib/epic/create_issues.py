@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from typing import Any, NamedTuple, Optional
 
@@ -23,13 +22,11 @@ from nebuko.engine.lib.epic.plan import PlanInvalid, PlanTask, parse_plan, plan_
 from nebuko.engine.lib.epic.state import EpicState
 from nebuko.engine.lib.epic.target import add_target_args, resolve_target
 from nebuko.engine.lib.github_client import create_issue, fetch_issue_comments, get_issue
-from nebuko.engine.lib.prepare_comment import ANSWER_CONTINUATION_TOKEN
 from nebuko.engine.lib.replay import load_state_from_issue
+from nebuko.engine.lib.thread_snapshot import join_answer_parts
 from nebuko.engine.lib.workflow_state.step_output_record import StepOutputRecord
 
 PLAN_STEP = "plan"
-# The splitter's ``*(Part i/N)*`` header that opens every part of a long comment.
-PART_HEADER_PATTERN = re.compile(r"\*\(Part (\d+)/(\d+)\)\*\n\n")
 
 
 class IssueWriteError(RuntimeError):
@@ -43,21 +40,8 @@ class RecordedPlan(NamedTuple):
     author: str
 
 
-def _part(body: str) -> tuple[int, int, str]:
-    """``(index, total, text)`` of one comment; a single-part comment is ``(1, 1, body)``."""
-    match = PART_HEADER_PATTERN.search(body)
-    if match is None:
-        return 1, 1, body
-    return int(match.group(1)), int(match.group(2)), body[match.end():]
-
-
 def read_plan(repo: str, number: int, *, transport: Any = None) -> RecordedPlan:
-    """Return the plan text of the recorded ``plan`` output, joining its split parts.
-
-    Only comments by the same author as the first part, carrying the continuation
-    token, in order ``Part 2/N`` .. ``Part N/N``, are read. Anything else in the
-    thread (human or third-party comments) is ignored.
-    """
+    """Return the plan text of the recorded ``plan`` output, joining its split parts."""
     state = load_state_from_issue(number, repo, transport=transport)
     context = state.current_context if state is not None else {}
     record = StepOutputRecord.index(context).get(PLAN_STEP)
@@ -67,36 +51,10 @@ def read_plan(repo: str, number: int, *, transport: Any = None) -> RecordedPlan:
     thread = fetch_issue_comments(repo, number, transport=transport)
     if not thread.ok:
         raise LookupError(f"could not read the comment thread of {repo}#{number}")
-    comments = list(thread.comments)
-    start = next(
-        (i for i, c in enumerate(comments) if str(c.get("id")) == str(record.comment_id)), None
-    )
-    if start is None:
+    joined = join_answer_parts(thread.comments, str(record.comment_id))
+    if joined is None:
         raise LookupError(f"the {PLAN_STEP} comment {record.comment_id} is not in the thread")
-
-    first = comments[start]
-    index, total, text = _part(first.get("body") or "")
-    if index != 1:
-        raise LookupError(f"the recorded {PLAN_STEP} comment is part {index}/{total}, not part 1")
-    author = str((first.get("user") or {}).get("login") or "")
-    chunks = [text]
-    position = start + 1
-    for expected in range(2, total + 1):
-        match_at = next(
-            (
-                i
-                for i in range(position, len(comments))
-                if (comments[i].get("user") or {}).get("login") == author
-                and ANSWER_CONTINUATION_TOKEN in (comments[i].get("body") or "")
-                and _part(comments[i].get("body") or "")[:2] == (expected, total)
-            ),
-            None,
-        )
-        if match_at is None:
-            raise LookupError(f"the {PLAN_STEP} output is missing part {expected}/{total}")
-        chunks.append(_part(comments[match_at].get("body") or "")[2])
-        position = match_at + 1
-    return RecordedPlan("".join(chunks), author)
+    return RecordedPlan(*joined)
 
 
 def _dep_label(dep: str, refs: dict[str, Optional[str]], by_id: dict[str, PlanTask]) -> str:

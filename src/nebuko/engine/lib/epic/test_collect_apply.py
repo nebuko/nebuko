@@ -116,3 +116,34 @@ def test_update_issue_body_sends_json_body_on_stdin():
     (args, payload), = transport.writes
     assert args == ["api", "--method", "PATCH", f"/repos/{REPO}/issues/10", "--input", "-"]
     assert json.loads(payload) == {"body": "new body"}
+
+
+def test_read_sync_ops_joins_split_answer(monkeypatch):
+    """A sync answer split into parts keeps its dashboard_ops in part 2 (issue #1627)."""
+    from types import SimpleNamespace
+
+    from nebuko.engine.lib.github_client import CommentsFetchResult
+
+    bot = "nebuko-bot"
+    marker = "<!-- bot-workflow-terminal -->"
+    continuation = "<!-- bot-answer-continuation -->"
+    state = "<details><summary>🤖 Workflow State</summary>\n" + "s" * 5000 + "\n</details>"
+    ops = '<!-- nebuko:section dashboard_ops -->\n[{"op":"drop","id":"T1"}]\n<!-- /nebuko:section -->'
+    comments = [
+        {"id": 10, "body": f"{marker}\n{state}\n*(Part 1/2)*\n\nSync summary.\n", "user": {"login": bot}},
+        {"id": 11, "body": f"{marker}\n{continuation}\n*(Part 2/2)*\n\n{ops}", "user": {"login": bot}},
+    ]
+    monkeypatch.setattr(
+        apply_mod,
+        "load_state_from_issue",
+        lambda *a, **k: SimpleNamespace(
+            current_context={"step_outputs": [{"step": "sync", "comment_id": "10"}]}
+        ),
+    )
+    monkeypatch.setattr(
+        apply_mod,
+        "fetch_issue_comments",
+        lambda *a, **k: CommentsFetchResult(ok=True, comments=tuple(comments)),
+    )
+
+    assert apply_mod.read_sync_ops(REPO, 1) == '[{"op":"drop","id":"T1"}]'
