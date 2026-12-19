@@ -2,6 +2,6 @@
 
 - **Repo:** `nebuko/nebuko`
 - **Complexity:** medium
-- **Depends on:** T5
+- **Depends on:** T2, T5
 
-Add a smoke test: fake Harbor environment, temp git repo, stub LLM. It runs the shim, checks that the answer, patch and usage.json are collected, and checks that a mirror failure does not fail the run. Finish docs/bench-harbor.md (setup, env vars, token scope, how to read the mirror issues, SWE-bench and Terminal-Bench examples). Acceptance: the full pytest command is green.
+Add a smoke test: fake Harbor environment, temp git repo, stub LLM. It runs the shim, checks that the answer and patch are collected, then runs `nebuko publish` on the run dir with a faked `gh` and checks the issue (body, comments, patch comment, close) and the resume behaviour. Finish docs/bench-harbor.md (setup, env vars, run dir, `--offline`, `nebuko publish` and token scope, SWE-bench and Terminal-Bench examples, follow-ups). Acceptance: the full pytest command is green.
