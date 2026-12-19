@@ -32,7 +32,13 @@ from nebuko.engine.finalize import (
     step_output_contract,
 )
 from nebuko.engine.lib.epic.doc_content import child_context
-from nebuko.engine.lib.epic.prompt_context import EPIC_CONTEXT_TOKEN, from_payload as render_epic_context
+from nebuko.engine.lib.epic.docs_sync import seeded_epic_doc
+from nebuko.engine.lib.epic.prompt_context import (
+    EPIC_CONTEXT_TOKEN,
+    EPIC_DOC_TOKEN,
+    from_payload as render_epic_context,
+    render_epic_doc,
+)
 from nebuko.engine.lib.loop_step import handed_over_state
 from nebuko.engine.lib.repo_resolution import resolve_repo
 from nebuko.engine.lib.run_context import RunContext
@@ -2866,6 +2872,7 @@ class Engine:
         is the referenced step's state-stripped comment.
         """
         step_prompt = self._render_target_facts(self._step_prompt(resolved))
+        step_prompt = self._render_epic_doc(step_prompt)
         step_prompt = self._render_epic_context(resolved, step_prompt)
         step_prompt = self._render_step_prompt(step_prompt, step_scope)
         replacing = bool(step_prompt) and self._step_prompt_replaces(resolved)
@@ -2902,6 +2909,21 @@ class Engine:
         return step_prompt.replace(
             TARGET_FACTS_TOKEN, RunContext.from_env(self.env).facts_block()
         )
+
+    def _render_epic_doc(self, step_prompt: str) -> str:
+        """Fill ``{{ epic_doc }}`` with the epic document a re-plan starts from (#1640).
+
+        The document is seeded from the epic's docs PR head into the checkout before the
+        prompt is built, so a re-plan keeps the suggestions humans applied. No docs PR,
+        or no document on it, renders the token to empty.
+        """
+        if EPIC_DOC_TOKEN not in step_prompt:
+            return step_prompt
+        facts = RunContext.from_env(self.env)
+        text = ""
+        if facts.target_number is not None:
+            text = seeded_epic_doc(self._evidence_workspace(), facts.target_repo, facts.target_number)
+        return step_prompt.replace(EPIC_DOC_TOKEN, render_epic_doc(text))
 
     def _render_epic_context(self, resolved: Any, step_prompt: str) -> str:
         """Fill ``{{ epic_context }}`` from the dispatch payload (#1583).

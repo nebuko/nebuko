@@ -13,9 +13,11 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Optional
 
+from nebuko.engine.lib.epic import region
 from nebuko.engine.lib.epic.architecture_doc import ARCHITECTURE_FILE
 from nebuko.engine.lib.epic.artifacts import EPICS_DIR
 from nebuko.engine.lib.epic.state import EpicState
+from nebuko.engine.lib.github_client import get_issue
 
 Runner = Callable[[list[str]], str]
 
@@ -77,3 +79,17 @@ def seed_architecture_from_docs_branch(
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
     return True
+
+
+def epic_docs_pr(repo: str, epic: int) -> Optional[int]:
+    """``EPIC_STATE.docs_pr`` recorded on the epic issue, or ``None`` when there is none."""
+    state = region.extract((get_issue(repo, epic) or {}).get("body") or "")
+    return state.docs_pr if state is not None else None
+
+
+def seeded_epic_doc(root: Path, repo: str, epic: int, *, runner: Optional[Runner] = None) -> str:
+    """The epic document a re-plan starts from: the docs PR head's copy, or ``""`` when not seeded."""
+    docs_pr = epic_docs_pr(repo, epic)
+    if not seed_architecture_from_docs_branch(root, epic, repo=repo, docs_pr=docs_pr, runner=runner):
+        return ""
+    return root.joinpath(*EPICS_DIR, str(epic), ARCHITECTURE_FILE).read_text(encoding="utf-8")
