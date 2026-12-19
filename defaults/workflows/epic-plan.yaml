@@ -42,6 +42,8 @@ steps:
       Target of this run:
       {{ target_facts }}
 
+      {{ epic_doc }}
+
       1. Write the epic document with `write_epic_doc`, `path: "architecture.md"` (relative to the
          epic folder). Write no other file: the engine derives the rest from your `<epicPlan>`.
          The document has one `<!-- nebuko:section <id> -->` … `<!-- /nebuko:section -->` pair for

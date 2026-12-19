@@ -71,6 +71,8 @@ ENGINE_TOOL_NAMES = frozenset(
         "fetch_comment_bodies",
         "report_scaffold_branch",
         "write_epic_doc",
+        "reply_review_comment",
+        "list_pending_review_comments",
     }
 )
 

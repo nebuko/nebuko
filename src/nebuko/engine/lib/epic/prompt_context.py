@@ -19,6 +19,14 @@ logger = logging.getLogger(__name__)
 #: Prompt token the epic child workflow writes where its epic context belongs.
 EPIC_CONTEXT_TOKEN = "{{ epic_context }}"
 
+#: Prompt token the epic ``plan`` step writes where the current epic document belongs.
+EPIC_DOC_TOKEN = "{{ epic_doc }}"
+
+#: Label the seeded document carries, so the architect keeps the applied suggestions (#1640).
+EPIC_DOC_LABEL = (
+    "The current epic document, including suggestions humans applied: start from it and keep them."
+)
+
 #: The payload's ``plan_link`` when no ``plan`` output was recorded on the epic (K2).
 PLAN_NOT_RECORDED = "not recorded on the epic"
 
@@ -115,3 +123,8 @@ def from_payload(
     task_file = str(client.get("task_file") or "") or None
     content = reader(docs, task_file)
     return f"{text}\n\n{content}" if content else text
+
+
+def render_epic_doc(text: str) -> str:
+    """The labelled epic document for ``{{ epic_doc }}``, or ``""`` when nothing was seeded."""
+    return f"{EPIC_DOC_LABEL}\n\n{text}" if text else ""

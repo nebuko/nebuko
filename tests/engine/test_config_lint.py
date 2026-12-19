@@ -55,6 +55,8 @@ KNOWN_TOOLS_EXPECTED = frozenset(
         "fetch_comment_bodies",
         "handoff",
         "write_epic_doc",
+        "reply_review_comment",
+        "list_pending_review_comments",
     }
 )
 

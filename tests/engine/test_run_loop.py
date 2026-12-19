@@ -6663,6 +6663,60 @@ class TestEpicContextToken:
         assert "Epic context" not in prompt
 
 
+class TestEpicDocToken:
+    """``{{ epic_doc }}`` carries the seeded epic document into the re-plan (#1640)."""
+
+    APPLIED = "# Architecture\n\nAPPLIED-SUGGESTION: keep this line\n"
+
+    def _resolved(self, tmp_path) -> dict:
+        base = tmp_path / "plan.md"
+        base.write_text("ROLE PLAN", encoding="utf-8")
+        step = tmp_path / "step.md"
+        step.write_text("PLAN STEP {{ epic_doc }}", encoding="utf-8")
+        return {"PROMPT_LOCATION": str(base), "STEP_PROMPT_FILE": str(step), "STEP_PROMPT_REPLACE": ""}
+
+    def _engine(self, tmp_path, monkeypatch, *, docs_pr):
+        from nebuko.engine.lib.epic import docs_sync
+
+        engine = _engine(tmp_path, env={"TARGET_NUMBER": "7"})
+        monkeypatch.setattr(type(engine), "_evidence_workspace", lambda self: tmp_path)
+        monkeypatch.setattr(docs_sync, "epic_docs_pr", lambda repo, epic: docs_pr)
+
+        def runner(argv: list[str]) -> str:
+            if any("contents" in arg for arg in argv):
+                return self.APPLIED
+            return json.dumps({"head": {"sha": "head-sha"}})
+
+        monkeypatch.setattr(docs_sync, "_gh", runner)
+        return engine
+
+    def test_plan_prompt_carries_the_seeded_document(self, tmp_path, monkeypatch):
+        engine = self._engine(tmp_path, monkeypatch, docs_pr=12)
+
+        prompt = engine.build_prompt(self._resolved(tmp_path), [])
+
+        assert "{{ epic_doc }}" not in prompt
+        assert "The current epic document, including suggestions humans applied: start from it and keep them." in prompt
+        assert "APPLIED-SUGGESTION: keep this line" in prompt
+
+    def test_replan_publishes_a_document_that_keeps_the_applied_suggestion(self, tmp_path, monkeypatch):
+        engine = self._engine(tmp_path, monkeypatch, docs_pr=12)
+
+        engine.build_prompt(self._resolved(tmp_path), [])
+
+        seeded = tmp_path / ".nebuko/epics/7/architecture.md"
+        assert "APPLIED-SUGGESTION: keep this line" in seeded.read_text(encoding="utf-8")
+
+    def test_token_is_empty_without_a_docs_pr(self, tmp_path, monkeypatch):
+        engine = self._engine(tmp_path, monkeypatch, docs_pr=None)
+
+        prompt = engine.build_prompt(self._resolved(tmp_path), [])
+
+        assert "{{ epic_doc }}" not in prompt
+        assert "APPLIED-SUGGESTION" not in prompt
+        assert "start from it and keep them" not in prompt
+
+
 class TestEpicDocsPublishBeforeGate:
     """The ``epic-plan`` run publishes its epic docs in PR finalize, before the gate (#1616)."""
 
