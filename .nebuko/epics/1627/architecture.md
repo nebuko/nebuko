@@ -20,7 +20,7 @@ Status: proposed (revision 2, after gate rejection with feedback). Approval pend
 - R4: Benchmark runs use `--offline`: no remote operation (fetch, pull, push, `gh`). GitHub can neither fail nor alter a trial.
 - R5: No human gate in bench runs.
 - R6: Bench chain is the default chain minus the human gate: analyze → context → plan → implement → review. The workflow name is a CLI flag.
-- R7: Narrowest mirror token (one repo, issues only); no secret in run dir, logs or copied patch.
+- R7: The trial holds no GitHub token and no secret is written to the run dir, logs or patch. `nebuko publish` is run manually after the bench, with the narrowest token (one repo, issues only). A workflow wrapping Harbor and publish is a follow-up, once the orchestration is known.
 - R8: LLM and network reachability are Harbor's concern; the shim does no preflight.
 - R9: Per-trial cap (turns or cost) and per-trial usage written to the run dir.
 - K1: `github` and `local` adapters and default workflows are unchanged.
