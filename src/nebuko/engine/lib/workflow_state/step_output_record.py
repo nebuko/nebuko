@@ -19,6 +19,25 @@ from pydantic import BaseModel, field_validator
 #: ``current_context`` key holding the list of step-output locators.
 STEP_OUTPUTS_KEY = "step_outputs"
 
+# An ad-hoc run (``/nebuko run agent`` or a human mention of another agent while
+# the workflow is paused) records its output under its own label, so it never
+# replaces the paused step's locator (issue #1649).
+ADHOC_PREFIX = "adhoc:"
+
+
+def adhoc_label(agent: str) -> str:
+    """The step-output and history label of an ad-hoc run by ``agent``."""
+    return f"{ADHOC_PREFIX}{agent}"
+
+
+def is_adhoc_label(step: str) -> bool:
+    return step.startswith(ADHOC_PREFIX)
+
+
+def locator_label(state_step: str, run_step: str) -> str:
+    """The locator key for the run that wrote a state: its ad-hoc label, else the state's step."""
+    return run_step if is_adhoc_label(run_step) else state_step
+
 
 class StepOutputRecord(BaseModel):
     """Locator for one step's output comment: step name -> comment id."""

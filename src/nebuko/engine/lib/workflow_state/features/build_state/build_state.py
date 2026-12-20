@@ -24,7 +24,7 @@ from ...sub_domains.secret_scan.secret_scan import SecretScan
 from ...sub_domains.function_call import FunctionCall
 from ...sub_domains.gate_decision.gate_decision import GateDecision
 from ...sub_domains.gate_lock.gate_lock import GateLock
-from ...step_output_record import STEP_OUTPUTS_KEY, StepOutputRecord
+from ...step_output_record import STEP_OUTPUTS_KEY, StepOutputRecord, adhoc_label
 from ...sub_domains.thread_record.thread_record import ThreadRecord
 from ...sub_domains.step_input_record.step_input_record import StepInputRecord
 from ...sub_domains.turn_outcome.turn_outcome import IncompleteReason, TurnOutcome
@@ -227,6 +227,7 @@ def build_state(
     thread: Optional[list[ThreadRecord]] = None,
     inputs: Optional[list[StepInputRecord]] = None,
     child_issues: Optional[list[ChildIssueRef]] = None,
+    adhoc: bool = False,
 ) -> WorkflowState:
     """
     Build a new WorkflowState by advancing from a previous state.
@@ -316,6 +317,11 @@ def build_state(
         child_issues: The epic's child-issue progress list (issue #1592). None
             preserves the previous list (every non-epic state keeps its empty
             default); a non-None value replaces it wholesale.
+        adhoc: True for an ad-hoc run (issue #1649) recorded beside a paused
+            workflow. Its history entry and step-output locator use
+            ``adhoc:<agent>``; the step, agent, position, phase, turn outcome,
+            function call, prefs, resolution and callback are carried forward,
+            so the run never advances or re-routes the workflow.
 
     Returns:
         A new WorkflowState instance.
@@ -391,8 +397,9 @@ def build_state(
     entry_outcome = turn_outcome or TurnOutcome.for_incomplete(
         IncompleteReason.NO_OUTCOME
     )
+    entry_step = adhoc_label(agent) if adhoc else step
     entry = HistoryEntry(
-        step=step,
+        step=entry_step,
         agent=agent,
         summary=summary,
         comment_ids=comment_ids or [],
@@ -511,16 +518,23 @@ def build_state(
     # Invariant: step/agent must not be silently dropped when a previous value
     # is recoverable (issue #458: empty WORKFLOW_STEP env produced states whose
     # scalar step disagreed with their own history).
-    effective_step = _fallback_field(step, prev_state, base_history, "step")
-    effective_agent = _fallback_field(agent, prev_state, base_history, "agent")
+    # An ad-hoc run (issue #1649) keeps every routing field of the paused state:
+    # only its history entry and its own step-output locator are new.
+    if adhoc:
+        effective_step = prev_state.step if prev_state is not None else ""
+        effective_agent = prev_state.agent if prev_state is not None else ""
+    else:
+        effective_step = _fallback_field(step, prev_state, base_history, "step")
+        effective_agent = _fallback_field(agent, prev_state, base_history, "agent")
+    locator_step = entry_step if adhoc else effective_step
 
     # A step's output is its posted comment (issue #756, ADR-0013): record the
     # locator for the effective step. The comment id is unknown at build time
     # (the comment is posted after this state is built); it is backfilled at
     # publish time on the host and by the thread read (index alignment). Latest
     # run wins, so a loop re-run re-points the locator at the newest comment.
-    if effective_step:
-        StepOutputRecord(step=effective_step, comment_id=None).upsert_into(new_context)
+    if locator_step:
+        StepOutputRecord(step=locator_step, comment_id=None).upsert_into(new_context)
 
     # Per-step soft-kill retry accounting (issue #704). ``build_state`` is the
     # single writer of the counter; every mutation goes through the
@@ -535,7 +549,9 @@ def build_state(
     #     restarts with a fresh budget (issue #704 review round 3).
     #   - advance path: a normal transition into a different step resets the
     #     counter for the new step (``reset_for``).
-    if is_human_resume:
+    if adhoc:
+        new_soft_retry = base_soft_retry
+    elif is_human_resume:
         new_soft_retry = SoftRetryState(step=effective_step, attempts=0)
     elif soft_retry_attempt:
         new_soft_retry = base_soft_retry.record(effective_step)
@@ -544,13 +560,17 @@ def build_state(
     else:
         new_soft_retry = base_soft_retry
 
+    # Routing fields: an ad-hoc run carries the paused state's values verbatim,
+    # so its own verdict, call and position never reach the routing readers.
+    routed = prev_state if adhoc else None
+
     return WorkflowState(
         run_id=new_run_id,
         schema_version=STATE_SCHEMA_VERSION,
         workflow=workflow or base_workflow,
         step=effective_step,
         agent=effective_agent,
-        phase=phase,
+        phase=routed.phase if routed is not None else phase,
         history=new_history,
         pinned_comment_ids=new_pinned,
         current_context=new_context,
@@ -559,11 +579,11 @@ def build_state(
         scaffold_branch=new_scaffold_branch,
         issue=new_issue,
         pull_request=new_pr,
-        resolution=resolution,
-        turn_outcome=turn_outcome,
-        prefs=prefs,
-        function_call=function_call,
-        callback=callback,
+        resolution=routed.resolution if routed is not None else resolution,
+        turn_outcome=routed.turn_outcome if routed is not None else turn_outcome,
+        prefs=routed.prefs if routed is not None else prefs,
+        function_call=routed.function_call if routed is not None else function_call,
+        callback=routed.callback if routed is not None else callback,
         started_by=new_started_by,
         workflow_ref=new_workflow_ref,
         agent_config=new_agent_config,
@@ -572,7 +592,7 @@ def build_state(
         agent_config_announced=agent_config_announced,
         lane_changed_from=base_lane_changed_from,
         lane_changed_by=base_lane_changed_by,
-        position=position_refs,
+        position=routed.position if routed is not None else position_refs,
         soft_retry=new_soft_retry,
         # Per-issue circuit-breaker policy (issue #839): carried forward
         # verbatim. It is written only by the ``update circuit-breaker``

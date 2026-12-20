@@ -5066,10 +5066,16 @@ class Engine:
         comment_id = self._publish_state.get("comment_id")
         if not comment_id or not state.step:
             return state
-        from nebuko.engine.lib.workflow_state.step_output_record import StepOutputRecord
+        from nebuko.engine.lib.workflow_state.step_output_record import (
+            StepOutputRecord,
+            locator_label,
+        )
 
+        run_step = state.history[-1].step if state.history else ""
         context = dict(state.current_context)
-        StepOutputRecord(step=state.step, comment_id=comment_id).upsert_into(context)
+        StepOutputRecord(
+            step=locator_label(state.step, run_step), comment_id=comment_id
+        ).upsert_into(context)
         return state.model_copy(update={"current_context": context})
 
     def _observed_status(self, agent_result: Any) -> OutcomeStatus:
