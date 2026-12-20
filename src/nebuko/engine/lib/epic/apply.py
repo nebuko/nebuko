@@ -18,8 +18,9 @@ from nebuko.engine.lib.epic import region
 from nebuko.engine.lib.epic.ops import OpApplier, OpRejected, parse_ops
 from nebuko.engine.lib.epic.state import EpicState
 from nebuko.engine.lib.epic.target import add_target_args, resolve_target
-from nebuko.engine.lib.github_client import get_comment_body, get_issue, update_issue_body
+from nebuko.engine.lib.github_client import fetch_issue_comments, get_issue, update_issue_body
 from nebuko.engine.lib.replay import load_state_from_issue
+from nebuko.engine.lib.thread_snapshot import join_answer_parts
 from nebuko.engine.lib.workflow_state.step_output_record import StepOutputRecord
 
 SYNC_STEP = "sync"
@@ -46,10 +47,13 @@ def read_sync_ops(repo: str, number: int, *, transport: Any = None) -> str:
     record = StepOutputRecord.index(context).get(SYNC_STEP)
     if record is None or not record.comment_id:
         raise LookupError(f"no {SYNC_STEP} output is recorded on epic {repo}#{number}")
-    comment = get_comment_body(str(record.comment_id), repo, transport=transport)
-    if not comment:
+    thread = fetch_issue_comments(repo, number, transport=transport)
+    if not thread.ok:
+        raise LookupError(f"could not read the comment thread of {repo}#{number}")
+    joined = join_answer_parts(thread.comments, str(record.comment_id))
+    if joined is None:
         raise LookupError(f"could not read the {SYNC_STEP} comment {record.comment_id}")
-    section = extract_section(comment, OPS_SECTION)
+    section = extract_section(joined[0], OPS_SECTION)
     if section is None:
         raise LookupError(f"the {SYNC_STEP} comment has no {OPS_SECTION} section")
     return section

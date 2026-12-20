@@ -14,11 +14,13 @@ its cost is a constant number of REST requests regardless of thread length.
 from __future__ import annotations
 
 import os
+import re
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Mapping, Optional, Sequence, Tuple
 
 from nebuko.engine.lib.github_client import fetch_issue_comments
+from nebuko.engine.lib.prepare_comment import ANSWER_CONTINUATION_TOKEN
 from nebuko.engine.lib.workflow_state import extract_latest_state_from_comments
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -28,13 +30,18 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 __all__ = [
     "ThreadSnapshot",
     "STATE_TAIL_FLOOR",
+    "build_answer_index",
     "build_comment_index",
+    "join_answer_parts",
     "build_snapshot",
     "load_thread_snapshot",
     "state_tail_limit",
 ]
 
 HISTORY_COMMENT_COUNT_ENV = "HISTORY_COMMENT_COUNT"
+
+#: The splitter's ``*(Part i/N)*`` header that opens every part of a long comment.
+PART_HEADER_PATTERN = re.compile(r"\*\(Part (\d+)/(\d+)\)\*\n\n")
 
 # A state lookup must never miss the newest state comment, which is posted at
 # the end of the previous run. Reserving a fixed tail keeps that read to a
@@ -95,6 +102,79 @@ def build_comment_index(
         url = comment.get("html_url")
         if url:
             index[str(url)] = body
+    return index
+
+
+def _part(body: str) -> tuple[int, int, str]:
+    """``(index, total, text)`` of one comment; a single-part comment is ``(1, 1, body)``."""
+    match = PART_HEADER_PATTERN.search(body)
+    if match is None:
+        return 1, 1, body
+    return int(match.group(1)), int(match.group(2)), body[match.end():]
+
+
+def join_answer_parts(
+    thread: Sequence[Mapping[str, Any]], comment_id: str
+) -> Optional[tuple[str, str]]:
+    """Return ``(text, author)`` of the split answer whose part 1 is ``comment_id``.
+
+    Continuation parts are joined in order ``Part 2/N`` .. ``Part N/N``. Only
+    comments by the same author as part 1, carrying the continuation token, are
+    read; anything else in the thread is ignored. Returns None when the comment is
+    not in ``thread``. Raises LookupError when part 1 is not part 1 or a part is
+    missing.
+    """
+    comments = list(thread)
+    start = next(
+        (i for i, c in enumerate(comments) if str(c.get("id")) == str(comment_id)), None
+    )
+    if start is None:
+        return None
+    first = comments[start]
+    index, total, text = _part(first.get("body") or "")
+    if index != 1:
+        raise LookupError(f"comment {comment_id} is part {index}/{total}, not part 1")
+    author = str((first.get("user") or {}).get("login") or "")
+    chunks = [text]
+    position = start + 1
+    for expected in range(2, total + 1):
+        match_at = next(
+            (
+                i
+                for i in range(position, len(comments))
+                if (comments[i].get("user") or {}).get("login") == author
+                and ANSWER_CONTINUATION_TOKEN in (comments[i].get("body") or "")
+                and _part(comments[i].get("body") or "")[:2] == (expected, total)
+            ),
+            None,
+        )
+        if match_at is None:
+            raise LookupError(f"the answer in comment {comment_id} is missing part {expected}/{total}")
+        chunks.append(_part(comments[match_at].get("body") or "")[2])
+        position = match_at + 1
+    return "".join(chunks), author
+
+
+def build_answer_index(
+    thread: Sequence[Mapping[str, Any]], comment_ids: Sequence[str]
+) -> dict[str, str]:
+    """Map each recorded answer's part-1 comment id to its joined, state-stripped body.
+
+    Used alongside :func:`build_comment_index` so a split step output resolves to
+    all of its parts, not only the head that carries the step-output locator. An
+    id whose split answer cannot be joined is left out, so its single-comment body
+    stays the fallback.
+    """
+    from nebuko.engine.lib.workflow_state.features.comment.to_git_comment import strip_state_section
+
+    index: dict[str, str] = {}
+    for comment_id in comment_ids:
+        try:
+            joined = join_answer_parts(thread, comment_id)
+        except LookupError:
+            continue
+        if joined is not None:
+            index[str(comment_id)] = strip_state_section(joined[0])
     return index
 
 
