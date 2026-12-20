@@ -497,6 +497,21 @@ def _load_gated_step_def(
     return False
 
 
+def is_adhoc_run(run_kind: str, running_agent: str, step_agent: str) -> bool:
+    """True when this run is an ad-hoc human run beside the workflow (issue #1649).
+
+    ``agent`` (``/nebuko run agent``) is always ad-hoc. ``mention`` (a human
+    ``@@agent``) is ad-hoc only when it names an agent other than the step's own,
+    so a reply to an ``awaiting_input`` hold stays a continuation of the step.
+    Any other origin is engine-dispatched and never ad-hoc.
+    """
+    if run_kind == "agent":
+        return True
+    if run_kind == "mention":
+        return bool(running_agent and step_agent) and running_agent != step_agent
+    return False
+
+
 def _is_human_gate_hold(outcome: Optional[TurnOutcome]) -> bool:
     """True when an outcome parks the step on an engine-owned human gate.
 
@@ -1428,8 +1443,22 @@ def build_output(
     )
     # A crashed run has nothing to approve: it carries the previous lock forward
     # but never arms a new one, so `/nebuko resume` can re-run the step.
+    # An ad-hoc run (issue #1649) is recorded beside a paused workflow: it takes
+    # no gate side effect, so the lock and its notice stay exactly as they were.
+    step_agent = (
+        prev_state.agent
+        if prev_state is not None and prev_state.step == workflow_step
+        else ""
+    )
+    adhoc = bool(
+        prev_state is not None
+        and workflow_step
+        and is_adhoc_run(
+            os.environ.get("RUN_KIND", "").strip().lower(), role_name, step_agent
+        )
+    )
     gate_consult = _parse_gate_consult_env()
-    if run_outcome is not None and run_outcome.status is OutcomeStatus.FAILURE:
+    if adhoc or (run_outcome is not None and run_outcome.status is OutcomeStatus.FAILURE):
         gate = prev_state.gate if prev_state is not None else None
     elif gate_consult:
         # This run is the delegated consult (issue #1003): it executes at the
@@ -1449,13 +1478,14 @@ def build_output(
     # ``config_gate_released=true`` on the re-run path too. An unconditional
     # release here used to flip the fresh lock straight back to RELEASED and
     # let the workflow advance without a new human approval.
-    gate = resolve_post_decision_gate(
-        gate,
-        workflow_step,
-        _parse_gate_decision_env(),
-        _parse_gate_released_env(),
-    )
-    if gate_consult and gate is not None:
+    if not adhoc:
+        gate = resolve_post_decision_gate(
+            gate,
+            workflow_step,
+            _parse_gate_decision_env(),
+            _parse_gate_released_env(),
+        )
+    if gate_consult and not adhoc and gate is not None:
         # This run is the delegated consult (issue #1003): spend one round from
         # the root lock so the persisted ``consult_rounds`` actually counts the
         # delegation and ``MAX_CONSULT_ROUNDS`` bounds the fan-out.
@@ -1544,6 +1574,7 @@ def build_output(
         complexity_review_request=complexity_review_request,
         complexity_policy=_parse_complexity_policy_env(),
         inputs=_parse_step_input_records_env(),
+        adhoc=adhoc,
     )
     logger.info(f"Built workflow state run {new_state.run_id} for step={workflow_step}")
 

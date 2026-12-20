@@ -963,9 +963,28 @@ def resolve_config(
         )
 
     result = _build_result(config, prompt_base, workflows_dir, local_workflows_dir=local_workflows_dir)
+    # Written on every route, including skips, so a stale value never survives
+    # the $GITHUB_ENV hand-off into a later step of the same job (issue #1649).
+    result["RUN_KIND"] = _run_kind(is_bot, wf_cmd, human_mention)
     if os.environ.get("DEBUG") or debug:
         print(f"DEBUG _build_result: {result}", file=sys.stderr)
     return result
+
+
+def _run_kind(is_bot: bool, wf_cmd: Optional[WorkflowCommand], human_mention) -> str:
+    """The human origin of this run: ``agent``, ``mention`` or ``""`` (issue #1649).
+
+    ``agent`` is ``/nebuko run agent``; ``mention`` is a human ``@@agent`` that
+    the resolver routed to an agent. Engine-dispatched runs (hand-offs, consults,
+    bot states) carry ``""``, so they keep recording under their own step.
+    """
+    if is_bot:
+        return ""
+    if wf_cmd is not None and wf_cmd.action == "run" and wf_cmd.resource == "agent":
+        return "agent"
+    if wf_cmd is None and human_mention:
+        return "mention"
+    return ""
 
 
 def _history_flag(

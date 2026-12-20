@@ -127,7 +127,7 @@ def _enrich_step_outputs_with_comment_ids(
     ``step`` maps to that comment's id. A stored ``comment_id`` is preserved for
     steps absent from the thread view; a newer comment for the same step wins.
     """
-    from ...step_output_record import StepOutputRecord
+    from ...step_output_record import StepOutputRecord, locator_label
 
     for comment in state_comments:
         comment_id = comment.get("id")
@@ -136,7 +136,10 @@ def _enrich_step_outputs_with_comment_ids(
         embedded = extract_state_from_body(comment.get("body") or "")
         if embedded is None or not embedded.step:
             continue
-        StepOutputRecord(step=embedded.step, comment_id=comment_id).upsert_into(
+        run_step = embedded.history[-1].step if embedded.history else ""
+        StepOutputRecord(
+            step=locator_label(embedded.step, run_step), comment_id=comment_id
+        ).upsert_into(
             state.current_context
         )
 

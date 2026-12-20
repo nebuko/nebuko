@@ -29,6 +29,10 @@ try:
     from workflow_state.sub_domains.thread_record.thread_record import ThreadRecordKind
 except ModuleNotFoundError:
     from nebuko.engine.lib.workflow_state.sub_domains.thread_record.thread_record import ThreadRecordKind
+try:
+    from workflow_state.step_output_record import is_adhoc_label
+except ModuleNotFoundError:
+    from nebuko.engine.lib.workflow_state.step_output_record import is_adhoc_label
 from typing import TYPE_CHECKING, Sequence
 
 if TYPE_CHECKING:  # pragma: no cover - import bootstrap only (issue #590)
@@ -136,7 +140,11 @@ class AnswerFooter:
         current step is bold; pending steps are plain. Separator: ``" -> "``.
         """
         if not steps:
-            steps = [entry.step for entry in state.history] + [state.step]
+            steps = [
+                entry.step
+                for entry in state.history
+                if not is_adhoc_label(entry.step)
+            ] + [state.step]
         # Repeated visits (and the current step, already in history) collapse to one entry.
         unique_steps = dict.fromkeys(steps)
         return " -> ".join(self._render_step(state, step) for step in unique_steps)
