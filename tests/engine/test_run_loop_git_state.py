@@ -69,6 +69,7 @@ def _stub_flow(
         "_git_session_preflight",
         lambda self: git_session.GuardResult(ok=True),
     )
+    monkeypatch.setattr(Engine, "_check_session_branch", lambda self: "")
     monkeypatch.setattr(
         Engine,
         "_pr_finalize",
