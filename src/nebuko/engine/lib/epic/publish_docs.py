@@ -30,6 +30,7 @@ from nebuko.engine.lib.agent_script.features.ensure_pr.ensure_pr import (
     _run_git,
 )
 from nebuko.engine.lib.epic import region
+from nebuko.engine.lib.epic.architecture_doc import ARCHITECTURE_FILE
 from nebuko.engine.lib.epic.artifacts import (
     EPICS_DIR,
     EpicArtifacts,
@@ -210,6 +211,15 @@ def seed_docs_folder(repo: str, number: int, root: Path, *, transport: Any = Non
             return False
         _mirror(source, EpicArtifacts(Path(root), number).scope)
     return True
+
+
+def seeded_architecture(root: Path, number: int) -> Optional[bytes]:
+    """The ``architecture.md`` bytes in the checkout's epic folder, read right after seeding.
+
+    This is the baseline a session edit is judged against, so a later branch move is not mistaken for an edit.
+    """
+    path = EpicArtifacts(Path(root), number).scope / ARCHITECTURE_FILE
+    return path.read_bytes() if path.is_file() else None
 
 
 def main(argv: Optional[list[str]] = None) -> int:

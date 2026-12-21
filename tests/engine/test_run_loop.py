@@ -6820,6 +6820,7 @@ class TestEpicDocsPublishBeforeGate:
         engine, root = self._engine(tmp_path, monkeypatch, "epic-plan")
         self._run_kind(monkeypatch, "plan", "agent")
         self._docs_branch(tmp_path, monkeypatch)
+        engine._seed_epic_docs()
         published, recorded, errors = [], [], []
         monkeypatch.setattr(
             publish_docs,
@@ -6879,6 +6880,7 @@ class TestEpicDocsPublishBeforeGate:
     def test_a_seeded_epic_run_gets_the_docs_notice_and_the_seed_state(self, tmp_path, monkeypatch):
         engine, _ = self._engine(tmp_path, monkeypatch, "epic-plan")
         monkeypatch.setattr(publish_docs, "seed_docs_folder", lambda *a, **k: True)
+        monkeypatch.setattr(publish_docs, "seeded_architecture", lambda *a, **k: b"seeded")
         task = EpicTask(id="T1", ref="owner/repo#20", title="Parse")
         monkeypatch.setattr(
             publish_docs, "recorded_state", lambda *a, **k: EpicState(docs_pr=12, tasks=[task])
@@ -6886,7 +6888,12 @@ class TestEpicDocsPublishBeforeGate:
 
         engine._seed_epic_docs()
 
-        assert engine._epic_docs == {"number": 7, "seeded": True, "has_tasks": True}
+        assert engine._epic_docs == {
+            "number": 7,
+            "seeded": True,
+            "has_tasks": True,
+            "architecture": b"seeded",
+        }
         notice = engine._render_epic_docs_notice()
         assert "architecture.md" in notice and "git checkout" in notice
         assert "section 10" in notice

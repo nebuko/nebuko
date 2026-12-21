@@ -48,6 +48,16 @@ class PublishFailed(RuntimeError):
 
 
 @dataclass(frozen=True)
+class SeededDocs:
+    """The ``architecture.md`` a session run was seeded with: the baseline its edit is judged against.
+
+    ``architecture`` is ``None`` when the docs branch had no such file at seeding.
+    """
+
+    architecture: Optional[bytes]
+
+
+@dataclass(frozen=True)
 class SessionDocs:
     """What a session publish did.
 
@@ -166,17 +176,35 @@ def _read(path: Path) -> Optional[bytes]:
     return path.read_bytes() if path.is_file() else None
 
 
-def _sync_from_branch(scope: Path, source: Path) -> tuple[bool, bool]:
+def _architecture_edited(scope: Path, branch_arch: Optional[bytes], baseline: Optional[SeededDocs]) -> bool:
+    """Whether the session edited ``architecture.md``, judged against what the run was seeded with.
+
+    The docs branch head is not the reference: a human may move it while the run is in progress.
+    A run that did not edit publishes nothing, whatever the head is. A run that edited fails
+    closed when the head moved since seeding, so the human's commit is never overwritten.
+    """
+    local = _read(scope / ARCHITECTURE_FILE)
+    if baseline is None:
+        if local is not None and local != branch_arch:
+            raise PublishFailed("the epic docs were not seeded before the run, re-run")
+        return False
+    if local is None or local == baseline.architecture:
+        return False
+    if branch_arch != baseline.architecture:
+        raise PublishFailed("the docs branch moved during the run, re-run; the branch was not overwritten")
+    return True
+
+
+def _sync_from_branch(scope: Path, source: Path) -> bool:
     """Restore every epic file except ``architecture.md`` from the branch copy in ``source``.
 
-    Returns ``(architecture_changed, plan_edits_dropped)``. A deleted ``architecture.md`` is
-    restored and counts as unchanged. Files the branch lacks are removed.
+    Returns whether ``plan.json`` or a task file was edited and so dropped. A deleted
+    ``architecture.md`` is restored from the branch. Files the branch lacks are removed.
     """
     local_arch, branch_arch = _read(scope / ARCHITECTURE_FILE), _read(source / ARCHITECTURE_FILE)
     if local_arch is None and branch_arch is not None:
         (scope / ARCHITECTURE_FILE).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / ARCHITECTURE_FILE, scope / ARCHITECTURE_FILE)
-    architecture_changed = local_arch is not None and local_arch != branch_arch
 
     names = (_files(scope) | _files(source)) - {ARCHITECTURE_FILE}
     dropped = []
@@ -190,8 +218,7 @@ def _sync_from_branch(scope: Path, source: Path) -> tuple[bool, bool]:
             shutil.copyfile(branch, local)
         else:
             local.unlink()
-    plan_edits = any(rel == PLAN_FILE or rel.startswith(f"{TASKS_DIR}/") for rel in dropped)
-    return architecture_changed, plan_edits
+    return any(rel == PLAN_FILE or rel.startswith(f"{TASKS_DIR}/") for rel in dropped)
 
 
 def publish_session_docs(
@@ -199,18 +226,21 @@ def publish_session_docs(
     number: Optional[int],
     root: Path,
     *,
+    baseline: Optional[SeededDocs] = None,
     transport: Any = None,
 ) -> SessionDocs:
     """Publish a session's edit of ``architecture.md`` to the docs branch. Every other edit is dropped.
 
-    A no-op (nothing published) when there is no target epic, no epic folder in the checkout,
-    no docs PR, or ``architecture.md`` matches the docs branch. The check runs before the
-    documents are regenerated, so a run that does not edit the doc adds no commit. Otherwise
-    the other files are restored from the branch, section 6 and the tasks are regenerated from
-    ``plan.json``, and the docs are published and their links recorded on the epic.
+    ``baseline`` is what the engine recorded when it seeded the run; ``None`` means the run was
+    not seeded. A no-op (nothing published) when there is no target epic, no epic folder in the
+    checkout, no docs PR, or ``architecture.md`` is unchanged since seeding. The check runs
+    before the documents are regenerated, so a run that does not edit the doc adds no commit.
+    Otherwise the other files are restored from the branch, section 6 and the tasks are
+    regenerated from ``plan.json``, and the docs are published and their links recorded on the epic.
 
     Raises:
-        PublishFailed: The publish or the record failed. The reason is stored as ``docs_error``.
+        PublishFailed: The publish or the record failed, or the docs branch moved during an
+            edited run. The reason is stored as ``docs_error``.
     """
     if number is None or not EpicArtifacts(root, number).scope.is_dir():
         return SessionDocs(published=None)
@@ -222,10 +252,10 @@ def publish_session_docs(
         with publish_docs.docs_branch_tree(Path(root), number) as tree:
             if tree is None:
                 raise LookupError(f"the docs branch of epic #{number} is missing on the remote")
-            architecture_changed, plan_edits = _sync_from_branch(
-                artifacts.scope, tree.joinpath(*EPICS_DIR, str(number))
-            )
-        if not architecture_changed:
+            source = tree.joinpath(*EPICS_DIR, str(number))
+            edited = _architecture_edited(artifacts.scope, _read(source / ARCHITECTURE_FILE), baseline)
+            plan_edits = _sync_from_branch(artifacts.scope, source)
+        if not edited:
             return SessionDocs(published=None, plan_edits_dropped=plan_edits)
         regenerate_docs(root, number)
         published = publish_docs.run(repo, number, root=root, transport=transport)

@@ -769,7 +769,8 @@ class Engine:
         default_factory=dict, init=False, compare=False, repr=False
     )
     # The epic docs seeded into the checkout for this run (issue #1650): the
-    # number, whether the folder was seeded and whether the epic has tasks.
+    # number, whether the folder was seeded, whether the epic has tasks and the
+    # seeded architecture.md bytes, the baseline a session edit is judged against.
     # Engine-internal, so it is excluded from ``__init__``/equality/repr.
     _epic_docs: dict[str, Any] = field(
         default_factory=dict, init=False, compare=False, repr=False
@@ -4261,6 +4262,7 @@ class Engine:
             REPLAN_NOTE,
             docs_link_line,
             publish_for_gate,
+            SeededDocs,
             publish_session_docs,
         )
         from nebuko.engine.lib.run_context import target_number_from_env, target_repo_from_env
@@ -4288,7 +4290,12 @@ class Engine:
                 )
                 plan_edits_dropped = False
             else:
-                session = publish_session_docs(repo, number, root)
+                seeded = (
+                    SeededDocs(architecture=self._epic_docs.get("architecture"))
+                    if self._epic_docs.get("seeded")
+                    else None
+                )
+                session = publish_session_docs(repo, number, root, baseline=seeded)
                 published, plan_edits_dropped = session.published, session.plan_edits_dropped
         except Exception as exc:  # noqa: BLE001 - a failed docs publish fails the run closed
             log.error("[phase:state] epic docs publish failed: %s", exc)
@@ -4308,7 +4315,11 @@ class Engine:
         before it publishes, so nothing is deleted.
         """
         from nebuko.engine.lib.agent_script.features.ensure_pr.ensure_pr import _repo_root
-        from nebuko.engine.lib.epic.publish_docs import recorded_state, seed_docs_folder
+        from nebuko.engine.lib.epic.publish_docs import (
+            recorded_state,
+            seed_docs_folder,
+            seeded_architecture,
+        )
         from nebuko.engine.lib.run_context import target_number_from_env, target_repo_from_env
 
         self._epic_docs.clear()
@@ -4316,15 +4327,20 @@ class Engine:
         number = target_number_from_env(self.env)
         if not repo or number is None:
             return
+        root = Path(_repo_root() or os.getcwd())
         try:
-            if not seed_docs_folder(repo, number, Path(_repo_root() or os.getcwd())):
+            if not seed_docs_folder(repo, number, root):
                 return
             state = recorded_state(repo, number)
+            architecture = seeded_architecture(root, number)
         except Exception as exc:  # noqa: BLE001 - seeding must not stop the run
             log.warning("[phase:prompt] epic docs seed failed: %s", exc)
             return
         self._epic_docs.update(
-            number=number, seeded=True, has_tasks=bool(state is not None and state.tasks)
+            number=number,
+            seeded=True,
+            has_tasks=bool(state is not None and state.tasks),
+            architecture=architecture,
         )
 
     def _render_epic_docs_notice(self) -> str:

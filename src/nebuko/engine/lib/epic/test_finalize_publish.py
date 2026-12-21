@@ -214,11 +214,19 @@ def seeded(root, branch):
     return root
 
 
+@pytest.fixture
+def baseline(branch):
+    """What the engine recorded at seeding: the docs branch's ``architecture.md``."""
+    return finalize_publish.SeededDocs(
+        architecture=(branch / ".nebuko" / "epics" / "7" / "architecture.md").read_bytes()
+    )
+
+
 class TestPublishSessionDocs:
-    def test_an_architecture_edit_publishes_and_repins_the_docs_ref(self, seeded, calls):
+    def test_an_architecture_edit_publishes_and_repins_the_docs_ref(self, seeded, baseline, calls):
         _edit(seeded, "architecture.md", "text 1", "text 1 edited")
 
-        result = finalize_publish.publish_session_docs(REPO, 7, seeded)
+        result = finalize_publish.publish_session_docs(REPO, 7, seeded, baseline=baseline)
 
         assert result.published is not None and result.plan_edits_dropped is False
         assert calls["publish"] == [(REPO, 7, seeded)]
@@ -226,7 +234,7 @@ class TestPublishSessionDocs:
         assert calls["error"] == []
 
     def test_only_architecture_is_taken_and_the_other_documents_stay_as_on_the_branch(
-        self, seeded, branch, monkeypatch
+        self, seeded, baseline, branch, monkeypatch
     ):
         _edit(seeded, "architecture.md", "text 1", "text 1 edited")
         published = {}
@@ -238,7 +246,7 @@ class TestPublishSessionDocs:
         monkeypatch.setattr(publish_docs, "run", fake_run)
         monkeypatch.setattr(finalize_publish, "record_docs", lambda *a, **k: None)
 
-        finalize_publish.publish_session_docs(REPO, 7, seeded)
+        finalize_publish.publish_session_docs(REPO, 7, seeded, baseline=baseline)
 
         branch_copy = _snapshot(branch / ".nebuko" / "epics" / "7")
         assert published["plan.json"] == branch_copy["plan.json"]
@@ -248,29 +256,29 @@ class TestPublishSessionDocs:
         }
         assert published["architecture.md"] != branch_copy["architecture.md"]
 
-    def test_a_plan_edit_is_dropped_and_flagged_for_a_replan(self, seeded, branch, calls):
+    def test_a_plan_edit_is_dropped_and_flagged_for_a_replan(self, seeded, baseline, branch, calls):
         _edit(seeded, "architecture.md", "text 1", "text 1 edited")
         _edit(seeded, "plan.json", '"Parse"', '"Parse more"')
 
-        result = finalize_publish.publish_session_docs(REPO, 7, seeded)
+        result = finalize_publish.publish_session_docs(REPO, 7, seeded, baseline=baseline)
 
         assert result.plan_edits_dropped is True
         assert result.published is not None
         branch_copy = (branch / ".nebuko" / "epics" / "7" / "plan.json").read_bytes()
         assert (_scope(seeded) / "plan.json").read_bytes() == branch_copy
 
-    def test_a_plan_edit_alone_publishes_nothing_but_is_flagged(self, seeded, branch, calls):
+    def test_a_plan_edit_alone_publishes_nothing_but_is_flagged(self, seeded, baseline, branch, calls):
         _edit(seeded, "plan.json", '"Parse"', '"Parse more"')
 
-        result = finalize_publish.publish_session_docs(REPO, 7, seeded)
+        result = finalize_publish.publish_session_docs(REPO, 7, seeded, baseline=baseline)
 
         assert result == finalize_publish.SessionDocs(published=None, plan_edits_dropped=True)
         assert calls["publish"] == [] and calls["record"] == []
         branch_copy = (branch / ".nebuko" / "epics" / "7" / "plan.json").read_bytes()
         assert (_scope(seeded) / "plan.json").read_bytes() == branch_copy
 
-    def test_an_unchanged_architecture_adds_no_docs_commit(self, seeded, calls):
-        result = finalize_publish.publish_session_docs(REPO, 7, seeded)
+    def test_an_unchanged_architecture_adds_no_docs_commit(self, seeded, baseline, calls):
+        result = finalize_publish.publish_session_docs(REPO, 7, seeded, baseline=baseline)
 
         assert result == finalize_publish.SessionDocs(published=None)
         assert calls["publish"] == [] and calls["record"] == []
@@ -287,7 +295,7 @@ class TestPublishSessionDocs:
         assert finalize_publish.publish_session_docs(REPO, 7, tmp_path).published is None
         assert calls["publish"] == []
 
-    def test_a_missing_docs_branch_fails_closed(self, seeded, calls, monkeypatch):
+    def test_a_missing_docs_branch_fails_closed(self, seeded, baseline, calls, monkeypatch):
         @contextmanager
         def no_branch(checkout, number, **kwargs):
             yield None
@@ -296,11 +304,11 @@ class TestPublishSessionDocs:
         _edit(seeded, "architecture.md", "text 1", "text 1 edited")
 
         with pytest.raises(finalize_publish.PublishFailed):
-            finalize_publish.publish_session_docs(REPO, 7, seeded)
+            finalize_publish.publish_session_docs(REPO, 7, seeded, baseline=baseline)
         assert calls["error"] and "missing on the remote" in calls["error"][0]
         assert calls["publish"] == []
 
-    def test_a_failed_publish_is_recorded_and_fails_closed(self, seeded, calls, monkeypatch):
+    def test_a_failed_publish_is_recorded_and_fails_closed(self, seeded, baseline, calls, monkeypatch):
         def boom(*args, **kwargs):
             raise RuntimeError("boom")
 
@@ -308,8 +316,41 @@ class TestPublishSessionDocs:
         _edit(seeded, "architecture.md", "text 1", "text 1 edited")
 
         with pytest.raises(finalize_publish.PublishFailed, match="boom"):
-            finalize_publish.publish_session_docs(REPO, 7, seeded)
+            finalize_publish.publish_session_docs(REPO, 7, seeded, baseline=baseline)
         assert len(calls["error"]) == 1 and "boom" in calls["error"][0]
+
+    def test_a_branch_move_during_an_unedited_run_publishes_nothing_and_keeps_the_human_commit(
+        self, seeded, branch, baseline, calls
+    ):
+        human = _document().replace("text 1", "text 1 human")
+        (branch / ".nebuko" / "epics" / "7" / "architecture.md").write_text(human)
+
+        result = finalize_publish.publish_session_docs(REPO, 7, seeded, baseline=baseline)
+
+        assert result == finalize_publish.SessionDocs(published=None)
+        assert calls["publish"] == [] and calls["record"] == [] and calls["error"] == []
+        assert (branch / ".nebuko" / "epics" / "7" / "architecture.md").read_text() == human
+
+    def test_a_branch_move_during_an_edited_run_fails_closed_and_overwrites_nothing(
+        self, seeded, branch, baseline, calls
+    ):
+        _edit(seeded, "architecture.md", "text 1", "text 1 edited")
+        human = _document().replace("text 2", "text 2 human")
+        (branch / ".nebuko" / "epics" / "7" / "architecture.md").write_text(human)
+
+        with pytest.raises(finalize_publish.PublishFailed, match="docs branch moved during the run, re-run"):
+            finalize_publish.publish_session_docs(REPO, 7, seeded, baseline=baseline)
+        assert calls["publish"] == []
+        assert len(calls["error"]) == 1 and "moved during the run" in calls["error"][0]
+        assert (branch / ".nebuko" / "epics" / "7" / "architecture.md").read_text() == human
+
+    def test_an_unseeded_run_with_a_local_edit_fails_closed(self, seeded, calls):
+        _edit(seeded, "architecture.md", "text 1", "text 1 edited")
+
+        with pytest.raises(finalize_publish.PublishFailed, match="not seeded before the run"):
+            finalize_publish.publish_session_docs(REPO, 7, seeded)
+        assert calls["publish"] == []
+
 
 
 class TestRegenerateDocs:
