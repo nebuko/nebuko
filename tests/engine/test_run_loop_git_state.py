@@ -389,6 +389,20 @@ class TestDispatchScaffold:
         monkeypatch.setattr(Engine, "_caller_root", lambda self: root)
         return engine._branch_scaffold()
 
+    def test_non_publishing_workflow_scaffolds_no_branch(
+        self, tmp_path, monkeypatch, root, scaffolded
+    ):
+        from nebuko.engine.run_loop import Engine
+
+        monkeypatch.setattr(Engine, "_workflow_publishes", lambda self: False)
+        result = self._scaffold_for(
+            tmp_path, root, monkeypatch, _dispatch_trigger(), "Epic docs"
+        )
+
+        assert result.ok and result.skipped
+        assert result.detail == "workflow does not publish"
+        assert scaffolded == []
+
     def test_the_fetched_issue_title_names_the_branch(
         self, tmp_path, monkeypatch, root, scaffolded
     ):
@@ -418,3 +432,21 @@ class TestDispatchScaffold:
 
     def test_an_empty_title_falls_back_to_the_issue_number(self):
         assert branch_scaffold.feature_branch_name(1388, "") == "feature/issue-1388"
+
+
+class TestNonPublishingPrFinalize:
+    def test_a_non_publishing_workflow_opens_no_pr(self, tmp_path, monkeypatch):
+        from nebuko.engine.lib.git import pr_finalize
+        from nebuko.engine.run_loop import Engine
+
+        def _no_finalizer(*args, **kwargs):
+            raise AssertionError("a non-publishing workflow must not finalize a PR")
+
+        monkeypatch.setattr(Engine, "_caller_root", lambda self: str(tmp_path))
+        monkeypatch.setattr(Engine, "_workflow_publishes", lambda self: False)
+        monkeypatch.setattr(pr_finalize, "PrFinalizer", _no_finalizer)
+
+        result = Engine.__new__(Engine)._pr_finalize()
+
+        assert result.ok and result.skipped
+        assert result.detail == "workflow does not publish"

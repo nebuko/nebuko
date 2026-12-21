@@ -47,8 +47,9 @@ _RULE_INPUT_REF = "L10-input-ref"
 _RULE_PROMPT_REF = "L11-prompt-ref"
 
 # Run-time tokens the engine fills itself (not step references): the run's
-# target facts (#1559) and the epic context of a dispatched child (#1583).
-_RUNTIME_PROMPT_TOKENS = frozenset({"target_facts", "epic_context"})
+# target facts (#1559), the epic context of a dispatched child (#1583) and the
+# seeded epic document a re-plan starts from (#1640).
+_RUNTIME_PROMPT_TOKENS = frozenset({"target_facts", "epic_context", "epic_doc"})
 
 
 # @stub-protected: signature defined by architect — do not modify

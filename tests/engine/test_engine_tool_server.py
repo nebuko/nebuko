@@ -53,7 +53,7 @@ def test_finalize_sink_reset_clears_the_result():
 def test_engine_tool_server_exposes_finalize_with_schema():
     sink = _sink()
     handlers = _server(sink).handlers()
-    assert len(handlers) == 6
+    assert len(handlers) == 8
     result = asyncio.run(
         handlers[0]({"report": "r", "turn_outcome": {"appreciation": "rejected"}})
     )
