@@ -241,7 +241,6 @@ class GitSessionGuard:
             )
         return GuardResult(ok=True, detail=f"{self.remote} authenticated")
 
-    # @stub-protected
     def check_branch(self, expected_branch: str) -> GuardResult:
         """Prove the checkout is still on the scaffolded branch, before the PR is opened (#1650).
 
@@ -261,6 +260,7 @@ class GitSessionGuard:
             return _wrong_branch(branch, expected_branch)
         return GuardResult(ok=True)
 
+    # @stub-protected
     def finalize(
         self, expected_branch: str = "", head_before: str = ""
     ) -> GuardResult:
