@@ -578,3 +578,31 @@ def test_finalize_reports_no_commit_on_a_clean_tree(checkout):
     assert result.ok, result.detail
     assert result.auto_commit == ""
 
+
+def test_check_branch_passes_on_the_scaffolded_branch(checkout):
+    _git(checkout, "checkout", "-b", "feature/x")
+
+    assert _local_guard(checkout).check_branch("feature/x").ok
+
+
+def test_check_branch_fails_when_the_session_switched_branch(checkout):
+    _git(checkout, "checkout", "-b", "feature/other")
+
+    result = _local_guard(checkout).check_branch("feature/x")
+
+    assert not result.ok
+    assert "feature/other" in result.detail and "feature/x" in result.detail
+
+
+def test_check_branch_fails_on_a_detached_head_away_from_the_branch(checkout):
+    _git(checkout, "checkout", "-b", "feature/x")
+    (checkout / "work.txt").write_text("w\n", encoding="utf-8")
+    _git(checkout, "add", "work.txt")
+    _git(checkout, "commit", "-m", "work")
+    _git(checkout, "checkout", "--detach", "HEAD~1")
+
+    result = _local_guard(checkout).check_branch("feature/x")
+
+    assert not result.ok
+    assert _git(checkout, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD"
+

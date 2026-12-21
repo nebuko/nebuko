@@ -1,4 +1,6 @@
-"""``finalize_publish.publish_for_gate``: the epic docs are published before the gate (#1616)."""
+"""``finalize_publish``: the epic docs are published by the run that wrote them (#1616, #1650)."""
+
+from contextlib import contextmanager
 
 import pytest
 
@@ -173,4 +175,152 @@ class TestRecordDocsClearsTheError:
         assert state.docs == docs
         assert state.docs_pr == 12
         assert state.docs_error is None
+
+
+def _scope(root):
+    return root / ".nebuko" / "epics" / "7"
+
+
+def _edit(root, rel, old, new):
+    path = _scope(root) / rel
+    path.write_text(path.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+
+
+def _snapshot(folder):
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+@pytest.fixture
+def branch(tmp_path, monkeypatch):
+    """The docs branch's copy of epic 7, served through ``docs_branch_tree``."""
+    tree = tmp_path / "branch"
+    (tree / ".nebuko" / "epics" / "7").mkdir(parents=True)
+    (tree / ".nebuko" / "epics" / "7" / "architecture.md").write_text(_document())
+    finalize_publish.prepare_docs(tree, 7, PLAN, default_repo=REPO)
+
+    @contextmanager
+    def docs_tree(checkout, number, **kwargs):
+        yield tree
+
+    monkeypatch.setattr(publish_docs, "docs_branch_tree", docs_tree)
+    monkeypatch.setattr(publish_docs, "recorded_state", lambda *a, **k: EpicState(docs_pr=12))
+    return tree
+
+
+@pytest.fixture
+def seeded(root, branch):
+    """The checkout after the engine seeded the epic folder from the docs branch."""
+    assert publish_docs.seed_docs_folder(REPO, 7, root) is True
+    return root
+
+
+class TestPublishSessionDocs:
+    def test_an_architecture_edit_publishes_and_repins_the_docs_ref(self, seeded, calls):
+        _edit(seeded, "architecture.md", "text 1", "text 1 edited")
+
+        result = finalize_publish.publish_session_docs(REPO, 7, seeded)
+
+        assert result.published is not None and result.plan_edits_dropped is False
+        assert calls["publish"] == [(REPO, 7, seeded)]
+        assert calls["record"] == [(7, EpicDocLinks(repo=REPO, epic=7, ref=SHA), 12)]
+        assert calls["error"] == []
+
+    def test_only_architecture_is_taken_and_the_other_documents_stay_as_on_the_branch(
+        self, seeded, branch, monkeypatch
+    ):
+        _edit(seeded, "architecture.md", "text 1", "text 1 edited")
+        published = {}
+
+        def fake_run(repo, number, *, root, transport=None, **kwargs):
+            published.update(_snapshot(_scope(root)))
+            return PublishedDocs(branch="epic/7-docs", pr=12, links=EpicDocLinks(repo=repo, epic=number, ref=SHA))
+
+        monkeypatch.setattr(publish_docs, "run", fake_run)
+        monkeypatch.setattr(finalize_publish, "record_docs", lambda *a, **k: None)
+
+        finalize_publish.publish_session_docs(REPO, 7, seeded)
+
+        branch_copy = _snapshot(branch / ".nebuko" / "epics" / "7")
+        assert published["plan.json"] == branch_copy["plan.json"]
+        assert published["contract.md"] == branch_copy["contract.md"]
+        assert {k: v for k, v in published.items() if k.startswith("tasks/")} == {
+            k: v for k, v in branch_copy.items() if k.startswith("tasks/")
+        }
+        assert published["architecture.md"] != branch_copy["architecture.md"]
+
+    def test_a_plan_edit_is_dropped_and_flagged_for_a_replan(self, seeded, branch, calls):
+        _edit(seeded, "architecture.md", "text 1", "text 1 edited")
+        _edit(seeded, "plan.json", '"Parse"', '"Parse more"')
+
+        result = finalize_publish.publish_session_docs(REPO, 7, seeded)
+
+        assert result.plan_edits_dropped is True
+        assert result.published is not None
+        branch_copy = (branch / ".nebuko" / "epics" / "7" / "plan.json").read_bytes()
+        assert (_scope(seeded) / "plan.json").read_bytes() == branch_copy
+
+    def test_a_plan_edit_alone_publishes_nothing_but_is_flagged(self, seeded, branch, calls):
+        _edit(seeded, "plan.json", '"Parse"', '"Parse more"')
+
+        result = finalize_publish.publish_session_docs(REPO, 7, seeded)
+
+        assert result == finalize_publish.SessionDocs(published=None, plan_edits_dropped=True)
+        assert calls["publish"] == [] and calls["record"] == []
+        branch_copy = (branch / ".nebuko" / "epics" / "7" / "plan.json").read_bytes()
+        assert (_scope(seeded) / "plan.json").read_bytes() == branch_copy
+
+    def test_an_unchanged_architecture_adds_no_docs_commit(self, seeded, calls):
+        result = finalize_publish.publish_session_docs(REPO, 7, seeded)
+
+        assert result == finalize_publish.SessionDocs(published=None)
+        assert calls["publish"] == [] and calls["record"] == []
+
+    def test_no_docs_pr_is_a_no_op(self, root, calls, monkeypatch):
+        monkeypatch.setattr(publish_docs, "recorded_state", lambda *a, **k: EpicState())
+        _edit(root, "architecture.md", "text 1", "text 1 edited")
+
+        result = finalize_publish.publish_session_docs(REPO, 7, root)
+
+        assert result.published is None and calls["publish"] == []
+
+    def test_no_epic_folder_is_a_no_op(self, tmp_path, calls):
+        assert finalize_publish.publish_session_docs(REPO, 7, tmp_path).published is None
+        assert calls["publish"] == []
+
+    def test_a_missing_docs_branch_fails_closed(self, seeded, calls, monkeypatch):
+        @contextmanager
+        def no_branch(checkout, number, **kwargs):
+            yield None
+
+        monkeypatch.setattr(publish_docs, "docs_branch_tree", no_branch)
+        _edit(seeded, "architecture.md", "text 1", "text 1 edited")
+
+        with pytest.raises(finalize_publish.PublishFailed):
+            finalize_publish.publish_session_docs(REPO, 7, seeded)
+        assert calls["error"] and "missing on the remote" in calls["error"][0]
+        assert calls["publish"] == []
+
+    def test_a_failed_publish_is_recorded_and_fails_closed(self, seeded, calls, monkeypatch):
+        def boom(*args, **kwargs):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(publish_docs, "run", boom)
+        _edit(seeded, "architecture.md", "text 1", "text 1 edited")
+
+        with pytest.raises(finalize_publish.PublishFailed, match="boom"):
+            finalize_publish.publish_session_docs(REPO, 7, seeded)
+        assert len(calls["error"]) == 1 and "boom" in calls["error"][0]
+
+
+class TestRegenerateDocs:
+    def test_rebuilds_exactly_what_prepare_docs_derived(self, root):
+        finalize_publish.prepare_docs(root, 7, PLAN, default_repo=REPO)
+        derived = _snapshot(_scope(root))
+        (_scope(root) / "contract.md").unlink()
+        for task in (_scope(root) / "tasks").glob("*.md"):
+            task.write_text("stale\n", encoding="utf-8")
+
+        finalize_publish.regenerate_docs(root, 7)
+
+        assert _snapshot(_scope(root)) == derived
 

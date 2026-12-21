@@ -762,6 +762,12 @@ class Engine:
     _publish_state: dict[str, Any] = field(
         default_factory=dict, init=False, compare=False, repr=False
     )
+    # The epic docs seeded into the checkout for this run (issue #1650): the
+    # number, whether the folder was seeded and whether the epic has tasks.
+    # Engine-internal, so it is excluded from ``__init__``/equality/repr.
+    _epic_docs: dict[str, Any] = field(
+        default_factory=dict, init=False, compare=False, repr=False
+    )
     # Thread-ledger render cap (issue #872): ``None`` renders the full relevant
     # flow, a positive value caps it to the last N relevant records. ``main``
     # passes ``HistoryWindowConfig.render_limit()``; the ``None`` default is the
@@ -1565,6 +1571,7 @@ class Engine:
                     self._scaffold_state["head_before"] = git_session.GitSessionGuard(
                         self._caller_root(), self._session_env()
                     ).head_sha()
+            self._seed_epic_docs()
             prompt =self.build_prompt(resolved, history, input_results, step_scope)
             conflict_note = self._render_scaffold_conflict()
             if conflict_note:
@@ -1691,7 +1698,11 @@ class Engine:
             # state. Fail-closed: a session whose PR could not be opened must
             # not look green.
             if "agent" in phases:
-                pr_result = self._pr_finalize(agent_result)
+                branch_problem = self._check_session_branch()
+                if branch_problem:
+                    pr_result = pr_finalize.PrFinalizeResult(ok=False, detail=branch_problem)
+                else:
+                    pr_result = self._pr_finalize(agent_result)
                 state = self._record_pull_request(state, pr_result)
                 if not pr_result.ok:
                     note = f"PR finalizer failed: {pr_result.detail}"
@@ -2881,6 +2892,9 @@ class Engine:
         injected_skills = self._render_injected_skills(resolved)
         if injected_skills:
             sections.append(injected_skills)
+        epic_docs_notice = self._render_epic_docs_notice()
+        if epic_docs_notice:
+            sections.append(epic_docs_notice)
         rendered_inputs = render_inputs(list(input_results))
         if rendered_inputs:
             sections.append(rendered_inputs)
@@ -4182,38 +4196,122 @@ class Engine:
     def _publish_epic_docs(
         self, result: pr_finalize.PrFinalizeResult, agent_result: Any = None
     ) -> pr_finalize.PrFinalizeResult:
-        """Publish the epic docs before the gate is armed (issue #1616).
+        """Publish the epic docs before the gate is armed (issue #1616, #1650).
 
         Runs whatever ``ensure_pr`` returned, so a skipped or already-open PR still
-        publishes. A publish failure fails the run even when the PR opened: the approval
-        run would otherwise create child issues without their docs. When both fail, the
-        detail carries both errors. The docs link is queued for the plan comment, which is
-        posted only later, in the publish phase.
+        publishes. Only the ``epic-plan`` ``plan`` step's own run uses ``publish_for_gate``
+        (``RUN_KIND`` is not an ad-hoc run); every other agent run on the epic uses
+        ``publish_session_docs``, which publishes ``architecture.md`` alone. A publish
+        failure fails the run even when the PR opened: the approval run would otherwise
+        create child issues without their docs. When both fail, the detail carries both
+        errors. The docs link is queued for the plan comment, which is posted only later,
+        in the publish phase.
         """
+        from nebuko.engine.lib.agent_script.features.build_output.build_output import is_adhoc_run
         from nebuko.engine.lib.agent_script.features.ensure_pr.ensure_pr import _repo_root
         from nebuko.engine.lib.epic.finalize_publish import (
-            PublishFailed,
+            EPIC_WORKFLOW,
+            REPLAN_NOTE,
             docs_link_line,
             publish_for_gate,
+            publish_session_docs,
         )
         from nebuko.engine.lib.run_context import target_number_from_env, target_repo_from_env
 
-        workflow = str(self._get(self._resolved_config(), "WORKFLOW_NAME") or "")
+        resolved = self._resolved_config()
+        workflow = str(self._get(resolved, "WORKFLOW_NAME") or "")
+        step = str(self._get(resolved, "WORKFLOW_STEP") or "")
+        run_kind = str(self._get(resolved, "RUN_KIND") or self.env.get("RUN_KIND", "")).strip().lower()
+        prev = self._seeded_prev_state.get("state")
+        step_agent = getattr(prev, "agent", "") if prev is not None and getattr(prev, "step", "") == step else ""
+        repo = target_repo_from_env(self.env)
+        number = target_number_from_env(self.env)
+        root = Path(_repo_root() or os.getcwd())
+        gate_run = workflow == EPIC_WORKFLOW and step == "plan" and not is_adhoc_run(
+            run_kind, self._role_of(agent_result), step_agent
+        )
         try:
-            published = publish_for_gate(
-                workflow,
-                target_repo_from_env(self.env),
-                target_number_from_env(self.env),
-                Path(_repo_root() or os.getcwd()),
-                epic_plan_body=self._epic_plan_of(agent_result),
-            )
-        except PublishFailed as exc:
+            if gate_run:
+                published = publish_for_gate(
+                    workflow,
+                    repo,
+                    number,
+                    root,
+                    epic_plan_body=self._epic_plan_of(agent_result),
+                )
+                plan_edits_dropped = False
+            else:
+                session = publish_session_docs(repo, number, root)
+                published, plan_edits_dropped = session.published, session.plan_edits_dropped
+        except Exception as exc:  # noqa: BLE001 - a failed docs publish fails the run closed
             log.error("[phase:state] epic docs publish failed: %s", exc)
             detail = str(exc) if result.ok else f"{result.detail}; {exc}"
             return pr_finalize.PrFinalizeResult(ok=False, detail=detail, pr_url=result.pr_url)
         if published is not None:
             self._publish_state["docs_link"] = docs_link_line(published)
+        if plan_edits_dropped:
+            self._publish_state["replan_note"] = REPLAN_NOTE
         return result
+
+    def _seed_epic_docs(self) -> None:
+        """Seed an epic's docs folder from its docs branch before the agent runs (issue #1650).
+
+        The agent then edits the current documents, and the publish only changes what it
+        edited. A failed seed is logged, not fatal: the publish restores the branch copies
+        before it publishes, so nothing is deleted.
+        """
+        from nebuko.engine.lib.agent_script.features.ensure_pr.ensure_pr import _repo_root
+        from nebuko.engine.lib.epic.publish_docs import recorded_state, seed_docs_folder
+        from nebuko.engine.lib.run_context import target_number_from_env, target_repo_from_env
+
+        self._epic_docs.clear()
+        repo = target_repo_from_env(self.env)
+        number = target_number_from_env(self.env)
+        if not repo or number is None:
+            return
+        try:
+            if not seed_docs_folder(repo, number, Path(_repo_root() or os.getcwd())):
+                return
+            state = recorded_state(repo, number)
+        except Exception as exc:  # noqa: BLE001 - seeding must not stop the run
+            log.warning("[phase:prompt] epic docs seed failed: %s", exc)
+            return
+        self._epic_docs.update(
+            number=number, seeded=True, has_tasks=bool(state is not None and state.tasks)
+        )
+
+    def _render_epic_docs_notice(self) -> str:
+        """The rules for editing a seeded epic's docs (issue #1650); empty when not seeded."""
+        if not self._epic_docs.get("seeded"):
+            return ""
+        folder = f".nebuko/epics/{self._epic_docs['number']}/"
+        lines = [
+            "## Epic docs",
+            "",
+            f"This issue is an epic. Its documents are in `{folder}`, checked out from its docs branch.",
+            f"- Edit only `{folder}architecture.md`. The engine publishes that file to the docs branch after your run; do not commit, push or publish the docs yourself.",
+            "- Never run `git checkout`, `git switch` or `git push` to another branch. Stay on the session branch.",
+            "- `plan.json`, `tasks/*.md` and `contract.md` are generated. Edits to them are dropped. If you changed the tasks, say in your answer that task changes need a re-plan.",
+        ]
+        if self._epic_docs.get("has_tasks"):
+            lines.append(
+                "- The epic is approved: add a change-log entry to section 10 of `architecture.md` describing this change."
+            )
+        return "\n".join(lines)
+
+    def _check_session_branch(self) -> str:
+        """The failure detail when the session left its scaffolded branch, else ``""`` (issue #1650)."""
+        scaffold = self._scaffold_state.get("result")
+        expected = (
+            scaffold.branch
+            if isinstance(scaffold, branch_scaffold.ScaffoldResult) and scaffold.ok
+            else ""
+        )
+        if not expected:
+            return ""
+        guard = git_session.GitSessionGuard(self._caller_root(), self._session_env())
+        result = guard.check_branch(expected)
+        return "" if result.ok else result.detail
 
     def _epic_plan_of(self, agent_result: Any) -> str | None:
         """The ``epic_plan`` section of the posted answer, or ``None``.
@@ -4888,6 +4986,9 @@ class Engine:
         docs_link = self._publish_state.get("docs_link")
         if docs_link:
             body = f"{body}\n\n{docs_link}"
+        replan_note = self._publish_state.get("replan_note")
+        if replan_note:
+            body = f"{body}\n\n{replan_note}"
         # Every continuation part must carry the bot marker too, or the ledger
         # reads it as human feedback and drops it from the next prompt (#913).
         marker = bridge.format_bot_marker(self._role_of(agent_result))

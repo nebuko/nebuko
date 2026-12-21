@@ -122,6 +122,18 @@ def _dedent(text: str) -> str:
     return " ".join(text.split())
 
 
+def _wrong_branch(branch: str, expected_branch: str) -> GuardResult:
+    """The failure for a checkout that is not on the scaffolded branch."""
+    detached = " (detached HEAD)" if branch in ("", "HEAD") else ""
+    return GuardResult(
+        ok=False,
+        detail=(
+            f"the session ended on {branch or '<unknown>'!r}{detached}, "
+            f"not on the scaffolded branch {expected_branch!r}"
+        ),
+    )
+
+
 @dataclass(frozen=True)
 class GuardResult:
     """Outcome of one guard pass.
@@ -230,6 +242,25 @@ class GitSessionGuard:
         return GuardResult(ok=True, detail=f"{self.remote} authenticated")
 
     # @stub-protected
+    def check_branch(self, expected_branch: str) -> GuardResult:
+        """Prove the checkout is still on the scaffolded branch, before the PR is opened (#1650).
+
+        A HEAD detached at the branch tip is re-attached first, as ``finalize`` does. Any other
+        branch, or a HEAD that cannot be re-attached, fails here rather than in ``finalize``.
+        """
+        if self._remote_url() is None:
+            return GuardResult(ok=True, skipped=True, detail="no git remote")
+        branch = self._current_branch()
+        if branch in ("", "HEAD"):
+            reflog = self._reflog_note()
+            reattach = self._reattach_detached_head(expected_branch)
+            if reattach.problem:
+                return GuardResult(ok=False, detail=reattach.detail + reflog)
+            branch = self._current_branch()
+        if branch != expected_branch:
+            return _wrong_branch(branch, expected_branch)
+        return GuardResult(ok=True)
+
     def finalize(
         self, expected_branch: str = "", head_before: str = ""
     ) -> GuardResult:
@@ -270,14 +301,7 @@ class GitSessionGuard:
                 return GuardResult(ok=False, detail=reattach.detail + reflog)
             branch = self._current_branch()
         if expected_branch and branch != expected_branch:
-            detached = " (detached HEAD)" if branch in ("", "HEAD") else ""
-            return GuardResult(
-                ok=False,
-                detail=(
-                    f"the session ended on {branch or '<unknown>'!r}{detached}, "
-                    f"not on the scaffolded branch {expected_branch!r}"
-                ),
-            )
+            return _wrong_branch(branch, expected_branch)
         if branch in ("", "HEAD"):
             return GuardResult(ok=True, skipped=True, detail="detached HEAD")
         if not expected_branch and self._is_base_branch(branch):

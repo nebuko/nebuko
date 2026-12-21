@@ -1871,6 +1871,22 @@ class TestCommittedOnlyPublication(unittest.TestCase):
         )
 
 
+class TestEpicDocsOnlyChanges(unittest.TestCase):
+    """A run whose only changes are epic docs commits nothing and opens no PR (issue #1650)."""
+
+    def test_given_only_epic_docs_changed_when_running_ensure_pr_then_no_commit_and_no_pr(self):
+        status = "?? .nebuko/epics/7/architecture.md\n M .nebuko/epics/7/plan.json\n"
+        git = _patch_git(status=status, committed="")
+        gh = _GhRecorder(pr_lookup="")
+        with _patch_ensure_pr(git, gh, env={"TARGET_NUMBER": "7"}):
+            result = ensure_pr()
+
+        self.assertFalse(result.error)
+        self.assertEqual(result.pr_url, "")
+        self.assertFalse(any(c and c[0] == "commit" for c in git.calls))
+        self.assertFalse(any(args[:2] == ["pr", "create"] for args, _ in gh.recorded))
+
+
 class TestPatchAnchor(unittest.TestCase):
     """The diff anchor: session base, then merge-base, then unverified base."""
 

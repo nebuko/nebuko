@@ -78,6 +78,33 @@ class TestPushDenyListMatching(unittest.TestCase):
         self.assertEqual(result.statement, raw)
 
 
+class TestBranchSwitchDenyList(unittest.TestCase):
+    """Agents may not move the checkout to another branch (issue #1650)."""
+
+    def setUp(self):
+        self.deny_list = push_deny_list()
+
+    def test_switching_to_another_branch_matches(self):
+        for statement in (
+            "git checkout main",
+            "git checkout -b feature/other",
+            "git -C repo checkout origin/main",
+            "git switch main",
+            "git switch -c feature/other",
+            "git checkout --detach origin/main",
+        ):
+            result = self.deny_list.check(statement)
+            self.assertIsNotNone(result, statement)
+            self.assertEqual(result.rule_name, "git-branch-switch")
+
+    def test_pushing_to_another_branch_matches(self):
+        self.assertEqual(self.deny_list.check("git push origin HEAD:main").rule_name, "git-push")
+
+    def test_read_only_forms_pass(self):
+        for statement in ("git checkout -- a.txt", "git status", "git log main", "git branch --show-current"):
+            self.assertIsNone(self.deny_list.check(statement), statement)
+
+
 class TestNoVerifyDenyListMatching(unittest.TestCase):
     """Agents may not skip the engine's workflow pre-commit hook."""
 

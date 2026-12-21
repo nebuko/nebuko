@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from nebuko.engine.lib.epic import publish_docs as pd
+from nebuko.engine.lib.epic.state import EpicState
 
 REPO = "owner/repo"
 EPIC = 7
@@ -194,4 +195,42 @@ def test_pr_body_says_to_wait_then_merge_after_refactoring_or_close():
     assert "Do not merge until the epic is complete." in body
     assert "Then either merge it after refactoring the docs into project documentation, or close it." in body
     assert "not to be merged" not in body
+
+
+class TestSeedDocsFolder:
+    """``seed_docs_folder``: the checkout starts from the docs branch's epic folder (#1650)."""
+
+    def test_copies_the_whole_branch_folder_over_a_stale_local_one(self, checkout, gh, monkeypatch):
+        _write_epic(checkout, {"architecture.md": "# arch\n", "tasks/T1-a.md": "task\n", "plan.json": "{}\n"})
+        pd.run(REPO, EPIC, root=checkout)
+        fresh = checkout.parent / "fresh"
+        _git(checkout.parent, "clone", "--quiet", str(checkout.parent / "origin.git"), str(fresh))
+        _write_epic(fresh, {"stale.md": "old\n"})
+        monkeypatch.setattr(pd, "recorded_state", lambda *a, **k: EpicState(docs_pr=12))
+
+        assert pd.seed_docs_folder(REPO, EPIC, fresh) is True
+
+        scope = fresh / ".nebuko" / "epics" / str(EPIC)
+        files = sorted(p.relative_to(scope).as_posix() for p in scope.rglob("*") if p.is_file())
+        assert files == ["architecture.md", "plan.json", "tasks/T1-a.md"]
+        assert (scope / "architecture.md").read_text(encoding="utf-8") == "# arch\n"
+
+    def test_is_a_no_op_without_a_docs_pr(self, checkout, gh, monkeypatch):
+        scope = _write_epic(checkout, {"stale.md": "keep\n"})
+        monkeypatch.setattr(pd, "recorded_state", lambda *a, **k: EpicState())
+
+        assert pd.seed_docs_folder(REPO, EPIC, checkout) is False
+        assert (scope / "stale.md").read_text(encoding="utf-8") == "keep\n"
+        assert gh.created() == []
+
+    def test_republishing_an_unchanged_tree_adds_no_commit(self, checkout, gh):
+        _write_epic(checkout, {"architecture.md": "# arch\n"})
+        first = pd.run(REPO, EPIC, root=checkout)
+        origin = checkout.parent / "origin.git"
+        tip = _git(origin, "rev-parse", BRANCH)
+
+        second = pd.run(REPO, EPIC, root=checkout)
+
+        assert _git(origin, "rev-parse", BRANCH) == tip
+        assert second.links.ref == first.links.ref
 
