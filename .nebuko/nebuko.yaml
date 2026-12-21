@@ -13,3 +13,9 @@ test_command: uv run --extra runtime pytest tests src/nebuko/engine/lib -n 4 -q 
 features:
   # Pre-push and pre-post secret scanning + redaction (issue #1347).
   secret_scan: false
+
+# Epic autonomous mode (docs/epic-workflow.md): after the plan approval, the epic
+# `run` step starts the child tasks itself, one at a time. A human still approves
+# each plan gate and merges each child PR. Limits default to EpicLimits.
+epic:
+  autonomous: true

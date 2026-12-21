@@ -50,6 +50,8 @@ _COMPLEXITY_REVIEW_TOOL_NAME = "ComplexityReviewTool"
 _HANDOFF_TOOL_NAME = "HandoffTool"
 _FETCH_COMMENT_BODIES_TOOL_NAME = "fetch_comment_bodies"
 _WRITE_EPIC_DOC_TOOL_NAME = "write_epic_doc"
+_REPLY_REVIEW_COMMENT_TOOL_NAME = "reply_review_comment"
+_LIST_PENDING_REVIEW_COMMENTS_TOOL_NAME = "list_pending_review_comments"
 
 
 @dataclass(frozen=True)
@@ -248,9 +250,25 @@ def _ensure_handoff_tool_registered() -> None:
     _handoff_tool_registered = True
 
 
+def _ensure_review_thread_tools_registered() -> None:
+    """Register the epic-doc-update review-thread ToolDefinitions. Idempotent."""
+    global _review_thread_tools_registered
+    if _review_thread_tools_registered:
+        return
+    from nebuko.engine.lib.agent_script.features.reply_review_comment_tool import (
+        ListPendingReviewCommentsTool,
+        ReplyReviewCommentTool,
+    )
+
+    register_tool(ReplyReviewCommentTool.name, ReplyReviewCommentTool)
+    register_tool(ListPendingReviewCommentsTool.name, ListPendingReviewCommentsTool)
+    _review_thread_tools_registered = True
+
+
 # Module-level guard: register_tool logs a warning on re-registration, so in
 # long-lived processes (or repeated test runs) we register only once.
 _write_epic_doc_tool_registered = False
+_review_thread_tools_registered = False
 
 
 def _ensure_write_epic_doc_tool_registered() -> None:
@@ -380,6 +398,9 @@ def resolve_toolset(
         elif tool_name == "write_epic_doc":
             _ensure_write_epic_doc_tool_registered()
             sdk_tools.append(Tool(name=_WRITE_EPIC_DOC_TOOL_NAME))
+        elif tool_name in (_REPLY_REVIEW_COMMENT_TOOL_NAME, _LIST_PENDING_REVIEW_COMMENTS_TOOL_NAME):
+            _ensure_review_thread_tools_registered()
+            sdk_tools.append(Tool(name=tool_name))
         elif tool_name == "fetch_comment_bodies":
             _ensure_fetch_comment_bodies_tool_registered()
             sdk_tools.append(

@@ -1,0 +1,45 @@
+# Epic doc update: the architect answers review comments on the epic's docs PR.
+# Trigger: `/nebuko run workflow --name epic-doc-update --personal` on the epic issue, optionally
+# with the URL of one review comment in the trigger comment. The run replies in the review
+# thread with a ```suggestion block; a human applies it. It never writes a file, opens no
+# branch and no PR (`publishes: false`). Replies never re-trigger a run (bot authors are skipped).
+
+name: epic-doc-update
+description: "Answer review comments on the epic docs PR with applicable suggestions"
+publishes: false
+
+steps:
+  - name: update
+    agent: architect
+    prompt: |
+      Doc-update turn for the epic in this run (TARGET_NUMBER). The epic's docs live on its
+      docs PR under `.nebuko/epics/<n>/`. Do not write any file: the human applies suggestions.
+
+      Target of this run:
+      {{ target_facts }}
+
+      1. Find the comments to handle.
+         - If the trigger comment carries a review-comment URL (`…/pull/N#discussion_rID`),
+           handle only that comment.
+         - Otherwise call `list_pending_review_comments` and handle every comment it returns
+           (it returns at most 10 open threads whose latest message is from a human).
+      2. For each comment, read `path`, `start_line`, `line`, `side`, `body`, `diff_hunk` and
+         `current_text`. `current_text` is the exact text of the commented lines at the PR head.
+      3. Reply in that thread with `reply_review_comment(comment_url, body)`. The reply holds:
+         - your remarks on the comment, in short;
+         - a follow-up question if the comment is ambiguous (state your default).
+         - a ```suggestion block with the proposed replacement for EXACTLY the commented lines
+           (`start_line` through `line`). It replaces `current_text`, so write the full
+           replacement for those lines only, with no extra lines before or after. No suggestion
+           when you have no concrete change to propose.
+      4. Generated content: if the comment is on section 6 of `architecture.md` or on a
+         `tasks/*.md` file, propose NO `plan.json` edit. Reply that task changes need a re-plan:
+         reject the gate with feedback before approval, or re-plan after approval.
+      5. Change log: if `EPIC_STATE` has tasks, the plan is approved. For an approved doc, add a
+         second ```suggestion block to the reply with a section-10 change-log entry (date, what
+         changed, comment reference). Otherwise the doc is still awaiting approval: no change-log entry.
+      6. Never call `write_epic_doc`, never edit a file, never post a suggestion outside a review thread.
+
+      The epic-issue answer is a short summary: the comments handled, their reply links, and what
+      is left for the human. End with `finalize(turn_outcome={appreciation:'approved'})`.
+    next: null

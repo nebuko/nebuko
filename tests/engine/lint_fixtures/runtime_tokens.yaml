@@ -6,6 +6,7 @@ steps:
     prompt: |
       Target: {{ target_facts }}
       Epic: {{ epic_context }}
+      Document: {{ epic_doc }}
     next: review
   - name: review
     agent: review

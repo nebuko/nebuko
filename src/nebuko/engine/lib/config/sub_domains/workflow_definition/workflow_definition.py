@@ -26,6 +26,9 @@ class WorkflowDefinition(BaseModel):
     # Declared outputs (return values). A bare string coerces to a one-element
     # list for convenience. @stub-protected
     outputs: list[str] = Field(default_factory=list)
+    # False: the run scaffolds no branch and opens no PR (e.g. epic-doc-update, which only
+    # replies in review threads). Defaults to True so existing workflows keep publishing.
+    publishes: bool = True
 
     @field_validator("outputs", mode="before")
     @classmethod

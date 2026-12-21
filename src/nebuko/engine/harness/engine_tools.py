@@ -11,7 +11,9 @@ implementation, two transports, never a copy.
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Optional
@@ -157,6 +159,8 @@ class EngineToolServer:
             self._fetch_comment_bodies,
             self._report_scaffold_branch,
             self._write_epic_doc,
+            self._reply_review_comment,
+            self._list_pending_review_comments,
         ]
 
     # ── handlers ─────────────────────────────────────────────────
@@ -262,6 +266,37 @@ class EngineToolServer:
             return _text(f"write_epic_doc rejected: {exc}", is_error=True)
         return _text(text)
 
+    async def _reply_review_comment(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Reply in a review thread of the epic's docs PR (epic-doc-update only)."""
+        from nebuko.engine.lib.agent_script.features.reply_review_comment_tool.reply_review_comment_tool import (  # noqa: PLC0415
+            ReplyRefused,
+            docs_pr_from_env,
+            reply_review_comment,
+        )
+
+        url, body = args.get("comment_url"), args.get("body")
+        if not isinstance(url, str) or not isinstance(body, str):
+            return _text("reply_review_comment rejected: comment_url and body must be strings", is_error=True)
+        try:
+            reply_review_comment(url, body, docs_pr=docs_pr_from_env(os.environ))
+        except (ReplyRefused, ValueError, OSError) as exc:
+            return _text(f"reply_review_comment rejected: {exc}", is_error=True)
+        return _text("Reply posted in the review thread.")
+
+    async def _list_pending_review_comments(self, args: dict[str, Any]) -> dict[str, Any]:
+        """List the open human-last review threads on the epic's docs PR (epic-doc-update only)."""
+        from nebuko.engine.lib.agent_script.features.reply_review_comment_tool.reply_review_comment_tool import (  # noqa: PLC0415
+            ReplyRefused,
+            docs_pr_from_env,
+            list_pending_review_comments,
+        )
+
+        try:
+            items = list_pending_review_comments(docs_pr=docs_pr_from_env(os.environ), environ=os.environ)
+        except (ReplyRefused, ValueError, OSError) as exc:
+            return _text(f"list_pending_review_comments rejected: {exc}", is_error=True)
+        return _text(json.dumps(items, ensure_ascii=False, indent=2))
+
     # ── helpers ──────────────────────────────────────────────────
     def _workspace(self) -> Optional[Path]:
         workspace = getattr(self.agent_context, "workspace", None)
@@ -347,6 +382,23 @@ class EngineToolServer:
                     },
                     "required": ["path", "content"],
                 },
+            ),
+            (
+                "reply_review_comment",
+                "Reply in a review thread on the epic's docs PR. Epic-doc-update workflow only.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "comment_url": {"type": "string"},
+                        "body": {"type": "string"},
+                    },
+                    "required": ["comment_url", "body"],
+                },
+            ),
+            (
+                "list_pending_review_comments",
+                "List the open review threads on the epic's docs PR whose latest message is from a human (at most 10). Epic-doc-update workflow only.",
+                {"type": "object", "properties": {}},
             ),
         ]
 

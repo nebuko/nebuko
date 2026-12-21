@@ -32,7 +32,13 @@ from nebuko.engine.finalize import (
     step_output_contract,
 )
 from nebuko.engine.lib.epic.doc_content import child_context
-from nebuko.engine.lib.epic.prompt_context import EPIC_CONTEXT_TOKEN, from_payload as render_epic_context
+from nebuko.engine.lib.epic.docs_sync import seeded_epic_doc
+from nebuko.engine.lib.epic.prompt_context import (
+    EPIC_CONTEXT_TOKEN,
+    EPIC_DOC_TOKEN,
+    from_payload as render_epic_context,
+    render_epic_doc,
+)
 from nebuko.engine.lib.loop_step import handed_over_state
 from nebuko.engine.lib.repo_resolution import resolve_repo
 from nebuko.engine.lib.run_context import RunContext
@@ -2877,6 +2883,7 @@ class Engine:
         is the referenced step's state-stripped comment.
         """
         step_prompt = self._render_target_facts(self._step_prompt(resolved))
+        step_prompt = self._render_epic_doc(step_prompt)
         step_prompt = self._render_epic_context(resolved, step_prompt)
         step_prompt = self._render_step_prompt(step_prompt, step_scope)
         replacing = bool(step_prompt) and self._step_prompt_replaces(resolved)
@@ -2916,6 +2923,21 @@ class Engine:
         return step_prompt.replace(
             TARGET_FACTS_TOKEN, RunContext.from_env(self.env).facts_block()
         )
+
+    def _render_epic_doc(self, step_prompt: str) -> str:
+        """Fill ``{{ epic_doc }}`` with the epic document a re-plan starts from (#1640).
+
+        The document is seeded from the epic's docs PR head into the checkout before the
+        prompt is built, so a re-plan keeps the suggestions humans applied. No docs PR,
+        or no document on it, renders the token to empty.
+        """
+        if EPIC_DOC_TOKEN not in step_prompt:
+            return step_prompt
+        facts = RunContext.from_env(self.env)
+        text = ""
+        if facts.target_number is not None:
+            text = seeded_epic_doc(self._evidence_workspace(), facts.target_repo, facts.target_number)
+        return step_prompt.replace(EPIC_DOC_TOKEN, render_epic_doc(text))
 
     def _render_epic_context(self, resolved: Any, step_prompt: str) -> str:
         """Fill ``{{ epic_context }}`` from the dispatch payload (#1583).
@@ -3126,6 +3148,21 @@ class Engine:
             carried_steps=frozenset(self._outputless_steps()),
             conditional=conditional,
         )
+
+    def _workflow_publishes(self) -> bool:
+        """Whether this run's workflow publishes a branch and PR (``publishes``, default True)."""
+        name = str(self._get(self._resolved_config(), "WORKFLOW_NAME") or "")
+        if not name:
+            return True
+        from nebuko.engine.lib.config import load_workflow, load_workflow_with_dirs
+
+        workflows_dir, local_workflows_dir = self._workflow_dirs()
+        try:
+            path = load_workflow_with_dirs(name, workflows_dir, local_workflows_dir or "")
+            return bool(load_workflow(str(path)).publishes)
+        except Exception as exc:  # noqa: BLE001 - an unreadable definition keeps the default
+            log.warning("[phase:publish] workflow %s unavailable: %s", name, exc)
+            return True
 
     def _declared_step(self, workflow_name: Any, step_name: str = "") -> Any:
         """The workflow definition's steps by name (memoized), or ``{}``."""
@@ -4041,6 +4078,12 @@ class Engine:
             trigger.type in ("issue", "issue_comment")
             or (trigger.type == "repository_dispatch" and number > 0)
         )
+        if trigger is not None and not self._workflow_publishes():
+            result = branch_scaffold.ScaffoldResult(
+                ok=True, skipped=True, detail="workflow does not publish"
+            )
+            self._scaffold_state["result"] = result
+            return result
         if trigger is None or not targets_issue:
             # Branch mechanics only make sense for an issue-driven dev session;
             # a PR-review or workflow_dispatch trigger carries no issue to scaffold for.
@@ -4156,6 +4199,10 @@ class Engine:
         """
         from nebuko.engine.lib.agent_script.features.run_agent.run_outcome import OutcomeStatus
 
+        if not self._workflow_publishes():
+            return pr_finalize.PrFinalizeResult(
+                ok=True, skipped=True, detail="workflow does not publish"
+            )
         trigger = self._active_trigger()
         issue_title = (
             branch_scaffold.issue_title_from_payload(trigger.payload)
