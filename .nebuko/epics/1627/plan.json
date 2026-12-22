@@ -1,0 +1,64 @@
+{
+  "epic": 1627,
+  "tasks": [
+    {
+      "body": "Problem: we need to know the Harbor agent interface and version, and every place a Nebuko run touches the network or `gh`.\n\nAcceptance criteria:\n- A spike note lists the pinned Harbor version and agent interface.\n- The note lists all network and `gh` calls in a run.\n- The note names the engine hooks the `bench` workflow must use.",
+      "complexity": "medium",
+      "depends_on": [],
+      "id": "T1",
+      "repo": "nebuko/nebuko",
+      "title": "Spike: Harbor agent interface and Nebuko network/gh touch points"
+    },
+    {
+      "body": "Replay a recorded run dir to a GitHub issue: post `<run_sequence>_<step>.md` answers, the summary, and open the PR from `artifacts/solution.patch`.\n\nAcceptance criteria:\n- Token from `NEBUKO_PUBLISH_TOKEN`, else ambient `gh` auth.\n- `published.json` makes publish resumable and idempotent.\n- A patch over the comment size limit is truncated with a note.\n- Unit tests with a faked `gh`.",
+      "complexity": "medium",
+      "depends_on": [
+        "T1"
+      ],
+      "id": "T2",
+      "repo": "nebuko/nebuko",
+      "title": "Add `nebuko publish --run-dir D --repo R`"
+    },
+    {
+      "body": "Add `defaults/workflows/bench.yaml`, a workflow suited to benchmark tasks, using the hooks named in the spike.\n\nAcceptance criteria:\n- Workflow resolves by name `bench`.\n- Existing workflows are unchanged.\n- A resolution/lint test passes.",
+      "complexity": "low",
+      "depends_on": [
+        "T1"
+      ],
+      "id": "T3",
+      "repo": "nebuko/nebuko",
+      "title": "Add the `bench` workflow in defaults/workflows"
+    },
+    {
+      "body": "`nebuko run workflow --name bench --adapter local --run-dir D --offline` runs with no network and no `gh` calls, implies patch mode, and writes `D/artifacts/solution.patch`, `latest_answer.md` and `journal.md`.\n\nAcceptance criteria:\n- Run dir default `./.nebuko-bench/runs/<dataset>/<task_id>/`, override `NEBUKO_BENCH_RUNS_DIR`.\n- No PR is created in offline mode.\n- Tests prove no network or `gh` call is made.",
+      "complexity": "medium",
+      "depends_on": [
+        "T3"
+      ],
+      "id": "T4",
+      "repo": "nebuko/nebuko",
+      "title": "Add `--offline` run mode and patch artifact"
+    },
+    {
+      "body": "Add `nebuko.bench.harbor_agent.NebukoAgent` that runs the offline `bench` workflow for a Harbor trial and returns the patch.\n\nAcceptance criteria:\n- No token, preflight or per-trial cap.\n- Invokes the T4 command and reads `artifacts/solution.patch`.\n- Unit tests with a stubbed run.",
+      "complexity": "medium",
+      "depends_on": [
+        "T4"
+      ],
+      "id": "T5",
+      "repo": "nebuko/nebuko",
+      "title": "Harbor agent shim"
+    },
+    {
+      "body": "End-to-end test: run the shim on a fixture task, then `nebuko publish` with a faked `gh` on PATH.\n\nAcceptance criteria:\n- Asserts answer comments, summary and PR call.\n- A second publish is a no-op (idempotent).\n- Runs in the default pytest suite.",
+      "complexity": "medium",
+      "depends_on": [
+        "T2",
+        "T5"
+      ],
+      "id": "T6",
+      "repo": "nebuko/nebuko",
+      "title": "Smoke test: shim then publish"
+    }
+  ]
+}
