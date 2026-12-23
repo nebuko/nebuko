@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -62,6 +63,7 @@ from nebuko.engine.lib.git import branch_scaffold
 from nebuko.engine.lib.git import git_session
 from nebuko.engine.lib.epic import finalize_publish, publish_docs
 from nebuko.engine.lib.epic.artifacts import EpicDocLinks, PublishedDocs
+from nebuko.engine.lib.epic.state import EpicState, EpicTask
 from nebuko.engine.lib.git import pr_finalize
 from nebuko.engine.lib.agent_script.features.run_agent.run_outcome import OutcomeStatus
 from nebuko.engine.lib.repo_resolution import resolve_repo
@@ -6663,6 +6665,28 @@ class TestEpicContextToken:
         assert "Epic context" not in prompt
 
 
+class TestSessionBranchCheck:
+    """A session that left its scaffolded branch is caught before the PR is opened (issue #1650)."""
+
+    def test_a_branch_switch_is_reported_before_pr_finalize(self, tmp_path, monkeypatch):
+        engine = _engine_at_root(tmp_path, tmp_path / "repo")
+        engine._scaffold_state["result"] = branch_scaffold.ScaffoldResult(ok=True, branch="feature/x")
+        monkeypatch.setattr(
+            git_session.GitSessionGuard,
+            "check_branch",
+            lambda self, expected: git_session.GuardResult(
+                ok=False, detail=f"the session ended on 'feature/other', not on {expected!r}"
+            ),
+        )
+
+        assert "feature/other" in engine._check_session_branch()
+
+    def test_no_scaffolded_branch_skips_the_check(self, tmp_path):
+        engine = _engine_at_root(tmp_path, tmp_path / "repo")
+
+        assert engine._check_session_branch() == ""
+
+
 class TestEpicDocToken:
     """``{{ epic_doc }}`` carries the seeded epic document into the re-plan (#1640)."""
 
@@ -6751,7 +6775,7 @@ class TestEpicDocsPublishBeforeGate:
         monkeypatch.setattr(
             Engine,
             "_resolved_config",
-            lambda self: {"WORKFLOW_NAME": workflow, "STEP_OUTPUT": step_output},
+            lambda self: {"WORKFLOW_NAME": workflow, "WORKFLOW_STEP": "plan", "STEP_OUTPUT": step_output},
         )
         monkeypatch.setattr(
             pr_finalize.PrFinalizer,
@@ -6760,6 +6784,133 @@ class TestEpicDocsPublishBeforeGate:
             or pr_finalize.PrFinalizeResult(ok=True, skipped=True, detail="nothing to commit"),
         )
         return engine, root
+
+    @staticmethod
+    def _run_kind(monkeypatch, workflow_step, run_kind):
+        monkeypatch.setattr(
+            Engine,
+            "_resolved_config",
+            lambda self: {
+                "WORKFLOW_NAME": "epic-plan",
+                "WORKFLOW_STEP": workflow_step,
+                "RUN_KIND": run_kind,
+                "STEP_OUTPUT": json.dumps(
+                    {"fields": [{"name": "plan"}, {"name": "epic_plan", "validator": "epic_plan"}]}
+                ),
+            },
+        )
+
+    @classmethod
+    def _docs_branch(cls, tmp_path, monkeypatch):
+        """The docs branch's epic folder, with the derived files, served through ``docs_branch_tree``."""
+        tree = tmp_path / "branch"
+        (tree / ".nebuko" / "epics" / "7").mkdir(parents=True)
+        (tree / ".nebuko" / "epics" / "7" / "architecture.md").write_text(cls._document())
+        finalize_publish.prepare_docs(tree, 7, cls.PLAN, default_repo="owner/repo")
+
+        @contextmanager
+        def docs_tree(checkout, number, **kwargs):
+            yield tree
+
+        monkeypatch.setattr(publish_docs, "docs_branch_tree", docs_tree)
+        monkeypatch.setattr(publish_docs, "recorded_state", lambda *a, **k: EpicState(docs_pr=12))
+        return tree
+
+    def test_a_session_on_a_held_gate_publishes_through_the_session_path(self, tmp_path, monkeypatch):
+        engine, root = self._engine(tmp_path, monkeypatch, "epic-plan")
+        self._run_kind(monkeypatch, "plan", "agent")
+        self._docs_branch(tmp_path, monkeypatch)
+        engine._seed_epic_docs()
+        published, recorded, errors = [], [], []
+        monkeypatch.setattr(
+            publish_docs,
+            "run",
+            lambda repo, number, **kwargs: published.append(number)
+            or PublishedDocs(
+                branch="epic/7-docs", pr=12, links=EpicDocLinks(repo=repo, epic=number, ref="c" * 40)
+            ),
+        )
+        monkeypatch.setattr(finalize_publish, "record_docs", lambda *a, **k: recorded.append(a))
+        monkeypatch.setattr(finalize_publish, "record_docs_error", lambda *a, **k: errors.append(a))
+        (root / ".nebuko" / "epics" / "7" / "architecture.md").write_text(
+            self._document().replace("text 1", "text 1 edited")
+        )
+
+        result = engine._pr_finalize(self.ANSWER)
+
+        assert result.ok is True
+        assert published == [7] and len(recorded) == 1
+        assert errors == []
+        assert engine._publish_state["docs_link"].startswith("Epic docs: PR #12, ")
+
+    def test_the_plan_run_with_an_empty_run_kind_still_publishes_at_the_gate(self, tmp_path, monkeypatch):
+        engine, _ = self._engine(tmp_path, monkeypatch, "epic-plan")
+        self._run_kind(monkeypatch, "plan", "")
+
+        def session_must_not_run(*args, **kwargs):
+            raise AssertionError("the plan step's own run used the session path")
+
+        monkeypatch.setattr(finalize_publish, "publish_session_docs", session_must_not_run)
+        monkeypatch.setattr(publish_docs, "run", lambda repo, number, **kwargs: PublishedDocs(
+            branch="epic/7-docs", pr=12, links=EpicDocLinks(repo=repo, epic=number, ref="c" * 40)
+        ))
+        monkeypatch.setattr(finalize_publish, "record_docs", lambda *a, **k: None)
+
+        assert engine._pr_finalize(self.ANSWER).ok is True
+        assert "epic_plan" not in engine._publish_state.get("docs_link", "")
+        assert engine._publish_state["docs_link"].startswith("Epic docs: PR #12, ")
+
+    def test_dropped_plan_edits_add_the_replan_note_to_the_comment(self, tmp_path, monkeypatch):
+        engine, _ = self._engine(tmp_path, monkeypatch, "epic-plan")
+        self._run_kind(monkeypatch, "plan", "agent")
+        links = EpicDocLinks(repo="owner/repo", epic=7, ref="c" * 40)
+        monkeypatch.setattr(
+            finalize_publish,
+            "publish_session_docs",
+            lambda *a, **k: finalize_publish.SessionDocs(
+                published=PublishedDocs(branch="epic/7-docs", pr=12, links=links),
+                plan_edits_dropped=True,
+            ),
+        )
+
+        engine._pr_finalize(self.ANSWER)
+
+        assert engine._publish_state["replan_note"] == finalize_publish.REPLAN_NOTE
+
+    def test_a_seeded_epic_run_gets_the_docs_notice_and_the_seed_state(self, tmp_path, monkeypatch):
+        engine, _ = self._engine(tmp_path, monkeypatch, "epic-plan")
+        monkeypatch.setattr(publish_docs, "seed_docs_folder", lambda *a, **k: True)
+        monkeypatch.setattr(publish_docs, "seeded_architecture", lambda *a, **k: b"seeded")
+        task = EpicTask(id="T1", ref="owner/repo#20", title="Parse")
+        monkeypatch.setattr(
+            publish_docs, "recorded_state", lambda *a, **k: EpicState(docs_pr=12, tasks=[task])
+        )
+
+        engine._seed_epic_docs()
+
+        assert engine._epic_docs == {
+            "number": 7,
+            "seeded": True,
+            "has_tasks": True,
+            "architecture": b"seeded",
+        }
+        notice = engine._render_epic_docs_notice()
+        assert "architecture.md" in notice and "git checkout" in notice
+        assert "section 10" in notice
+
+    def test_a_failed_seed_is_logged_and_the_run_goes_on(self, tmp_path, monkeypatch):
+        engine, _ = self._engine(tmp_path, monkeypatch, "epic-plan")
+
+        def broken(*args, **kwargs):
+            raise OSError("network down")
+
+        monkeypatch.setattr(publish_docs, "seed_docs_folder", broken)
+
+        engine._seed_epic_docs()
+
+        assert engine._epic_docs == {}
+        assert engine._render_epic_docs_notice() == ""
+
 
     def test_a_publish_failure_fails_the_run_even_when_ensure_pr_skipped(
         self, tmp_path, monkeypatch
@@ -6878,8 +7029,9 @@ class TestEpicDocsPublishBeforeGate:
 
     def test_other_workflows_never_publish(self, tmp_path, monkeypatch):
         engine, _ = self._engine(tmp_path, monkeypatch, "default")
+        monkeypatch.setattr(publish_docs, "recorded_state", lambda *a, **k: None)
         monkeypatch.setattr(
-            publish_docs, "run", lambda *a, **k: pytest.fail("published outside epic-plan")
+            publish_docs, "run", lambda *a, **k: pytest.fail("published without a docs PR")
         )
 
         assert engine._pr_finalize(self.ANSWER).ok is True

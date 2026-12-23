@@ -72,6 +72,31 @@ diff by `epic-task`. When the epic is complete, the completion notice asks a hum
 to merge the docs PR, or to close it on GitHub and delete its branch. The engine
 closes and deletes nothing itself.
 
+### Editing epic docs outside `epic-plan` (#1650)
+
+Any other agent run on an epic with a docs PR (a `session`, an ad-hoc `/nebuko run agent`,
+or a workflow step other than the `epic-plan` `plan` step) can revise the docs:
+
+- **Seeding.** Before the agent runs, the engine copies the docs branch's whole
+  `.nebuko/epics/<n>/` folder into the checkout (`seed_docs_folder`). The agent edits the
+  current files, and the publish changes only what the agent edited.
+- **`architecture.md` is the only source.** The publish (`publish_session_docs`) takes
+  `architecture.md` alone. It restores every other file from the docs branch: `plan.json`
+  and `tasks/*.md` are generated from the branch's `plan.json`, and `contract.md` from
+  section 5a. Edits to `plan.json` or `tasks/*.md` are dropped, and the posted answer says
+  that task changes need a re-plan. Changing tasks is a re-plan, not a session edit.
+- **Choosing the path by run origin.** Only the `plan` step's own run of `epic-plan` uses
+  `publish_for_gate`: `WORKFLOW_NAME` is `epic-plan`, the step is `plan`, and the run is
+  not ad-hoc (`RUN_KIND` is empty). Every other run uses the session path, so a session on
+  a held gate never fails on the missing `<epicPlan>`.
+- **No docs commit without an edit.** When `architecture.md` matches the docs branch, the
+  publish does nothing. The docs branch fast-forwards from the remote, so a republish of an
+  unchanged tree adds no commit.
+- **No checkout, no push.** The agent is told the engine publishes the docs. The deny
+  list blocks `git checkout`, `git switch` and `git push` during an agent run, and the
+  session's branch is checked before the PR is opened, so a branch switch fails early.
+  An epic-docs-only change set creates no commit and no PR.
+
 ## How it works
 
 1. **`collect`** (script) reads the epic body, finds the dashboard's `EPIC_STATE`
