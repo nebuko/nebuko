@@ -68,7 +68,7 @@ class TestFormatCollapsedSection(unittest.TestCase):
         )
         section = format_collapsed_section(state)
         self.assertIn(
-            '"agent_runtimes_per_call_ms": [1000.0, 2000.0, 3000.0]',
+            '"agent_runtimes_per_call_ms":[1000.0,2000.0,3000.0]',
             section,
         )
 

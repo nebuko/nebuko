@@ -744,7 +744,7 @@ class TestRealStepPath:
         for step in ("analyze", "context", "plan"):
             assert any(f"**{step}**" in body for body in posted), step
         assert not any("**implement**" in body for body in posted)
-        assert any('"lane": "user-repo"' in body for body in posted)
+        assert any('"lane":"user-repo"' in body for body in posted)
 
     def test_armed_gate_after_plan_approval_holds_once_and_ends_the_loop(self, real_loop):
         # plan is the human gate: approved arms it, so the next run holds there.

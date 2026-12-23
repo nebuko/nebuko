@@ -263,6 +263,9 @@ class WorkflowState(BaseModel):
     # without this key loadable; an empty ledger serializes to nothing
     # (exclude_defaults + collapse), so pre-#872 states round-trip unchanged.
     thread: list[ThreadRecord] = Field(default_factory=list)
+    # Ledger records dropped from the posted block by ``slim_for_posting`` (the
+    # running total). Reset to 0 when the full ledger is reconciled.
+    thread_omitted: int = 0
     current_context: dict[str, Any] = Field(default_factory=dict)
     parent_workflow: Optional[str] = None
     parent_workflow_step: Optional[str] = None

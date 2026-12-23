@@ -352,6 +352,7 @@ def build_state(
         base_complexity_policy: Optional[ComplexityPolicy] = None
         base_secret_scan: Optional[SecretScan] = None
         base_thread: list[ThreadRecord] = []
+        base_thread_omitted = 0
         base_child_issues: list[ChildIssueRef] = []
     else:
         base_run_id = prev_state.run_id
@@ -379,6 +380,7 @@ def build_state(
         base_complexity_policy = prev_state.complexity_policy
         base_secret_scan = prev_state.secret_scan
         base_thread = list(prev_state.thread)
+        base_thread_omitted = prev_state.thread_omitted
         base_child_issues = list(prev_state.child_issues)
 
     # Build history entry for the current step
@@ -608,6 +610,8 @@ def build_state(
         # value without the warning showing up again.
         secret_scan=base_secret_scan,
         thread=thread if thread is not None else base_thread,
+        # A reconciled ledger is the full thread again, so nothing is omitted.
+        thread_omitted=0 if thread is not None else base_thread_omitted,
         child_issues=(
             list(child_issues) if child_issues is not None else base_child_issues
         ),

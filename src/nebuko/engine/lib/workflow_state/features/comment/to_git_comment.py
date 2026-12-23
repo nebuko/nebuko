@@ -1,11 +1,15 @@
 import re
 
 from ...workflow_state import WorkflowState, STATE_MARKER_START, STATE_MARKER_END
+from ..slim_for_posting.slim_for_posting import slim_for_posting
 from ..to_json.to_json import state_to_json
 
 def format_collapsed_section(state: WorkflowState) -> str:
     """
     Format the WorkflowState as a GitHub-flavored Markdown collapsed section.
+
+    The block carries the posted projection (``slim_for_posting``) as compact
+    JSON; the persisted state itself is unchanged.
 
     Output:
     <details>
@@ -29,7 +33,7 @@ def format_collapsed_section(state: WorkflowState) -> str:
     """
     from nebuko.engine.lib.config import brand
 
-    json_str = state_to_json(state, compact=False)
+    json_str = state_to_json(slim_for_posting(state), compact=True)
     summary_label = f"{brand().logo_mark()} Workflow State (run {state.run_id})"
 
     lines = [
