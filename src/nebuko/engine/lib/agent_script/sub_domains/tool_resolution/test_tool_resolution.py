@@ -19,6 +19,7 @@ import pytest
 from openhands.sdk.tool import Tool
 from openhands.sdk.tool.registry import list_registered_tools, resolve_tool
 
+from nebuko.engine.step_tools import merge_tools, parse_step_tools
 from nebuko.engine.lib.agent_script.sub_domains.tool_resolution.tool_resolution import (
     ResolvedToolset,
     ensure_sdk_tools_registered,
@@ -143,6 +144,19 @@ class TestEnsureSdkToolsRegistered:
             ensure_sdk_tools_registered()
             ensure_sdk_tools_registered()
         assert "Duplicate tool name registered" not in caplog.text
+
+
+class TestStepToolsUnion:
+    """A step's ``tools:`` reach resolve_toolset via the STEP_TOOLS union (issue #1630)."""
+
+    def test_step_tool_resolves_when_agent_lacks_it(self):
+        merged = merge_tools(
+            ["terminal", "think", "finish"],
+            parse_step_tools("write_epic_doc"),
+        )
+        resolved = resolve_toolset(merged, "architect")
+        assert "write_epic_doc" in _names(resolved.sdk_tools)
+        assert "terminal" in _names(resolved.sdk_tools)
 
 
 class TestResolveToolset:

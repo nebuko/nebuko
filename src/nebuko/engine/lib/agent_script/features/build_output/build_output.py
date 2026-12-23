@@ -739,6 +739,7 @@ def _build_resolution() -> StepResolution:
         agent_round=os.environ.get("AGENT_ROUND", ""),
         agent_skills=os.environ.get("AGENT_SKILLS", ""),
         step_skills=os.environ.get("STEP_SKILLS", ""),
+        step_tools=os.environ.get("STEP_TOOLS", ""),
         reasoning=os.environ.get("LLM_REASONING", ""),
         matched_rule=os.environ.get("MATCHED_RULE", ""),
         parent_workflow=os.environ.get("PARENT_WORKFLOW", ""),

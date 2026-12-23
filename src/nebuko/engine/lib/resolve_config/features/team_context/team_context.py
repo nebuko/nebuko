@@ -16,6 +16,7 @@ from typing import Optional
 
 from nebuko.engine.lib.config import CONFIG_DEFAULT_PATH, load_config
 from nebuko.engine.lib.config.sub_domains.app_config.app_config import AppConfig
+from nebuko.engine.step_tools import merge_tools, parse_step_tools
 
 #: Generic exit discipline, injected once into every built system prompt.
 #: Role- and mode-specific hand-off contracts stay with the role/skill.
@@ -98,7 +99,9 @@ class TeamContext:
             self_role=agent.role or UNDECLARED_ROLE,
             teammates=teammates,
             caller=caller or None,
-            self_tools=tuple(agent.tools),
+            self_tools=tuple(
+                merge_tools(agent.tools, parse_step_tools(os.environ.get("STEP_TOOLS", "")))
+            ),
         )
 
     # @stub-protected

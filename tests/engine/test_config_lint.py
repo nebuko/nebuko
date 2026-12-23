@@ -11,6 +11,8 @@ from __future__ import annotations
 import dataclasses
 from pathlib import Path
 
+import yaml
+
 from nebuko.engine.config_lint import ConfigLinter, KNOWN_TOOLS, RULE_SEVERITY
 from nebuko.engine.lint import LintIssue
 
@@ -312,3 +314,34 @@ class TestShippedConfigs:
             "C12-claude-credentials",
         }
         assert [issue for issue in issues if issue.rule in backend_rules] == []
+
+
+class TestStepToolBackendScan:
+    """C10 on workflow steps: a step's ``tools`` must be servable by its agent's backend (issue #1630)."""
+
+    def _workflow(self, tmp_path: Path, tools: list[str]) -> Path:
+        path = tmp_path / "wf.yaml"
+        path.write_text(
+            yaml.safe_dump({
+                "name": "wf",
+                "description": "Step-tool backend scan",
+                "steps": [{"name": "impl", "agent": "a", "tools": tools, "next": None}],
+            })
+        )
+        return path
+
+    def test_unservable_step_tool_is_flagged_at_the_step(self, tmp_path: Path):
+        issues = ConfigLinter().lint_all(
+            [FIXTURES / "clean_claude_code.yaml", self._workflow(tmp_path, ["file_editor"])]
+        )
+        assert [
+            (issue.rule, issue.location)
+            for issue in issues
+            if issue.rule == "C10-backend-tool"
+        ] == [("C10-backend-tool", "workflows.wf.steps.impl.tools")]
+
+    def test_servable_step_tool_is_clean(self, tmp_path: Path):
+        issues = ConfigLinter().lint_all(
+            [FIXTURES / "clean_claude_code.yaml", self._workflow(tmp_path, ["terminal_batch"])]
+        )
+        assert not [issue for issue in issues if issue.rule == "C10-backend-tool"]

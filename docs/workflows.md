@@ -39,6 +39,9 @@ steps:
   catch-all (e.g., `default`) so routing stays deterministic.
 - `skill: [...]` attaches extra prompt context from `defaults/skills/` to that step; each entry is a bare
   name (means `inject`) or `- inject: [names]` / `- discover: [names]` (issue #955).
+- `tools: [...]` adds tools to the step's agent for this step only — adds, never removes. The agent's
+  own `tools:` stay in force; the step's names are unioned in at run time (issue #1630). Agent steps only;
+  every name must be a known tool (lint rule L12), and the agent's backend must be able to serve it (C10).
 - `prompt:` injects a standing instruction into that step's agent context
   (see [Step Instructions](#step-instructions-prompt)).
 - `complexity: low|medium|high` declares the complexity tier for that step's

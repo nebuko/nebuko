@@ -65,6 +65,13 @@ class TestFromConfig:
         assert team.self_role == "Implementation engineer."
         assert team.self_tools == ("terminal", "think")
 
+    def test_self_tools_include_step_tools(
+        self, roster: AppConfig, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("STEP_TOOLS", "write_epic_doc,think")
+        team = TeamContext.from_config(roster, "dev")
+        assert team.self_tools == ("terminal", "think", "write_epic_doc")
+
     def test_missing_role_falls_back_to_placeholder(self) -> None:
         config = _config({"dev": _agent(None), "review": _agent("Reviews.")})
         team = TeamContext.from_config(config, "dev")

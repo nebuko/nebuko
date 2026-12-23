@@ -109,3 +109,34 @@ def test_plan_prompt_states_the_edge_and_section_eight_rules():
     assert "T2→T5:" in prompt
     for heading in ("### Secrets", "### Network and external services", "### Cost and limits", "### Failure modes"):
         assert heading in prompt
+
+
+def test_plan_step_declares_write_epic_doc_as_a_step_tool():
+    assert _steps()["plan"]["tools"] == ["write_epic_doc"]
+
+
+def test_architect_without_write_epic_doc_can_write_architecture_md():
+    """The resolved plan step adds write_epic_doc to an architect whose agent config lacks it (issue #1630)."""
+    from nebuko.engine.lib.agent_script.sub_domains.tool_resolution.tool_resolution import (
+        resolve_toolset,
+    )
+    from nebuko.engine.lib.resolve_workflow import resolve_workflow_step
+    from nebuko.engine.step_tools import merge_tools, parse_step_tools
+
+    workflows_dir = Path(checkout_root()) / "defaults" / "workflows"
+    resolved = resolve_workflow_step(
+        task="architect",
+        workflow_name="epic-plan",
+        step_name="plan",
+        branch_key="",
+        workflows_dir=str(workflows_dir),
+        prompt_base="/tmp/prompts",
+    )
+    assert resolved["SKIP_AGENT"] == "false"
+    assert resolved["WORKFLOW_STEP"] == "plan"
+
+    agent_tools = ["terminal", "read", "edit", "write", "think", "finish"]
+    assert "write_epic_doc" not in agent_tools
+    tools = merge_tools(agent_tools, parse_step_tools(resolved["STEP_TOOLS"]))
+    names = [tool.name for tool in resolve_toolset(tools, "architect").sdk_tools]
+    assert "write_epic_doc" in names

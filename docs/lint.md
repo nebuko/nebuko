@@ -9,7 +9,7 @@ runs an agent, mutates a workflow, or touches GitHub.
 |---|---|
 | **Entry point** | `python -m engine lint <paths…>` |
 | **Exit codes** | `0` clean (or warnings only) · `1` at least one error · `2` usage/load failure |
-| **Rule set** | `L1`–`L11` (see [Rule reference](#rule-reference)) |
+| **Rule set** | `L1`–`L12` (see [Rule reference](#rule-reference)) |
 | **Source** | `engine/lint.py` (rules) + `engine/lint_cli.py` (command) |
 
 ---
@@ -122,6 +122,7 @@ want an unreachable step to fail the build.
 | `L9-input-kind` | error | A call-site binding's kind does not match the callee's declared kind — a `ref` must be kind-preserving. |
 | `L10-input-ref` | warning → error under `--strict` | A consumer references an `input.<name>` or a bare `<step>` not in scope, a step is named `input` (reserved), or a declared input is never consumed or forwarded. |
 | `L11-prompt-ref` | warning → error under `--strict` | A step `prompt` contains a `{{ <step> }}` placeholder that does not name a declared step. |
+| `L12-unknown-step-tool` | error | A step's `tools:` names a tool that is not in the known tool set (issue #1630). |
 
 ### L1 — dangling `next`
 

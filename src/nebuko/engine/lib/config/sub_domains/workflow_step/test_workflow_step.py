@@ -503,3 +503,35 @@ class TestInputsListShorthand:
             name="review", agent="review", prompt="see {{ plan }}", next=None
         )
         assert step.prompt == "see {{ plan }}"
+
+
+class TestStepTools:
+    """Step-scoped ``tools:`` (issue #1630): agent steps only, additive."""
+
+    def test_tools_accepted_on_agent_step(self):
+        step = WorkflowStep(name="plan", agent="architect", tools=["write_epic_doc"])
+        assert step.tools == ["write_epic_doc"]
+
+    def test_tools_default_none(self):
+        assert WorkflowStep(name="plan", agent="architect").tools is None
+
+    def test_tools_rejected_on_script_step(self):
+        with pytest.raises(ValueError, match="only valid on an 'agent' step"):
+            WorkflowStep(
+                name="bad",
+                script={"command": "scripts/test.sh"},
+                tools=["write_epic_doc"],
+            )
+
+    def test_tools_rejected_on_workflow_step(self):
+        with pytest.raises(ValueError, match="only valid on an 'agent' step"):
+            WorkflowStep(name="bad", workflow="review-only", tools=["write_epic_doc"])
+
+    def test_tools_rejected_on_repo_step(self):
+        with pytest.raises(ValueError, match="only valid on an 'agent' step"):
+            WorkflowStep(
+                name="bad",
+                repo="https://github.com/org/repo",
+                ref="main",
+                tools=["write_epic_doc"],
+            )

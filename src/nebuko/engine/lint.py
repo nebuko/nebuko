@@ -45,6 +45,8 @@ _RULE_INPUT_KIND = "L9-input-kind"
 _RULE_INPUT_REF = "L10-input-ref"
 # Step-output references (issue #756, ADR-0013): L11 is a warning.
 _RULE_PROMPT_REF = "L11-prompt-ref"
+# Step-scoped tools (issue #1630): an unknown name is an error.
+_RULE_STEP_TOOL = "L12-unknown-step-tool"
 
 # Run-time tokens the engine fills itself (not step references): the run's
 # target facts (#1559), the epic context of a dispatched child (#1583) and the
@@ -209,6 +211,7 @@ class WorkflowLinter:
         ):
             issues.extend(check(graph))
         issues.extend(self._check_prompt_refs(graph.definition))
+        issues.extend(self._check_step_tools(graph.definition))
         if self._strict:
             return [_promote_to_error(issue) for issue in issues]
         return issues
@@ -476,6 +479,32 @@ class WorkflowLinter:
             location=_location(graph, "input"),
             hint="Rename the step; 'input.<name>' addresses workflow inputs",
         )
+
+    def _check_step_tools(self, definition) -> list[LintIssue]:
+        """L12-unknown-step-tool: every step ``tools:`` name must be a known tool.
+
+        A step's tools add to its agent's tools for that step (issue #1630), so
+        an unknown name would silently never be served. The backend-servability
+        check (C10) runs in ``config_lint``, where the agent configs are in scope.
+        """
+        from .config_lint import KNOWN_TOOLS  # noqa: PLC0415 — config_lint imports this module
+
+        known = ", ".join(sorted(KNOWN_TOOLS))
+        issues: list[LintIssue] = []
+        for step in definition.steps:
+            for tool in step.tools or ():
+                if tool not in KNOWN_TOOLS:
+                    issues.append(
+                        LintIssue(
+                            rule=_RULE_STEP_TOOL,
+                            severity=_SEVERITY_ERROR,
+                            message=f"step '{step.name}' lists unknown tool '{tool}'",
+                            step=step.name,
+                            location=None,
+                            hint=f"Use one of: {known}",
+                        )
+                    )
+        return issues
 
     def _check_prompt_refs(self, definition) -> list[LintIssue]:
         """L11-prompt-ref: every ``{{ <step> }}`` must name an existing step.

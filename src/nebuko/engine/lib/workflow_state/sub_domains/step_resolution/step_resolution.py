@@ -37,6 +37,7 @@ class StepResolution(BaseModel):
         agent_round: Agent round number.
         agent_skills: Skills passed to the agent.
         step_skills: Skills defined in the workflow step.
+        step_tools: Tools the workflow step adds to its agent (issue #1630).
 
         # Debugging metadata
         reasoning: LLM rationale for the agent/step choice.
@@ -70,6 +71,7 @@ class StepResolution(BaseModel):
     agent_round: str = ""
     agent_skills: str = ""
     step_skills: str = ""
+    step_tools: str = ""  # Step-scoped tools, comma-joined (issue #1630).
 
     # Debugging metadata
     reasoning: str = ""

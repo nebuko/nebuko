@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 from nebuko.engine.agent_runner import EngineAgentUnavailable
 from nebuko.engine.harness.mcp import build_mcp_servers as _build_mcp_servers
 from nebuko.engine.harness.mcp import resolve_mcp_env as _resolve_mcp_env
+from nebuko.engine.step_tools import merge_tools, parse_step_tools
 
 from nebuko.engine.lib.agent_script.sub_domains.token_budget.condenser import (
     build_condenser,
@@ -840,6 +841,8 @@ def run_agent(
         "terminal", "read", "edit", "write", "task_tracker", "think", "finish",
     ]
     agent_tools = agent_cfg.tools if agent_cfg is not None else default_tool_list
+    # The step's ``tools:`` add to the agent's list for this step only (issue #1630).
+    agent_tools = merge_tools(agent_tools, parse_step_tools(os.environ.get("STEP_TOOLS", "")))
     # Every step ends through the terminal ``finalize`` tool (issue #1033), so
     # it must be resolvable even though the role's static tool list predates it.
     # An ``output:`` declaration only decides how the report is rendered.

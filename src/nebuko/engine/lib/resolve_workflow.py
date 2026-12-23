@@ -48,6 +48,7 @@ from nebuko.engine.lib.config import (
     WorkflowPosition,
 )
 from nebuko.engine.lib.workflow_state.features.build_state.build_state import restore_mount_root
+from nebuko.engine.step_tools import merge_tools
 
 try:
     from nebuko.engine.lib.remote_workflow import fetch_remote_workflow
@@ -173,6 +174,7 @@ def resolve_workflow_routing(
         "PARENT_WORKFLOW": "",
         "PARENT_WORKFLOW_STEP": "",
         "STEP_SKILLS": "",
+        "STEP_TOOLS": "",
         "STEP_PROMPT_FILE": "",
         "STEP_COMPLEXITY": "",
         "STEP_PROMPT_REPLACE": "",
@@ -199,6 +201,11 @@ def _specs_to_env(specs: list) -> str:
 def _skills_to_string(skill_list: list | None) -> str:
     """Convert an optional skill list to a comma-separated string."""
     return ",".join(_skill_names(skill_list))
+
+
+def _tools_to_string(tool_list: list | None) -> str:
+    """Comma-join a step's tool names for the STEP_TOOLS hand-off (issue #1630)."""
+    return ",".join(dict.fromkeys(tool_list or ()))
 
 
 def _skill_specs_json(skill_list: list | None) -> str:
@@ -1360,6 +1367,9 @@ class SubWorkflowLeaf:
     script_timeout: Optional[float] = None  # @stub-protected
     # Declared complexity tier of the leaf step (issue #787); "" when unset.
     complexity: str = ""  # @stub-protected
+    # Step-scoped tools (issue #1630): comma-joined union of the mount chain's
+    # and the leaf step's ``tools:``; "" when none.
+    tools: str = ""
 
 
 # @stub-protected: signature defined by architect — do not modify
@@ -1423,6 +1433,7 @@ def _resolve_entry_leaf_for_step(
     return _resolve_sub_workflow_leaf(
         child, step, workflows_dir, scaffold_branch, fetch_cache, {child.name},
         parent_skill=step.skill,
+        parent_tools=step.tools,
         local_workflows_dir=local_workflows_dir,
     )
 
@@ -1438,6 +1449,7 @@ def _resolve_sub_workflow_leaf(
     parent_skill: Optional[list] = None,
     local_workflows_dir: Optional[str] = None,
     tail_path: Optional[StepPath] = None,
+    parent_tools: Optional[list] = None,
 ) -> SubWorkflowResolution:
     """Resolve the innermost runnable leaf of a (possibly nested) child.
 
@@ -1506,6 +1518,7 @@ def _resolve_sub_workflow_leaf(
         depth += 1
         if not parent_skill and leaf.skill:
             parent_skill = leaf.skill
+        parent_tools = merge_tools(parent_tools or (), leaf.tools or ())
         wf = child
         pending = _advance_path(pending)
         leaf = _select_named_or_first(wf, pending)
@@ -1520,6 +1533,7 @@ def _resolve_sub_workflow_leaf(
         )
 
     merged_skill = _skills_to_string(parent_skill or leaf.skill)
+    merged_tools = _tools_to_string(merge_tools(parent_tools or (), leaf.tools or ()))
     workflow_next = wf.steps[1].name if len(wf.steps) > 1 else ""
 
     if leaf.agent:
@@ -1533,6 +1547,7 @@ def _resolve_sub_workflow_leaf(
             prompt_replace=bool(leaf.prompt_replace),
             refs=tuple(refs),
             complexity=leaf.complexity or "",
+            tools=merged_tools,
         )
 
     if leaf.script is not None:
@@ -1553,6 +1568,7 @@ def _resolve_sub_workflow_leaf(
             script_checkout=leaf.script.to_process_env()["SCRIPT_CHECKOUT"],
             script_timeout=leaf.script.timeout_minutes,
             complexity=leaf.complexity or "",
+            tools=merged_tools,
         )
 
     return SubWorkflowLeafError(
@@ -1649,6 +1665,7 @@ def _resolve_sub_workflow_entry(
         child_wf, current_step, workflows_dir, scaffold_branch,
         fetch_cache, {child_wf.name},
         parent_skill=current_step.skill,
+        parent_tools=current_step.tools,
         local_workflows_dir=local_workflows_dir,
         tail_path=step_path,
     )
@@ -1699,6 +1716,7 @@ def _resolve_sub_workflow_entry(
             "PARENT_WORKFLOW": parent_wf_name,
             "PARENT_WORKFLOW_STEP": parent_step_name,
             "STEP_SKILLS": leaf.skill,
+            "STEP_TOOLS": leaf.tools,
             "STEP_SKILL_SPECS": _skill_specs_from_names(leaf.skill),
             "STEP_PROMPT_FILE": _write_step_prompt_file(leaf.prompt),
             "STEP_COMPLEXITY": leaf.complexity,
@@ -1726,6 +1744,7 @@ def _resolve_sub_workflow_entry(
         "PARENT_WORKFLOW": parent_wf_name,
         "PARENT_WORKFLOW_STEP": parent_step_name,
         "STEP_SKILLS": leaf.skill,
+        "STEP_TOOLS": leaf.tools,
         "STEP_SKILL_SPECS": _skill_specs_from_names(leaf.skill),
         "STEP_PROMPT_FILE": _write_step_prompt_file(leaf.prompt),
         "STEP_COMPLEXITY": leaf.complexity,
@@ -1973,6 +1992,7 @@ def _next_step_resolution(
             "PARENT_WORKFLOW": parent_workflow,
             "PARENT_WORKFLOW_STEP": parent_step,
             "STEP_SKILLS": _skills_to_string(next_step.skill),
+            "STEP_TOOLS": _tools_to_string(next_step.tools),
             "STEP_SKILL_SPECS": _skill_specs_json(next_step.skill),
             "STEP_PROMPT_FILE": "",
             "STEP_COMPLEXITY": next_step.complexity or "",
@@ -1995,6 +2015,7 @@ def _next_step_resolution(
         "PARENT_WORKFLOW": parent_workflow,
         "PARENT_WORKFLOW_STEP": parent_step,
         "STEP_SKILLS": _skills_to_string(next_step.skill),
+        "STEP_TOOLS": _tools_to_string(next_step.tools),
         "STEP_SKILL_SPECS": _skill_specs_json(next_step.skill),
         "STEP_PROMPT_FILE": _write_step_prompt_file(next_step.prompt),
         "STEP_COMPLEXITY": next_step.complexity or "",
@@ -2252,6 +2273,7 @@ def resolve_workflow_step(
             "PARENT_WORKFLOW": parent_workflow,
             "PARENT_WORKFLOW_STEP": parent_workflow_step,
             "STEP_SKILLS": "",
+            "STEP_TOOLS": "",
             "STEP_PROMPT_FILE": "",
             "STEP_COMPLEXITY": "",
             "STEP_PROMPT_REPLACE": "",
@@ -2274,6 +2296,7 @@ def resolve_workflow_step(
             "PARENT_WORKFLOW": parent_workflow,
             "PARENT_WORKFLOW_STEP": parent_workflow_step,
             "STEP_SKILLS": "",
+            "STEP_TOOLS": "",
             "STEP_PROMPT_FILE": "",
             "STEP_COMPLEXITY": "",
             "STEP_PROMPT_REPLACE": "",
@@ -2346,6 +2369,7 @@ def resolve_workflow_step(
         "PARENT_WORKFLOW": parent_workflow,
         "PARENT_WORKFLOW_STEP": parent_workflow_step,
         "STEP_SKILLS": _skills_to_string(current_step.skill),
+        "STEP_TOOLS": _tools_to_string(current_step.tools),
         "STEP_SKILL_SPECS": _skill_specs_json(current_step.skill),
         "STEP_PROMPT_FILE": _write_step_prompt_file(current_step.prompt),
         "STEP_COMPLEXITY": current_step.complexity or "",

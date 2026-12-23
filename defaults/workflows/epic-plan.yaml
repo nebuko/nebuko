@@ -34,6 +34,8 @@ steps:
   - name: plan
     agent: architect
     complexity: high
+    # Adds write_epic_doc for this step only (issue #1630); agent configs stay as-is.
+    tools: ["write_epic_doc"]
     prompt: |
       Planning turn: @@context has returned. Plan the epic: its architecture, how the components
       fit together, and the order of work. Keep each task small enough to be one issue that a

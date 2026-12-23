@@ -20,12 +20,13 @@ import threading
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from nebuko.engine.finalize import OutputContract
 from nebuko.engine.lib.epic.architecture_doc import EPIC_DOC_REPAIR_NOTE, epic_doc_tool_allowed
 from nebuko.engine.ledger import LEDGER_RETRY_PROMPT
 from nebuko.engine.lib.run_context import RunContext
+from nebuko.engine.step_tools import merge_tools, parse_step_tools
 
 from .base import (
     BuiltAgent,
@@ -546,7 +547,9 @@ class ClaudeCodeHarness:
             sink=sink,
         )
         policy = _ToolPolicy()
-        builtins, engine_tools = _declared_tools(agent_cfg)
+        builtins, engine_tools = _declared_tools(
+            agent_cfg, parse_step_tools(os.environ.get("STEP_TOOLS", ""))
+        )
         mcp_servers = {MCP_SERVER_NAME: server.as_sdk_server()}
         mcp_servers.update(_stdio_servers(agent_cfg))
         options = ClaudeAgentOptions(
@@ -591,9 +594,14 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _declared_tools(agent_cfg: Any) -> tuple[list[str], list[str]]:
-    """Split a role's declared tools into Claude built-ins and engine MCP tools."""
-    declared = getattr(agent_cfg, "tools", None) or ()
+def _declared_tools(
+    agent_cfg: Any, step_tools: Iterable[str] = ()
+) -> tuple[list[str], list[str]]:
+    """Split a role's declared tools into Claude built-ins and engine MCP tools.
+
+    ``step_tools`` (issue #1630) are unioned in for the current step only.
+    """
+    declared = merge_tools(getattr(agent_cfg, "tools", None) or (), step_tools)
     builtins: list[str] = []
     engine_tools: list[str] = []
     for name in declared:
