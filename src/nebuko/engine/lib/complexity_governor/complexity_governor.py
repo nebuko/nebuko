@@ -15,7 +15,7 @@ it in its SDK ``Action``.
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal, Optional
 
 from nebuko.engine.lib.config.sub_domains.complexity_policy.complexity_policy import (
@@ -51,7 +51,9 @@ class ComplexityAdjustment:
 
     delta: int  # @stub-protected
     trigger: Trigger  # @stub-protected
-    evidence: EvidenceBundle  # @stub-protected
+    # Defaulted so a posted state whose empty evidence was dropped by
+    # ``exclude_defaults`` still reloads (the posted projection drops it).
+    evidence: EvidenceBundle = field(default_factory=EvidenceBundle)  # @stub-protected
     feeling: str = ""  # @stub-protected
     rationale: str = ""  # @stub-protected
 

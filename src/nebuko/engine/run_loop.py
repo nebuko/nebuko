@@ -3989,7 +3989,7 @@ class Engine:
         if ledger is None:
             return state
         records, _ = ledger
-        return state.model_copy(update={"thread": records})
+        return state.model_copy(update={"thread": records, "thread_omitted": 0})
 
     # @stub-protected
     def _run_hook(self, spec: "HookSpec", phase: HookPhase) -> HookResult:

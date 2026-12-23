@@ -660,7 +660,7 @@ class TestBuildCommentBodyHeader(unittest.TestCase):
 
         self.assertIn(STATE_MARKER_START, body)
         self.assertIn(STATE_MARKER_END, body)
-        self.assertIn('"step": "stub"', body)
+        self.assertIn('"step":"stub"', body)
 
     def test_orders_token_marker_state_role_line_and_answer(self):
         body = self._body()
