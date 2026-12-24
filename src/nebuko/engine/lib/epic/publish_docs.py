@@ -170,6 +170,8 @@ def _recorded_docs_pr(repo: str, number: int) -> Optional[int]:
 def docs_branch_tree(checkout: Path, number: int, *, remote: str = "origin") -> Iterator[Optional[Path]]:
     """A detached worktree of the epic's docs branch on ``remote``; ``None`` when the branch is absent.
 
+    The branch is always ``epic_branch_name(number, "docs")``, the name ``run`` publishes to.
+    Readers never take it from the docs PR head, so every reader of the docs resolves it the same way.
     The worktree is removed on exit. The checkout's own HEAD is never moved.
     """
     branch = epic_branch_name(number, "docs")

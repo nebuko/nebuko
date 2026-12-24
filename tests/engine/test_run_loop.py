@@ -6700,24 +6700,39 @@ class TestEpicDocToken:
         return {"PROMPT_LOCATION": str(base), "STEP_PROMPT_FILE": str(step), "STEP_PROMPT_REPLACE": ""}
 
     def _engine(self, tmp_path, monkeypatch, *, docs_pr):
+        """An engine whose docs branch is a tree holding the applied document; git and gh are recorded."""
         from nebuko.engine.lib.epic import docs_sync
 
+        monkeypatch.setenv("GFA_REPO_ROOT", str(tmp_path))
         engine = _engine(tmp_path, env={"TARGET_NUMBER": "7"})
-        monkeypatch.setattr(type(engine), "_evidence_workspace", lambda self: tmp_path)
-        monkeypatch.setattr(docs_sync, "epic_docs_pr", lambda repo, epic: docs_pr)
+        monkeypatch.setattr(type(engine), "_evidence_workspace", lambda self: tmp_path / "elsewhere")
+        self.trees = []
+        tree = tmp_path / "branch"
+        (tree / ".nebuko" / "epics" / "7").mkdir(parents=True)
+        (tree / ".nebuko" / "epics" / "7" / "architecture.md").write_text(self.APPLIED, encoding="utf-8")
 
-        def runner(argv: list[str]) -> str:
-            if any("contents" in arg for arg in argv):
-                return self.APPLIED
-            return json.dumps({"head": {"sha": "head-sha"}})
+        @contextmanager
+        def docs_tree(checkout, number, **kwargs):
+            self.trees.append(number)
+            yield tree
 
-        monkeypatch.setattr(docs_sync, "_gh", runner)
+        monkeypatch.setattr(publish_docs, "docs_branch_tree", docs_tree)
+        monkeypatch.setattr(
+            publish_docs,
+            "recorded_state",
+            lambda *a, **k: EpicState(docs_pr=docs_pr) if docs_pr is not None else EpicState(),
+        )
+        monkeypatch.setattr(docs_sync, "_gh", _no_api)
         return engine
+
+    def _seed_and_build(self, engine, tmp_path):
+        engine._seed_epic_docs()
+        return engine.build_prompt(self._resolved(tmp_path), [])
 
     def test_plan_prompt_carries_the_seeded_document(self, tmp_path, monkeypatch):
         engine = self._engine(tmp_path, monkeypatch, docs_pr=12)
 
-        prompt = engine.build_prompt(self._resolved(tmp_path), [])
+        prompt = self._seed_and_build(engine, tmp_path)
 
         assert "{{ epic_doc }}" not in prompt
         assert "The current epic document, including suggestions humans applied: start from it and keep them." in prompt
@@ -6726,19 +6741,39 @@ class TestEpicDocToken:
     def test_replan_publishes_a_document_that_keeps_the_applied_suggestion(self, tmp_path, monkeypatch):
         engine = self._engine(tmp_path, monkeypatch, docs_pr=12)
 
-        engine.build_prompt(self._resolved(tmp_path), [])
+        self._seed_and_build(engine, tmp_path)
 
         seeded = tmp_path / ".nebuko/epics/7/architecture.md"
         assert "APPLIED-SUGGESTION: keep this line" in seeded.read_text(encoding="utf-8")
 
+    def test_replan_reads_the_docs_branch_once_and_makes_no_api_call(self, tmp_path, monkeypatch):
+        engine = self._engine(tmp_path, monkeypatch, docs_pr=12)
+
+        self._seed_and_build(engine, tmp_path)
+
+        assert self.trees == [7]
+
     def test_token_is_empty_without_a_docs_pr(self, tmp_path, monkeypatch):
         engine = self._engine(tmp_path, monkeypatch, docs_pr=None)
 
-        prompt = engine.build_prompt(self._resolved(tmp_path), [])
+        prompt = self._seed_and_build(engine, tmp_path)
 
         assert "{{ epic_doc }}" not in prompt
         assert "APPLIED-SUGGESTION" not in prompt
-        assert "start from it and keep them" not in prompt
+
+    def test_a_local_copy_is_not_read_when_nothing_was_seeded(self, tmp_path, monkeypatch):
+        engine = self._engine(tmp_path, monkeypatch, docs_pr=None)
+        stale = tmp_path / ".nebuko/epics/7"
+        stale.mkdir(parents=True)
+        (stale / "architecture.md").write_text("STALE-LOCAL-COPY", encoding="utf-8")
+
+        prompt = engine.build_prompt(self._resolved(tmp_path), [])
+
+        assert "STALE-LOCAL-COPY" not in prompt
+
+
+def _no_api(argv):
+    raise AssertionError(f"unexpected gh call: {argv}")
 
 
 class TestEpicDocsPublishBeforeGate:

@@ -2928,16 +2928,20 @@ class Engine:
     def _render_epic_doc(self, step_prompt: str) -> str:
         """Fill ``{{ epic_doc }}`` with the epic document a re-plan starts from (#1640).
 
-        The document is seeded from the epic's docs PR head into the checkout before the
-        prompt is built, so a re-plan keeps the suggestions humans applied. No docs PR,
-        or no document on it, renders the token to empty.
+        ``_seed_epic_docs`` has already copied the docs branch into the checkout before the
+        prompt is built, so a re-plan keeps the suggestions humans applied. Nothing seeded for
+        this epic renders the token to empty; the read never fetches.
         """
         if EPIC_DOC_TOKEN not in step_prompt:
             return step_prompt
         facts = RunContext.from_env(self.env)
         text = ""
-        if facts.target_number is not None:
-            text = seeded_epic_doc(self._evidence_workspace(), facts.target_repo, facts.target_number)
+        if (
+            facts.target_number is not None
+            and self._epic_docs.get("seeded")
+            and self._epic_docs.get("number") == facts.target_number
+        ):
+            text = seeded_epic_doc(self._epic_docs_root(), facts.target_number)
         return step_prompt.replace(EPIC_DOC_TOKEN, render_epic_doc(text))
 
     def _render_epic_context(self, resolved: Any, step_prompt: str) -> str:
@@ -4314,7 +4318,6 @@ class Engine:
         edited. A failed seed is logged, not fatal: the publish restores the branch copies
         before it publishes, so nothing is deleted.
         """
-        from nebuko.engine.lib.agent_script.features.ensure_pr.ensure_pr import _repo_root
         from nebuko.engine.lib.epic.publish_docs import (
             recorded_state,
             seed_docs_folder,
@@ -4327,7 +4330,7 @@ class Engine:
         number = target_number_from_env(self.env)
         if not repo or number is None:
             return
-        root = Path(_repo_root() or os.getcwd())
+        root = self._epic_docs_root()
         try:
             if not seed_docs_folder(repo, number, root):
                 return
@@ -4342,6 +4345,12 @@ class Engine:
             has_tasks=bool(state is not None and state.tasks),
             architecture=architecture,
         )
+
+    def _epic_docs_root(self) -> Path:
+        """The checkout the epic docs are seeded into and read from; one root for both (issue #1640)."""
+        from nebuko.engine.lib.agent_script.features.ensure_pr.ensure_pr import _repo_root
+
+        return Path(_repo_root() or os.getcwd())
 
     def _render_epic_docs_notice(self) -> str:
         """The rules for editing a seeded epic's docs (issue #1650); empty when not seeded."""
