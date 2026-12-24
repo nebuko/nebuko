@@ -394,6 +394,7 @@ def _build_result(
         "AGENT_ROUND": config.get("config_round", ""),
         "AGENT_SKILLS": config.get("config_skills", ""),
         "STEP_SKILLS": wf_result.get("STEP_SKILLS", ""),
+        "STEP_TOOLS": wf_result.get("STEP_TOOLS", ""),
         # Skill attachment hand-off (issue #955): both spec lists plus the
         # absolute skills directory, so the prompt builder and the agent child
         # resolve the same inject/discover split from the same files.

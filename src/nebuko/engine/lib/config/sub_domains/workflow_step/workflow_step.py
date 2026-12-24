@@ -49,6 +49,10 @@ class WorkflowStep(BaseModel):
     # Step-scoped skill attachments (issue #955), same entry grammar as the
     # agent's `skills:`; the step's mode wins over the agent's on a name clash.
     skill: Optional[list[SkillSpec]] = None
+    # Step-scoped tools (issue #1630): names ADDED to the agent's declared tools
+    # for this step only. Additive by contract: a step never removes an agent
+    # tool. Agent steps only, like hooks.
+    tools: Optional[list[str]] = None  # @stub-protected
     # Standing instruction injected into this step's agent context (issue #551).
     prompt: Optional[str] = None
     # When True and ``prompt`` is set, this step's agent context is the step
@@ -131,6 +135,8 @@ class WorkflowStep(BaseModel):
                 raise ValueError(
                     "A 'script' step cannot declare 'pre_hook' or 'post_hook'"
                 )
+            if self.tools is not None:
+                raise ValueError("'tools' is only valid on an 'agent' step")
             return self
 
         # Note: `path` is an optional companion to `workflow`, not a standalone source.
@@ -143,6 +149,8 @@ class WorkflowStep(BaseModel):
             raise ValueError(
                 "'pre_hook'/'post_hook' are only valid on an 'agent' step"
             )
+        if self.tools is not None and not self.agent:
+            raise ValueError("'tools' is only valid on an 'agent' step")
         if self.agent and self.workflow:
             raise ValueError(
                 "Step cannot have both 'agent' and 'workflow'"

@@ -172,3 +172,26 @@ class TestRuleScenarios:
 
         assert not any(issue.step == "analyze" for issue in issues)
         assert ("L11-prompt-ref", "warning", "review") in _tuples(issues)
+
+
+class TestL12UnknownStepTool:
+    """L12: a step's ``tools:`` names must be known tools (issue #1630)."""
+
+    def test_unknown_step_tool_is_an_error(self):
+        issues = _lint("l12_unknown_step_tool.yaml")
+        assert ("L12-unknown-step-tool", "error", "plan") in _tuples(issues)
+
+    def test_known_step_tool_is_clean(self, tmp_path: Path):
+        path = tmp_path / "known.yaml"
+        path.write_text(
+            "name: known\n"
+            "description: 'a known step tool'\n"
+            "steps:\n"
+            "  - name: plan\n"
+            "    agent: architect\n"
+            "    tools: [write_epic_doc]\n"
+            "    next: null\n"
+        )
+        assert not any(
+            issue.rule == "L12-unknown-step-tool" for issue in WorkflowLinter().lint(path)
+        )

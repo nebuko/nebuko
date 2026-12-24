@@ -1,0 +1,7 @@
+name: l12_unknown_step_tool
+description: "A step names a tool that does not exist"
+steps:
+  - name: plan
+    agent: architect
+    tools: ["write_epic_docs"]
+    next: null

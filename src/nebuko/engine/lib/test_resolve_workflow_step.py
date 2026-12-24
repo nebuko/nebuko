@@ -1338,3 +1338,56 @@ class TestResolveComplexityTier:
         resolve = _import_resolve_module()
         assert resolve.resolve_complexity_tier(None, None) == "medium"
         assert resolve.resolve_complexity_tier(None, "high") == "high"
+
+
+class TestStepToolsResolution:
+    """Step-scoped ``tools:`` reach the runtime as STEP_TOOLS (issue #1630)."""
+
+    def _call(self, tmp_path: Path, workflow: str, step: str):
+        rwt = _import_workflow_step()
+        return rwt(
+            task="architect", workflow_name=workflow, step_name=step,
+            branch_key="", workflows_dir=str(tmp_path), prompt_base="/tmp/prompts",
+        )
+
+    def test_agent_step_tools_emitted(self, tmp_path: Path):
+        (tmp_path / "planwf.yaml").write_text(yaml.dump({
+            "name": "planwf",
+            "description": "Plan step with a step-scoped tool",
+            "steps": [
+                {"name": "plan", "agent": "architect",
+                 "tools": ["write_epic_doc"], "next": None},
+            ],
+        }))
+        r = self._call(tmp_path, "planwf", "plan")
+        assert r["SKIP_AGENT"] == "false"
+        assert r["STEP_TOOLS"] == "write_epic_doc"
+
+    def test_agent_step_without_tools_emits_empty(self, tmp_path: Path):
+        (tmp_path / "planwf.yaml").write_text(yaml.dump({
+            "name": "planwf",
+            "description": "Plan step without step-scoped tools",
+            "steps": [{"name": "plan", "agent": "architect", "next": None}],
+        }))
+        assert self._call(tmp_path, "planwf", "plan")["STEP_TOOLS"] == ""
+
+    def test_sub_workflow_leaf_tools_unioned_and_deduplicated(self, tmp_path: Path):
+        (tmp_path / "child.yaml").write_text(yaml.dump({
+            "name": "child",
+            "description": "Leaf with duplicated step tools",
+            "steps": [
+                {"name": "do", "agent": "architect",
+                 "tools": ["write_epic_doc", "write_epic_doc"], "next": None},
+            ],
+        }))
+        (tmp_path / "parent.yaml").write_text(yaml.dump({
+            "name": "parent",
+            "description": "Parent mounting the child",
+            "steps": [
+                {"name": "start", "agent": "architect", "next": "mount"},
+                {"name": "mount", "workflow": "child", "next": None},
+            ],
+        }))
+        r = self._call(tmp_path, "parent", "mount")
+        assert r["SKIP_AGENT"] == "false"
+        assert r["STEP_TOOLS"] == "write_epic_doc"

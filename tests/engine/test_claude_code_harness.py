@@ -166,6 +166,19 @@ def test_declared_tools_map_to_claude_builtins_and_engine_mcp() -> None:
     ]
 
 
+def test_declared_tools_union_step_tools_for_the_step() -> None:
+    """A step's ``tools:`` (issue #1630) reach the allowed engine MCP list."""
+    from types import SimpleNamespace
+
+    from nebuko.engine.harness.claude_code import _declared_tools
+
+    cfg = SimpleNamespace(tools=["terminal_batch"])
+    _, engine_tools = _declared_tools(cfg, ["write_epic_doc"])
+    assert "mcp__nebuko__write_epic_doc" in engine_tools
+    assert engine_tools[0] == "mcp__nebuko__terminal_batch"
+    assert engine_tools.count("mcp__nebuko__write_epic_doc") == 1
+
+
 def test_build_agent_allows_the_declared_tools_and_guards_every_call() -> None:
     from types import SimpleNamespace
 

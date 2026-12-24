@@ -525,10 +525,23 @@ class ConfigLinter:
         return []
 
     def lint_all(self, paths: list[Path]) -> list[LintIssue]:
-        """Run :meth:`lint` over every path and concatenate the issues."""
+        """Run :meth:`lint` over every path and concatenate the issues.
+
+        Workflow files (top-level ``steps``) in ``paths`` are also checked
+        against the agents declared in the same run: a step's ``tools`` must be
+        servable by its agent's backend (issue #1630).
+        """
         issues: list[LintIssue] = []
+        agents: dict[str, dict] = {}
+        workflows: list[dict] = []
         for path in paths:
             issues.extend(self.lint(path))
+            raw = self._load_raw(path)
+            agents.update(_iter_agents(raw))
+            if isinstance(raw.get("steps"), list):
+                workflows.append(raw)
+        for raw in workflows:
+            issues.extend(self._check_step_tools(raw, agents))
         return issues
 
     def _resolve_dirs(
@@ -644,8 +657,46 @@ class ConfigLinter:
                 )
         return issues
 
+    def _check_step_tools(self, raw: dict, agents: dict[str, dict]) -> list[LintIssue]:
+        """C10 for workflow steps: a step's ``tools`` must be servable by its agent's backend.
+
+        A step whose agent is not among ``agents`` is skipped: its config is not
+        in scope, so there is no backend to check against.
+        """
+        from nebuko.engine.harness import resolve_harness  # noqa: PLC0415
+        from nebuko.engine.agent_runner import EngineAgentUnavailable  # noqa: PLC0415
+
+        workflow = raw.get("name") or "?"
+        issues: list[LintIssue] = []
+        for step in raw.get("steps") or []:
+            if not isinstance(step, dict) or not step.get("tools"):
+                continue
+            agent = agents.get(step.get("agent") or "")
+            if agent is None:
+                continue
+            backend = agent.get("backend") or "openhands"
+            try:
+                capabilities = resolve_harness(backend).capabilities()
+            except EngineAgentUnavailable:
+                continue  # reported as C9 on the agent's own config
+            issues.extend(
+                self._backend_tool_issues(
+                    step.get("name") or "?",
+                    {"tools": step["tools"]},
+                    backend,
+                    capabilities,
+                    location=f"workflows.{workflow}.steps.{step.get('name')}.tools",
+                )
+            )
+        return issues
+
     def _backend_tool_issues(
-        self, name: str, agent: dict, backend: str, capabilities: Any
+        self,
+        name: str,
+        agent: dict,
+        backend: str,
+        capabilities: Any,
+        location: str | None = None,
     ) -> list[LintIssue]:
         """C10: every declared tool must be servable by the backend."""
         servable = set(KNOWN_TOOLS)
@@ -664,7 +715,7 @@ class ConfigLinter:
                     _make_issue(
                         _RULE_BACKEND_TOOL,
                         f"backend '{backend}' cannot serve tool '{tool}'",
-                        f"agents.{name}.tools",
+                        location or f"agents.{name}.tools",
                         "Remove the tool or pick a backend that declares it",
                     )
                 )
