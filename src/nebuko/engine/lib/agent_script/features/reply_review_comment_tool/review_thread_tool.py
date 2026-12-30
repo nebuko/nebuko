@@ -1,8 +1,8 @@
-"""SDK tool definitions for the review-thread tools (epic-doc-update, see reply_review_comment_tool.py).
+"""SDK tool definitions for the review-thread tools (see reply_review_comment_tool.py).
 
-The executors resolve the epic's docs PR from ``EPIC_STATE`` at call time, so a refusal
-(another PR, a file outside ``.nebuko/epics/``, another workflow) reaches the architect as
-an error observation it can correct.
+The executors resolve the run's review PR at call time (``review_target_from_env``), so a
+refusal (no bound PR, another PR, a file outside the path prefix) reaches the agent as an
+error observation it can correct.
 """
 
 import json
@@ -23,14 +23,14 @@ from rich.text import Text
 from nebuko.engine.lib.agent_script.features.reply_review_comment_tool.reply_review_comment_tool import (
     DEFAULT_LIMIT,
     ReplyRefused,
-    docs_pr_from_env,
     list_pending_review_comments,
     reply_review_comment,
+    review_target_from_env,
 )
 
 
 class ReplyReviewCommentAction(Action):
-    """Reply in one review thread of the epic's docs PR."""
+    """Reply in one review thread of the run's PR."""
 
     comment_url: str = Field(
         description="URL of the review comment to reply to: `https://github.com/<o>/<r>/pull/<n>#discussion_r<id>`.",
@@ -39,7 +39,7 @@ class ReplyReviewCommentAction(Action):
 
 
 class ListPendingReviewCommentsAction(Action):
-    """List the open review threads on the epic's docs PR."""
+    """List the open review threads on the run's PR."""
 
 
 class ReviewThreadObservation(Observation):
@@ -50,13 +50,13 @@ class ReviewThreadObservation(Observation):
         return Text("Review thread tool.", style="bold green")
 
 
-REPLY_REVIEW_COMMENT_DESCRIPTION = """Reply in a review thread on the epic's docs PR. Epic-doc-update workflow only.
+REPLY_REVIEW_COMMENT_DESCRIPTION = """Reply in a review thread on this run's PR (the PR bound to the run: the epic's docs PR in epic-doc-update, otherwise TARGET_NUMBER).
 
 Parameters:
-- comment_url: the review comment's URL (`…/pull/N#discussion_rID`). It must be on the epic's docs PR and on a file under `.nebuko/epics/`.
+- comment_url: the review comment's URL (`…/pull/N#discussion_rID`). It must be on the bound PR; in epic-doc-update it must also be on a file under `.nebuko/epics/`.
 - body: your remarks, an optional follow-up question, and a ```suggestion block covering exactly the commented lines. Never write a file."""  # noqa: E501
 
-LIST_PENDING_REVIEW_COMMENTS_DESCRIPTION = f"""List the open review threads on the epic's docs PR whose latest message is from a human (at most {DEFAULT_LIMIT}). Epic-doc-update workflow only.
+LIST_PENDING_REVIEW_COMMENTS_DESCRIPTION = f"""List the open review threads on this run's PR whose latest message is from a human (at most {DEFAULT_LIMIT}).
 
 Each item has path, start_line, line, side, body, diff_hunk, current_text (the commented lines at the PR head) and comment_url (the thread to reply to)."""  # noqa: E501
 
@@ -73,8 +73,10 @@ class ReplyReviewCommentExecutor(ToolExecutor):
         self, action: ReplyReviewCommentAction, conversation: "object | None" = None
     ) -> ReviewThreadObservation:
         try:
-            docs_pr = docs_pr_from_env(os.environ)
-            reply = reply_review_comment(action.comment_url, action.body, docs_pr=docs_pr)
+            target = review_target_from_env(os.environ)
+            reply = reply_review_comment(
+                action.comment_url, action.body, docs_pr=target.pr, path_prefix=target.path_prefix
+            )
         except (ReplyRefused, ValueError, OSError) as exc:
             return _rejected(exc, "reply_review_comment")
         return ReviewThreadObservation.from_text(text=f"Reply posted: {reply.strip()[:200]}")
@@ -85,8 +87,10 @@ class ListPendingReviewCommentsExecutor(ToolExecutor):
         self, action: ListPendingReviewCommentsAction, conversation: "object | None" = None
     ) -> ReviewThreadObservation:
         try:
-            docs_pr = docs_pr_from_env(os.environ)
-            items = list_pending_review_comments(docs_pr=docs_pr, environ=os.environ)
+            target = review_target_from_env(os.environ)
+            items = list_pending_review_comments(
+                docs_pr=target.pr, path_prefix=target.path_prefix, environ=os.environ
+            )
         except (ReplyRefused, ValueError, OSError) as exc:
             return _rejected(exc, "list_pending_review_comments")
         return ReviewThreadObservation.from_text(text=json.dumps(items, ensure_ascii=False, indent=2) or "[]")
@@ -101,7 +105,7 @@ _ANNOTATIONS = ToolAnnotations(
 
 
 class ReplyReviewCommentTool(ToolDefinition[ReplyReviewCommentAction, ReviewThreadObservation]):
-    """Reply in a review thread of the epic's docs PR (epic-doc-update)."""
+    """Reply in a review thread of the run's PR."""
 
     @classmethod
     def create(cls, conv_state: "object | None" = None, **params: Any) -> Sequence[Self]:
@@ -119,7 +123,7 @@ class ReplyReviewCommentTool(ToolDefinition[ReplyReviewCommentAction, ReviewThre
 
 
 class ListPendingReviewCommentsTool(ToolDefinition[ListPendingReviewCommentsAction, ReviewThreadObservation]):
-    """List the open human-last review threads on the epic's docs PR (epic-doc-update)."""
+    """List the open human-last review threads on the run's PR."""
 
     @classmethod
     def create(cls, conv_state: "object | None" = None, **params: Any) -> Sequence[Self]:

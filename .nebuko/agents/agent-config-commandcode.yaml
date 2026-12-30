@@ -62,7 +62,7 @@ agents:
     prompt_file: "defaults/prompts/dev.md"
     skills:
       - discover: ["complexity", "posting-contract"]
-    tools: ["terminal", "terminal_batch", "read", "edit", "write", "task_tracker", "think", "finish", "finalize", "report_scaffold_branch", "complexity_review", "handoff"]
+    tools: ["terminal", "terminal_batch", "read", "edit", "write", "task_tracker", "think", "finish", "finalize", "report_scaffold_branch", "complexity_review", "handoff", "reply_review_comment", "list_pending_review_comments"]
     complexity_overrides:
       low:
         reasoning: "low"
@@ -114,7 +114,7 @@ agents:
     skills:
       - inject: ["planning"]
       - discover: ["complexity", "posting-contract"]
-    tools: ["read", "edit", "write", "think", "finish", "finalize", "complexity_review", "fetch_comment_bodies"]
+    tools: ["read", "edit", "write", "think", "finish", "finalize", "complexity_review", "fetch_comment_bodies", "reply_review_comment", "list_pending_review_comments"]
     history: "full"
     complexity_overrides:
       low:

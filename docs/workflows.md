@@ -986,6 +986,19 @@ parent.
 
 ---
 
+### pr-review-reply
+
+Answers human review comments on the run's pull request. Trigger it on a PR with
+`/nebuko run workflow --name pr-review-reply`, optionally with one review-comment URL in the
+trigger. The `dev` agent replies in each open thread (latest message from a human) with a
+` ```suggestion ` block or a resolution note. It never writes a file, never resolves a thread and
+opens no branch or PR (`publishes: false`).
+
+The review tools `list_pending_review_comments` and `reply_review_comment` bind to one PR per run:
+in `epic-doc-update` that is the epic's docs PR under `.nebuko/epics/`; in any other workflow
+(including `session`) it is `TARGET_NUMBER`, which must be a pull request, and any file in that PR
+may be discussed. A run cannot target another PR.
+
 ## Writing a Custom Workflow
 
 Create `workflows/<name>.yaml`:

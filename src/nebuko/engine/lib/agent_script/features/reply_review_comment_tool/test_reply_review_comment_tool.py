@@ -4,10 +4,12 @@ import pytest
 
 from nebuko.engine.lib.agent_script.features.reply_review_comment_tool.reply_review_comment_tool import (
     ReplyRefused,
+    ReviewTarget,
     escape_except_suggestion_fences,
     list_pending_review_comments,
     parse_review_comment_url,
     reply_review_comment,
+    review_target_from_env,
 )
 from nebuko.engine.lib.prepare_comment import escape_agent_triggers
 
@@ -129,3 +131,73 @@ def test_suggestion_built_from_listing_replaces_exactly_the_commented_lines():
     assert "```suggestion" in body
     assert applied == ["keep1", "new2", "new3", "keep4"]
     assert item["current_text"] == "old2\nold3"
+
+
+def test_generic_reply_accepts_any_file_on_the_bound_pr():
+    gh = FakeGh({
+        "pulls/comments/101": json.dumps({"path": "docs/guide.md"}),
+        "POST": '{"id": 202}',
+    })
+    reply_review_comment(URL, "Fixed.", docs_pr=7, path_prefix=None, environ=ENV, runner=gh)
+    assert gh.calls[-1][2] == "POST"
+
+
+def test_generic_reply_still_refuses_other_pr_and_parent_segments():
+    with pytest.raises(ReplyRefused):
+        reply_review_comment(URL, "x", docs_pr=8, path_prefix=None, environ=ENV, runner=FakeGh({}))
+    gh = FakeGh({"pulls/comments/101": json.dumps({"path": "docs/../../secret"})})
+    with pytest.raises(ReplyRefused):
+        reply_review_comment(URL, "x", docs_pr=7, path_prefix=None, environ=ENV, runner=gh)
+
+
+def test_generic_list_returns_threads_under_src_and_docs():
+    comments = [
+        {"id": 101, "path": "src/app.py", "body": "rename", "line": 2, "side": "RIGHT", "user": {"login": "h"}},
+        {"id": 102, "path": "docs/a.md", "body": "typo", "line": 1, "side": "RIGHT", "user": {"login": "h"}},
+    ]
+    gh = FakeGh({
+        "pulls/7/comments": json.dumps([comments]),
+        "pulls/7": json.dumps({"head": {"sha": "abc"}}),
+        "contents/src/app.py": "a\nb\nc",
+        "contents/docs/a.md": "x\ny",
+    })
+    items = list_pending_review_comments(docs_pr=7, path_prefix=None, environ=ENV, runner=gh)
+    assert [item["path"] for item in items] == ["src/app.py", "docs/a.md"]
+
+
+def test_session_target_binds_to_target_number_when_it_is_a_pr():
+    gh = FakeGh({"pulls/7": '{"number": 7}'})
+    env = {**ENV, "WORKFLOW_NAME": "session", "TARGET_NUMBER": "7"}
+    target = review_target_from_env(env, runner=gh)
+    assert target == ReviewTarget(pr=7, path_prefix=None)
+    assert gh.calls == [["api", "/repos/owner/repo/pulls/7"]]
+
+
+def test_unset_workflow_uses_target_number_too():
+    gh = FakeGh({"pulls/9": '{"number": 9}'})
+    target = review_target_from_env({**ENV, "TARGET_NUMBER": "9"}, runner=gh)
+    assert target.pr == 9 and target.path_prefix is None
+
+
+def test_no_pr_context_is_refused():
+    with pytest.raises(ReplyRefused, match="no pull request is bound"):
+        review_target_from_env({**ENV, "WORKFLOW_NAME": "session"}, runner=FakeGh({}))
+
+
+def test_non_pr_target_number_is_refused():
+    import subprocess
+
+    def not_found(argv):
+        raise subprocess.CalledProcessError(1, ["gh", *argv])
+
+    env = {**ENV, "WORKFLOW_NAME": "session", "TARGET_NUMBER": "12"}
+    with pytest.raises(ReplyRefused, match="TARGET_NUMBER=12"):
+        review_target_from_env(env, runner=not_found)
+
+
+def test_epic_doc_update_keeps_epic_binding(monkeypatch):
+    from nebuko.engine.lib.agent_script.features.reply_review_comment_tool import reply_review_comment_tool as mod
+
+    monkeypatch.setattr(mod, "docs_pr_from_env", lambda environ: 5)
+    target = review_target_from_env({"WORKFLOW_NAME": "epic-doc-update"})
+    assert target == ReviewTarget(pr=5, path_prefix=mod.EPICS_PREFIX)

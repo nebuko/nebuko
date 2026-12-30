@@ -1,0 +1,38 @@
+# PR review reply: the dev agent answers review comments on the run's pull request.
+# Trigger: `/nebuko run workflow --name pr-review-reply` on a PR, optionally with the URL of one
+# review comment in the trigger comment. The run replies in each review thread with a ```suggestion
+# block or a resolution note; a human applies it. It never writes a file, opens no branch and no PR
+# (`publishes: false`). Replies never re-trigger a run (bot authors are skipped).
+
+name: pr-review-reply
+description: "Answer human review comments on the run's PR with applicable suggestions"
+publishes: false
+
+steps:
+  - name: address
+    agent: session
+    prompt: |
+      Review-reply turn for the pull request bound to this run (TARGET_NUMBER). Do not write any file:
+      the human applies suggestions.
+
+      1. Find the comments to handle.
+         - If the trigger comment carries a review-comment URL (`…/pull/N#discussion_rID`),
+           handle only that comment.
+         - Otherwise call `list_pending_review_comments` and handle every comment it returns
+           (it returns at most 10 open threads whose latest message is from a human).
+      2. For each comment, read `path`, `start_line`, `line`, `side`, `body`, `diff_hunk` and
+         `current_text`. `current_text` is the exact text of the commented lines at the PR head.
+         Read the file at that path when you need more context.
+      3. Reply in that thread with `reply_review_comment(comment_url, body)`. The reply holds:
+         - your remarks on the comment, in short;
+         - a follow-up question if the comment is ambiguous (state your default).
+         - a ```suggestion block with the proposed replacement for EXACTLY the commented lines
+           (`start_line` through `line`). It replaces `current_text`, so write the full
+           replacement for those lines only, with no extra lines before or after. Without a
+           concrete change, reply with a resolution note and no suggestion.
+      4. Never resolve a thread, never edit a file, never push a commit, and never review beyond
+         the existing comments.
+
+      The issue answer is a short summary: the comments handled, their reply links, and what is
+      left for the human. End with `finalize(turn_outcome={appreciation:'approved'})`.
+    next: null

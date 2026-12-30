@@ -1,9 +1,9 @@
-"""Review-thread tools for the epic-doc-update workflow (epic docs, R3/R4/R5).
+"""Review-thread tools: read the open review threads of a PR and reply in them (R3/R4/R5).
 
-The architect reads the open review threads on the epic's docs PR and replies in them,
-with a ``suggestion`` block the human applies with one click. Both tools only touch the
-epic's own docs PR and files under ``.nebuko/epics/``; the PR number comes from
-``EPIC_STATE.docs_pr``, which the caller passes in.
+In ``epic-doc-update`` the tools work on the epic's docs PR (``EPIC_STATE.docs_pr``) and
+files under ``.nebuko/epics/``. In any other workflow they work on the run's own PR
+(``TARGET_NUMBER``) and on any file in it. Either way a run can only touch the one PR
+its resolver returns: there is no PR argument.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from nebuko.engine.lib.run_context import target_number_from_env, target_repo_fr
 #: Only files under this folder may be discussed or suggested on (R3).
 EPICS_PREFIX = ".nebuko/epics/"
 
-#: The only workflow whose run may use these tools.
+#: The workflow whose review tools are bound to the epic's docs PR and ``EPICS_PREFIX``.
 EPIC_DOC_UPDATE_WORKFLOW = "epic-doc-update"
 
 #: Most threads one ``list_pending_review_comments`` call returns.
@@ -42,7 +42,7 @@ Runner = Callable[[list[str]], str]
 
 
 class ReplyRefused(Exception):
-    """The reply or listing is not allowed: wrong PR, file outside the epic folder, or bad URL."""
+    """The reply or listing is not allowed: wrong PR, file outside the path prefix, or bad URL."""
 
 
 @dataclass(frozen=True)
@@ -50,6 +50,12 @@ class ReviewCommentRef:
     pr: int
     comment_id: int
     repo: str
+
+
+@dataclass(frozen=True)
+class ReviewTarget:
+    pr: Optional[int]
+    path_prefix: Optional[str]  # None = any path (generic mode)
 
 
 def _gh(argv: list[str]) -> str:
@@ -91,9 +97,11 @@ def author_is_bot(user: Mapping[str, Any] | None) -> bool:
     return str(user.get("type") or "") == "Bot" or login.endswith("[bot]")
 
 
-def _check_path(path: str) -> None:
-    if not path.startswith(EPICS_PREFIX) or ".." in path.split("/"):
-        raise ReplyRefused(f"{path!r} is outside {EPICS_PREFIX}")
+def _check_path(path: str, prefix: Optional[str] = EPICS_PREFIX) -> None:
+    if prefix is not None and not path.startswith(prefix):
+        raise ReplyRefused(f"{path!r} is outside {prefix}")
+    if not path or ".." in path.split("/"):
+        raise ReplyRefused(f"{path!r} is not a repository file path")
 
 
 def _env_repo(environ: Mapping[str, str]) -> str:
@@ -108,20 +116,22 @@ def reply_review_comment(
     body: str,
     *,
     docs_pr: Optional[int],
+    path_prefix: Optional[str] = EPICS_PREFIX,
     environ: Optional[Mapping[str, str]] = None,
     runner: Optional[Runner] = None,
 ) -> str:
-    """Reply in a review thread on the epic's docs PR and return the API's reply id text.
+    """Reply in a review thread on the bound PR and return the API's reply id text.
 
     Refuses a comment on any other PR than ``docs_pr`` and a comment on a file outside
-    ``.nebuko/epics/``. The body goes through :func:`escape_except_suggestion_fences`.
+    ``path_prefix`` (``None`` allows any file). The body goes through
+    :func:`escape_except_suggestion_fences`.
     """
     ref = parse_review_comment_url(comment_url)
     if docs_pr is None or ref.pr != docs_pr:
-        raise ReplyRefused(f"PR #{ref.pr} is not the epic's docs PR (#{docs_pr})")
+        raise ReplyRefused(f"PR #{ref.pr} is not the run's review PR (#{docs_pr})")
     run = runner or _gh
     comment = json.loads(run(["api", f"/repos/{ref.repo}/pulls/comments/{ref.comment_id}"]))
-    _check_path(str(comment.get("path") or ""))
+    _check_path(str(comment.get("path") or ""), path_prefix)
     escaped = escape_except_suggestion_fences(body)
     endpoint = f"/repos/{ref.repo}/pulls/{ref.pr}/comments/{ref.comment_id}/replies"
     return run(["api", "--method", "POST", endpoint, "-f", f"body={escaped}"])
@@ -150,11 +160,12 @@ def _lines_at(text: str, start: Optional[int], end: Optional[int]) -> Optional[s
 def list_pending_review_comments(
     *,
     docs_pr: Optional[int],
+    path_prefix: Optional[str] = EPICS_PREFIX,
     limit: int = DEFAULT_LIMIT,
     environ: Optional[Mapping[str, str]] = None,
     runner: Optional[Runner] = None,
 ) -> list[dict[str, Any]]:
-    """Open review threads on the docs PR whose latest message is from a human.
+    """Open review threads on the bound PR whose latest message is from a human.
 
     Each item carries ``path``, ``start_line``, ``line``, ``side``, ``body`` (the latest
     human message), ``diff_hunk``, ``current_text`` (the lines it covers at the PR head,
@@ -162,7 +173,7 @@ def list_pending_review_comments(
     the id to reply to). At most ``limit`` threads are returned.
     """
     if docs_pr is None:
-        raise ReplyRefused("the epic has no docs PR yet")
+        raise ReplyRefused("no pull request is bound to this run")
     env = {} if environ is None else environ
     repo = _env_repo(env)
     run = runner or _gh
@@ -182,7 +193,7 @@ def list_pending_review_comments(
             continue
         path = str(latest.get("path") or "")
         try:
-            _check_path(path)
+            _check_path(path, path_prefix)
         except ReplyRefused:
             continue
         if path not in file_cache:
@@ -209,6 +220,27 @@ def list_pending_review_comments(
         if len(pending) >= limit:
             break
     return pending
+
+
+def review_target_from_env(environ: Mapping[str, str], runner: Optional[Runner] = None) -> ReviewTarget:
+    """The PR the review tools act on for this run.
+
+    ``epic-doc-update`` keeps its epic binding (``EPIC_STATE.docs_pr``, ``.nebuko/epics/``).
+    Any other workflow, including ``session`` and unset, binds to ``TARGET_NUMBER``, which
+    must be a pull request. The PR is confirmed through the pulls API.
+    """
+    if (environ.get("WORKFLOW_NAME") or "").strip() == EPIC_DOC_UPDATE_WORKFLOW:
+        return ReviewTarget(pr=docs_pr_from_env(environ), path_prefix=EPICS_PREFIX)
+    number = target_number_from_env(environ)
+    if number is None:
+        raise ReplyRefused("no pull request is bound to this run (TARGET_NUMBER is missing or not a number)")
+    repo = _env_repo(environ)
+    run = runner or _gh
+    try:
+        run(["api", f"/repos/{repo}/pulls/{number}"])
+    except (subprocess.CalledProcessError, ValueError, OSError) as exc:
+        raise ReplyRefused(f"no pull request is bound to this run (TARGET_NUMBER={number}): {exc}") from exc
+    return ReviewTarget(pr=number, path_prefix=None)
 
 
 def docs_pr_from_env(environ: Mapping[str, str]) -> Optional[int]:
