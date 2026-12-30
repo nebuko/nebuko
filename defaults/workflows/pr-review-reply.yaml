@@ -10,7 +10,7 @@ publishes: false
 
 steps:
   - name: address
-    agent: dev
+    agent: session
     prompt: |
       Review-reply turn for the pull request bound to this run (TARGET_NUMBER). Do not write any file:
       the human applies suggestions.
