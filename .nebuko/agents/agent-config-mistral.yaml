@@ -116,7 +116,7 @@ agents:
     prompt_file: "defaults/prompts/dev.md"
     skills:
       - discover: ["complexity", "posting-contract"]
-    tools: ["terminal", "terminal_batch", "read", "edit", "write", "task_tracker", "finish", "finalize", "report_scaffold_branch", "complexity_review"]
+    tools: ["terminal", "terminal_batch", "read", "edit", "write", "task_tracker", "finish", "finalize", "report_scaffold_branch", "complexity_review", "reply_review_comment", "list_pending_review_comments"]
     token_budget:
       prompt_profile: "lean"
       require_batched_recon: true
@@ -165,7 +165,7 @@ agents:
     skills:
       - inject: ["planning"]
       - discover: ["complexity", "posting-contract"]
-    tools: ["read", "edit", "write", "finish", "finalize", "complexity_review", "fetch_comment_bodies"]
+    tools: ["read", "edit", "write", "finish", "finalize", "complexity_review", "fetch_comment_bodies", "reply_review_comment", "list_pending_review_comments"]
     history: "full"
     complexity_overrides:
       low:
